@@ -1,0 +1,264 @@
+import { useState } from 'react';
+import { AlertTriangle, Fuel, X } from 'lucide-react';
+import { checkOdoSanity } from '../../engines/odoReconciliation';
+import type { FuelLog, Vehicle } from '../../types/carhub';
+import { round2, roundMoney } from '../../utils/formatters';
+import { FuelTickGaugeBar } from '../FuelTickGaugeBar';
+
+interface AddFuelModalProps {
+  isOpen: boolean;
+  vehicle: Vehicle;
+  lastOdoKm: number;
+  onClose: () => void;
+  onSubmit: (log: FuelLog) => void;
+}
+
+export function AddFuelModal({
+  isOpen,
+  vehicle,
+  lastOdoKm,
+  onClose,
+  onSubmit,
+}: AddFuelModalProps) {
+  const isEv = vehicle.powertrain === 'ev';
+  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [odoKm, setOdoKm] = useState(() => String(Math.round(lastOdoKm + 420)));
+  const [quantity, setQuantity] = useState(isEv ? '40.0' : '34.5');
+  const [pricePerUnit, setPricePerUnit] = useState(isEv ? '7.50' : '37.85');
+  const [isFullTank, setIsFullTank] = useState(true);
+  const [ticksBefore, setTicksBefore] = useState(2);
+  const [ticksAfter, setTicksAfter] = useState(vehicle.gaugeTotalTicks || 8);
+  const [station, setStation] = useState(isEv ? 'EV Station Demo' : 'PTT Demo Station');
+  const [fuelGrade, setFuelGrade] = useState(isEv ? 'DC Fast 120kW' : 'Gasohol 95');
+  const [missedPrevious, setMissedPrevious] = useState(false);
+
+  if (!isOpen) return null;
+
+  const parsedOdo = Number(odoKm) || 0;
+  const parsedQty = Number(quantity) || 0;
+  const parsedPrice = Number(pricePerUnit) || 0;
+  const totalCost = roundMoney(parsedQty * parsedPrice);
+
+  const sanityAlerts = !missedPrevious
+    ? checkOdoSanity({
+        lastOdoKm,
+        newOdoKm: parsedOdo,
+        litersOrKwh: parsedQty,
+        powertrain: vehicle.powertrain,
+      })
+    : [];
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const log: FuelLog = {
+      fuelLogId: `fuel-${Date.now()}`,
+      vehicleId: vehicle.vehicleId,
+      date,
+      odoKm: round2(parsedOdo),
+      liters: isEv ? 0 : round2(parsedQty),
+      energyKwh: isEv ? round2(parsedQty) : undefined,
+      pricePerUnit: roundMoney(parsedPrice),
+      totalCost,
+      isFullTank,
+      ticksBefore,
+      ticksAfter: isFullTank ? vehicle.gaugeTotalTicks : ticksAfter,
+      station: station.trim() || 'Station',
+      fuelGrade: fuelGrade.trim() || (isEv ? 'DC' : 'Gasohol 95'),
+      missedPrevious,
+    };
+    onSubmit(log);
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      className="fixed inset-0 bg-black/75 backdrop-blur-md z-50 flex items-center justify-center p-4"
+    >
+      <div className="crystal-card rounded-3xl max-w-lg w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <span className="w-9 h-9 rounded-xl bg-sky-400/15 border border-sky-400/30 flex items-center justify-center text-sky-300">
+              <Fuel className="w-5 h-5" />
+            </span>
+            <div>
+              <h2 className="text-base font-bold text-white">
+                {isEv ? 'บันทึกการชาร์จไฟ EV' : 'บันทึกเติมน้ำมัน'} ({vehicle.name})
+              </h2>
+              <p className="text-xs text-slate-400">
+                รองรับเกจวัด 0.5 ขีด (Partial Fill-up) + ODO Sanity Guard
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="space-y-3.5">
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-[11px] text-slate-400 mb-1">วันที่</label>
+              <input
+                type="date"
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
+                className="crystal-input rounded-xl px-3 py-2 text-xs w-full"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] text-slate-400 mb-1">
+                เลขไมล์ ODO (เดิม {lastOdoKm.toLocaleString()} km)
+              </label>
+              <input
+                type="number"
+                step="0.1"
+                value={odoKm}
+                onChange={(e) => setOdoKm(e.target.value)}
+                className="crystal-input rounded-xl px-3 py-2 text-xs w-full tabular-nums"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-3 gap-2.5">
+            <div>
+              <label className="block text-[11px] text-slate-400 mb-1">
+                {isEv ? 'พลังงาน (kWh)' : 'ปริมาณ (ลิตร)'}
+              </label>
+              <input
+                type="number"
+                step="0.01"
+                inputMode="decimal"
+                value={quantity}
+                onChange={(e) => setQuantity(e.target.value)}
+                className="crystal-input rounded-xl px-3 py-2 text-xs w-full tabular-nums"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] text-slate-400 mb-1">ราคา/หน่วย (฿)</label>
+              <input
+                type="number"
+                step="0.01"
+                inputMode="decimal"
+                value={pricePerUnit}
+                onChange={(e) => setPricePerUnit(e.target.value)}
+                className="crystal-input rounded-xl px-3 py-2 text-xs w-full tabular-nums"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] text-slate-400 mb-1">รวมเงิน (฿)</label>
+              <div className="crystal-well rounded-xl px-3 py-2 text-xs font-semibold text-emerald-300 tabular-nums">
+                ฿{totalCost.toFixed(2)}
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-[11px] text-slate-400 mb-1">สถานี</label>
+              <input
+                type="text"
+                value={station}
+                onChange={(e) => setStation(e.target.value)}
+                className="crystal-input rounded-xl px-3 py-2 text-xs w-full"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] text-slate-400 mb-1">ชนิดเชื้อเพลิง</label>
+              <input
+                type="text"
+                value={fuelGrade}
+                onChange={(e) => setFuelGrade(e.target.value)}
+                className="crystal-input rounded-xl px-3 py-2 text-xs w-full"
+              />
+            </div>
+          </div>
+
+          <div className="crystal-well rounded-2xl p-3.5 space-y-3">
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={isFullTank}
+                  onChange={(e) => {
+                    const full = e.target.checked;
+                    setIsFullTank(full);
+                    if (full) setTicksAfter(vehicle.gaugeTotalTicks);
+                  }}
+                  className="rounded accent-sky-400"
+                />
+                <span>เติมเต็มถัง (Full Tank)</span>
+              </label>
+
+              <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={missedPrevious}
+                  onChange={(e) => setMissedPrevious(e.target.checked)}
+                  className="rounded accent-amber-400"
+                />
+                <span>ข้ามบิลก่อนหน้า (Missed)</span>
+              </label>
+            </div>
+
+            <FuelTickGaugeBar
+              label="เกจก่อนเติม (Ticks Before)"
+              ticks={ticksBefore}
+              totalTicks={vehicle.gaugeTotalTicks}
+              capacityLiters={isEv ? vehicle.batteryCapacityKwh || 60 : vehicle.tankCapacityLiters}
+              unitLabel={isEv ? 'kWh' : 'L'}
+              interactive
+              onChange={setTicksBefore}
+            />
+
+            {!isFullTank && (
+              <FuelTickGaugeBar
+                label="เกจหลังเติม (Ticks After)"
+                ticks={ticksAfter}
+                totalTicks={vehicle.gaugeTotalTicks}
+                capacityLiters={isEv ? vehicle.batteryCapacityKwh || 60 : vehicle.tankCapacityLiters}
+                unitLabel={isEv ? 'kWh' : 'L'}
+                interactive
+                onChange={setTicksAfter}
+              />
+            )}
+          </div>
+
+          {sanityAlerts.length > 0 && (
+            <div className="crystal-card crystal-card-coral rounded-xl p-3 space-y-1 text-xs text-rose-100">
+              {sanityAlerts.map((a) => (
+                <div key={a.code} className="flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+                  <span>{a.messageTh}</span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="crystal-btn-ghost rounded-xl px-4 py-2 text-xs cursor-pointer"
+            >
+              ยกเลิก
+            </button>
+            <button
+              type="submit"
+              className="crystal-btn-primary rounded-xl px-4 py-2 text-xs font-semibold cursor-pointer"
+            >
+              บันทึกข้อมูล
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}

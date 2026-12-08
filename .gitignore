@@ -1,0 +1,49 @@
+# Gradle & Kotlin build caches
+.gradle/
+.kotlin/
+.build-outputs/
+build/
+app/build/
+
+# Local configuration & secrets (never commit live API keys or Spreadsheet IDs)
+local.properties
+.env
+.env.local
+.github/workflows/
+
+# Android Studio / IntelliJ IDEA
+*.iml
+.idea/
+.DS_Store
+*.swp
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Generated APKs, AABs & Production Keystores (keep debug.keystore if needed)
+*.apk
+*.ap_
+*.aab
+*.dex
+*.class
+*.jks
+*.keystore
+debug.keystore
+app/google-services.json
+
+# Desktop React + Electron App build artifacts & local config
+desktop/node_modules/
+desktop/dist/
+desktop/release/
+desktop/*.tsbuildinfo
+desktop/.env
+desktop/.env.local
+desktop/carhub-local.json
+release-artifacts/
+
+# Personal data & Fuelio exports (strictly local only)
+*.csv
+carhub-local.json
+
+# IDE / Agent metadata
+.antigravity/

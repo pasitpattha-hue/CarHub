@@ -1,0 +1,288 @@
+package com.carhub.app.ui.screens
+
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import com.carhub.app.data.local.MaintenanceScheduleEntity
+import com.carhub.app.data.model.MaintenanceCategory
+import com.carhub.app.data.model.TollOtherCategory
+import com.carhub.app.data.model.formatMoney2Dec
+import com.carhub.app.domain.ScheduleForecast
+import com.carhub.app.ui.viewmodel.CarHubUiState
+import java.time.LocalDate
+
+@Composable
+fun MaintenanceScreen(
+    state: CarHubUiState,
+    onLogSplitMaintenance: (
+        schedule: MaintenanceScheduleEntity?,
+        category: MaintenanceCategory,
+        itemKey: String,
+        title: String,
+        date: String,
+        odoKm: Double,
+        partsCost: Double,
+        laborCost: Double,
+        partsPreBought: Boolean,
+        existingPartsTxRefId: String,
+        workshop: String,
+        note: String,
+    ) -> Unit,
+    onLogTollOrWash: (TollOtherCategory, String, Double, String, String) -> Unit,
+) {
+    var selectedCategory by remember { mutableStateOf<MaintenanceCategory?>(null) }
+    var activeModalForecast by remember { mutableStateOf<ScheduleForecast?>(null) }
+    var showTollModal by remember { mutableStateOf(false) }
+
+    val filtered = if (selectedCategory == null) {
+        state.forecasts
+    } else {
+        state.forecasts.filter { it.schedule.category == selectedCategory }
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilterChip(
+                    selected = selectedCategory == null,
+                    onClick = { selectedCategory = null },
+                    label = { Text("All (${state.forecasts.size})") },
+                )
+                MaintenanceCategory.entries.forEach { cat ->
+                    FilterChip(
+                        selected = selectedCategory == cat,
+                        onClick = { selectedCategory = cat },
+                        label = { Text(cat.name) },
+                    )
+                }
+            }
+        }
+
+        item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { showTollModal = true }, modifier = Modifier.weight(1f)) {
+                    Text("+ Toll / Wash / Fine")
+                }
+            }
+        }
+
+        items(filtered, key = { it.schedule.id }) { forecast ->
+            val sch = forecast.schedule
+            val container = when {
+                forecast.isOverdue -> CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
+                forecast.isDueSoon -> CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)
+                else -> CardDefaults.cardColors()
+            }
+            Card(colors = container, modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("${sch.title} (${sch.titleTh})", fontWeight = FontWeight.Bold)
+                            Text(
+                                text = "Trigger: ${forecast.triggerReason} • Est. ฿${formatMoney2Dec(forecast.estimatedCost)} (${forecast.confidence.wireValue})",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                        TextButton(onClick = { activeModalForecast = forecast }) {
+                            Text("Log Done")
+                        }
+                    }
+
+                    val kmLabel = forecast.remainingKm?.let { "${it.toInt()} km left" } ?: ""
+                    val daysLabel = forecast.remainingDays?.let { "${it}d left" } ?: ""
+                    val psiLabel = if (sch.frontPsiTarget != null) " • PSI ${sch.frontPsiTarget.toInt()}/${sch.rearPsiTarget?.toInt()}" else ""
+                    Text(
+                        text = listOf(kmLabel, daysLabel).filter { it.isNotBlank() }.joinToString(" • ") + psiLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    LinearProgressIndicator(
+                        progress = { forecast.urgencyScore.toFloat().coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        }
+
+        item {
+            Text("Recent Maintenance & Tolls (${state.maintenanceLogs.size + state.tollsOther.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+        }
+
+        items(state.maintenanceLogs.take(10)) { log ->
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(10.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("${log.date} • ${log.title}", fontWeight = FontWeight.SemiBold)
+                        Text("฿${formatMoney2Dec(log.totalCost)}", fontWeight = FontWeight.Bold)
+                    }
+                    Text(
+                        text = "Parts: ฿${formatMoney2Dec(log.partsCost)}${if (log.partsPreBought) " (Pre-bought)" else ""} • Labor: ฿${formatMoney2Dec(log.laborCost)} • ODO ${log.odometerKm}",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+        }
+    }
+
+    activeModalForecast?.let { forecast ->
+        SplitMaintenanceDialog(
+            forecast = forecast,
+            liveOdoKm = state.liveEstimatedOdoKm,
+            onDismiss = { activeModalForecast = null },
+            onSave = { date, odo, parts, labor, preBought, partsRef, workshop, note ->
+                onLogSplitMaintenance(
+                    forecast.schedule,
+                    forecast.schedule.category,
+                    forecast.schedule.itemKey,
+                    forecast.schedule.title,
+                    date,
+                    odo,
+                    parts,
+                    labor,
+                    preBought,
+                    partsRef,
+                    workshop,
+                    note,
+                )
+                activeModalForecast = null
+            },
+        )
+    }
+
+    if (showTollModal) {
+        TollWashDialog(
+            onDismiss = { showTollModal = false },
+            onSave = { cat, title, amt, date, note ->
+                onLogTollOrWash(cat, title, amt, date, note)
+                showTollModal = false
+            },
+        )
+    }
+}
+
+@Composable
+private fun SplitMaintenanceDialog(
+    forecast: ScheduleForecast,
+    liveOdoKm: Double,
+    onDismiss: () -> Unit,
+    onSave: (String, Double, Double, Double, Boolean, String, String, String) -> Unit,
+) {
+    var date by remember { mutableStateOf(LocalDate.now().toString()) }
+    var odo by remember { mutableStateOf(liveOdoKm.toString()) }
+    var parts by remember { mutableStateOf(formatMoney2Dec(forecast.estimatedCost)) }
+    var labor by remember { mutableStateOf("0.00") }
+    var preBought by remember { mutableStateOf(false) }
+    var preBoughtRef by remember { mutableStateOf("") }
+    var workshop by remember { mutableStateOf("") }
+    var note by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Log ${forecast.schedule.title}") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(value = date, onValueChange = { date = it }, label = { Text("Date") }, singleLine = true)
+                OutlinedTextField(value = odo, onValueChange = { odo = it }, label = { Text("ODO (km)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = parts, onValueChange = { parts = it }, label = { Text("Parts ฿") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f), singleLine = true)
+                    OutlinedTextField(value = labor, onValueChange = { labor = it }, label = { Text("Labor ฿") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f), singleLine = true)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                    Text("Parts already pre-bought (avoid double-count)", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                    Switch(checked = preBought, onCheckedChange = { preBought = it })
+                }
+                if (preBought) {
+                    OutlinedTextField(value = preBoughtRef, onValueChange = { preBoughtRef = it }, label = { Text("Existing Parts Tx Ref ID") }, singleLine = true)
+                }
+                OutlinedTextField(value = workshop, onValueChange = { workshop = it }, label = { Text("Workshop / Provider") }, singleLine = true)
+                OutlinedTextField(value = note, onValueChange = { note = it }, label = { Text("Notes") }, singleLine = true)
+            }
+        },
+        confirmButton = {
+            Button(onClick = {
+                onSave(
+                    date,
+                    odo.toDoubleOrNull() ?: liveOdoKm,
+                    parts.toDoubleOrNull() ?: 0.0,
+                    labor.toDoubleOrNull() ?: 0.0,
+                    preBought,
+                    preBoughtRef,
+                    workshop,
+                    note,
+                )
+            }) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun TollWashDialog(
+    onDismiss: () -> Unit,
+    onSave: (TollOtherCategory, String, Double, String, String) -> Unit,
+) {
+    var category by remember { mutableStateOf(TollOtherCategory.EASY_PASS) }
+    var title by remember { mutableStateOf("Easy Pass / M-Flow") }
+    var amount by remember { mutableStateOf("300.00") }
+    var date by remember { mutableStateOf(LocalDate.now().toString()) }
+    var note by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Log Toll / Wash / Parking") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TollOtherCategory.entries.forEach { cat ->
+                        FilterChip(selected = category == cat, onClick = { category = cat; title = cat.name }, label = { Text(cat.name) })
+                    }
+                }
+                OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Title") }, singleLine = true)
+                OutlinedTextField(value = amount, onValueChange = { amount = it }, label = { Text("Amount (฿)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
+                OutlinedTextField(value = date, onValueChange = { date = it }, label = { Text("Date") }, singleLine = true)
+                OutlinedTextField(value = note, onValueChange = { note = it }, label = { Text("Note") }, singleLine = true)
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onSave(category, title, amount.toDoubleOrNull() ?: 0.0, date, note) }) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}

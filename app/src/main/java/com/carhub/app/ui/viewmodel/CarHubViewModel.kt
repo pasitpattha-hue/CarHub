@@ -1,0 +1,875 @@
+package com.carhub.app.ui.viewmodel
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.carhub.app.data.local.CarHubDatabase
+import com.carhub.app.data.local.DtcLogEntity
+import com.carhub.app.data.local.EmergencyDocEntity
+import com.carhub.app.data.local.FuelLogEntity
+import com.carhub.app.data.local.GeofenceEntity
+import com.carhub.app.data.local.HubOutboxEntity
+import com.carhub.app.data.local.MaintenanceLogEntity
+import com.carhub.app.data.local.MaintenanceScheduleEntity
+import com.carhub.app.data.local.ObdTelemetryEntity
+import com.carhub.app.data.local.ParkingLogEntity
+import com.carhub.app.data.local.SeedFixtures
+import com.carhub.app.data.local.TollsOtherEntity
+import com.carhub.app.data.local.TripLogEntity
+import com.carhub.app.data.local.VehicleEntity
+import com.carhub.app.data.model.EmergencyDocType
+import com.carhub.app.data.model.GeofenceLabelType
+import com.carhub.app.data.model.MaintenanceCategory
+import com.carhub.app.data.model.ObdAlertSeverity
+import com.carhub.app.data.model.ObdConnectionType
+import com.carhub.app.data.model.SyncStatus
+import com.carhub.app.data.model.TollOtherCategory
+import com.carhub.app.data.model.TriggerSource
+import com.carhub.app.data.model.UpcomingObligation
+import com.carhub.app.data.model.VehicleFuelMode
+import com.carhub.app.data.model.roundMoney
+import com.carhub.app.data.remote.CarHubDriveSyncSerializer
+import com.carhub.app.domain.DtcClearToken
+import com.carhub.app.domain.FuelCalculationResult
+import com.carhub.app.domain.FuelConsumptionEngine
+import com.carhub.app.domain.FuelioImportResult
+import com.carhub.app.domain.FuelioImporter
+import com.carhub.app.domain.MaintenanceForecastEngine
+import com.carhub.app.domain.MaintenancePresetCatalog
+import com.carhub.app.domain.MockObdAdapter
+import com.carhub.app.domain.ObdLiveSnapshot
+import com.carhub.app.domain.ObdProtocolEngine
+import com.carhub.app.domain.OdoReconciliationEngine
+import com.carhub.app.domain.OdoSanityGuard
+import com.carhub.app.domain.OdoSanityIssue
+import com.carhub.app.domain.ParkingAndGeofenceEngine
+import com.carhub.app.domain.ScheduleForecast
+import com.carhub.app.domain.YearlyRolloverManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.LocalDate
+import java.util.UUID
+
+enum class CarHubTab(val title: String) {
+    DASHBOARD("Dashboard"),
+    FUEL("Fuel"),
+    MAINTENANCE("Care & Ops"),
+    TRIPS_PARKING("Trips & Park"),
+    OBD("OBD & DTC"),
+    EMERGENCY("Emergency"),
+    SETTINGS("Settings"),
+}
+
+data class CarHubUiState(
+    val activeYear: Int = SeedFixtures.DEMO_YEAR,
+    val availableYears: List<Int> = listOf(SeedFixtures.DEMO_YEAR),
+    val selectedVehicleId: String = SeedFixtures.DEMO_VEHICLE_ID,
+    val vehicles: List<VehicleEntity> = emptyList(),
+    val fuelLogs: List<FuelLogEntity> = emptyList(),
+    val fuelCalculations: Map<String, FuelCalculationResult> = emptyMap(),
+    val tripLogs: List<TripLogEntity> = emptyList(),
+    val obdTelemetry: List<ObdTelemetryEntity> = emptyList(),
+    val dtcLogs: List<DtcLogEntity> = emptyList(),
+    val schedules: List<MaintenanceScheduleEntity> = emptyList(),
+    val forecasts: List<ScheduleForecast> = emptyList(),
+    val maintenanceLogs: List<MaintenanceLogEntity> = emptyList(),
+    val parkingLogs: List<ParkingLogEntity> = emptyList(),
+    val tollsOther: List<TollsOtherEntity> = emptyList(),
+    val emergencyDocs: List<EmergencyDocEntity> = emptyList(),
+    val geofences: List<GeofenceEntity> = emptyList(),
+    val hubOutbox: List<HubOutboxEntity> = emptyList(),
+    val upcomingObligations: List<UpcomingObligation> = emptyList(),
+    val liveEstimatedOdoKm: Double = 0.0,
+    val avgKmPerUnit: Double = 0.0,
+    val avgCostPerKm: Double = 0.0,
+    val liveObdSnapshot: ObdLiveSnapshot? = null,
+    val pendingDtcClearToken: DtcClearToken? = null,
+    val pendingFuelioImport: FuelioImportResult? = null,
+    val lastDriveExportJson: String? = null,
+    val lastSanityIssues: List<OdoSanityIssue> = emptyList(),
+    val statusBanner: String? = null,
+) {
+    val activeVehicle: VehicleEntity?
+        get() = vehicles.firstOrNull { it.id == selectedVehicleId } ?: vehicles.firstOrNull()
+}
+
+private data class TransientState(
+    val selectedVehicleId: String = SeedFixtures.DEMO_VEHICLE_ID,
+    val liveObdSnapshot: ObdLiveSnapshot? = null,
+    val pendingDtcClearToken: DtcClearToken? = null,
+    val pendingFuelioImport: FuelioImportResult? = null,
+    val lastDriveExportJson: String? = null,
+    val lastSanityIssues: List<OdoSanityIssue> = emptyList(),
+    val statusBanner: String? = null,
+)
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class CarHubViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val dao = CarHubDatabase.getInstance(application).carHubDao()
+    private val activeYearFlow = MutableStateFlow(SeedFixtures.DEMO_YEAR)
+    private val transientFlow = MutableStateFlow(TransientState())
+    private val mockObdAdapter = MockObdAdapter()
+
+    init {
+        viewModelScope.launch(Dispatchers.IO) {
+            SeedFixtures.seedIfEmpty(dao)
+            val years = dao.getAvailableYears()
+            if (years.isNotEmpty() && activeYearFlow.value !in years) {
+                activeYearFlow.value = years.first()
+            }
+        }
+    }
+
+    private val yearScopedBase = activeYearFlow.flatMapLatest { year ->
+        combine(
+            dao.observeVehiclesByYear(year),
+            dao.observeFuelLogsByYear(year),
+            dao.observeTripsByYear(year),
+            dao.observeSchedulesByYear(year),
+            dao.observeMaintenanceLogsByYear(year),
+        ) { vehicles, fuels, trips, schedules, maintLogs ->
+            YearBundleA(year, vehicles, fuels, trips, schedules, maintLogs)
+        }
+    }
+
+    private val yearScopedExtras = activeYearFlow.flatMapLatest { year ->
+        combine(
+            dao.observeObdTelemetryByYear(year),
+            dao.observeDtcLogsByYear(year),
+            dao.observeParkingLogsByYear(year),
+            dao.observeTollsOtherByYear(year),
+            dao.observeHubOutboxByYear(year),
+        ) { obd, dtc, parking, tolls, outbox ->
+            YearBundleB(obd, dtc, parking, tolls, outbox)
+        }
+    }
+
+    private val globalData = combine(
+        dao.observeAvailableYears(),
+        dao.observeEmergencyDocs(),
+        dao.observeGeofences(),
+    ) { years, docs, fences ->
+        Triple(years, docs, fences)
+    }
+
+    val uiState: StateFlow<CarHubUiState> = combine(
+        yearScopedBase,
+        yearScopedExtras,
+        globalData,
+        transientFlow,
+    ) { a, b, global, tr ->
+        val vehicle = a.vehicles.firstOrNull { it.id == tr.selectedVehicleId }
+            ?: a.vehicles.firstOrNull { it.isPrimary }
+            ?: a.vehicles.firstOrNull()
+        val vId = vehicle?.id ?: tr.selectedVehicleId
+
+        val vFuelLogs = a.fuelLogs.filter { it.vehicleId == vId }
+        val fuelEvalList = if (vehicle != null) {
+            FuelConsumptionEngine.evaluateLogs(
+                logs = vFuelLogs,
+                fuelMode = vehicle.fuelMode,
+                tankCapacityLiters = vehicle.tankCapacityLiters,
+                gaugeTotalTicks = vehicle.gaugeTotalTicks,
+            )
+        } else {
+            emptyList()
+        }
+        val fuelCalcMap = fuelEvalList.associateBy { it.logId }
+        val validKmUnits = fuelEvalList.mapNotNull { it.kmPerUnit }
+        val avgKmPerUnit = if (validKmUnits.isNotEmpty()) roundMoney(validKmUnits.average()) else 0.0
+
+        val vTrips = a.trips.filter { it.vehicleId == vId }
+        val pendingTripsKm = vTrips.filter { !it.isReconciled }.sumOf { it.adjustedOdoKm }
+        val liveOdo = MaintenanceForecastEngine.computeLiveEstimatedOdo(
+            lastConfirmedOdoKm = vehicle?.lastConfirmedOdoKm ?: 0.0,
+            pendingTripsKm = pendingTripsKm,
+        )
+
+        val vMaintLogs = a.maintLogs.filter { it.vehicleId == vId }
+        val vTolls = b.tolls.filter { it.vehicleId == vId }
+        val totalSpend = vFuelLogs.sumOf { it.totalCost } + vMaintLogs.sumOf { it.totalCost } + vTolls.sumOf { it.amount }
+        val totalDrivenKm = (liveOdo - (vFuelLogs.minOfOrNull { it.odometerKm } ?: liveOdo)).coerceAtLeast(1.0)
+        val avgCostPerKm = roundMoney(totalSpend / totalDrivenKm)
+
+        val vSchedules = a.schedules.filter { it.vehicleId == vId }
+        val todayIso = LocalDate.now().toString()
+        val forecasts = MaintenanceForecastEngine.evaluateSchedules(
+            schedules = vSchedules,
+            historyLogs = vMaintLogs,
+            liveEstimatedOdoKm = liveOdo,
+            todayIso = todayIso,
+        )
+        val obligations = MaintenanceForecastEngine.buildUpcomingObligations(
+            forecasts = forecasts,
+            horizonDays = 90L,
+            updatedAt = Instant.now().toString(),
+        )
+
+        CarHubUiState(
+            activeYear = a.year,
+            availableYears = global.first.ifEmpty { listOf(a.year) },
+            selectedVehicleId = vId,
+            vehicles = a.vehicles,
+            fuelLogs = vFuelLogs,
+            fuelCalculations = fuelCalcMap,
+            tripLogs = vTrips,
+            obdTelemetry = b.obd.filter { it.vehicleId == vId },
+            dtcLogs = b.dtc.filter { it.vehicleId == vId },
+            schedules = vSchedules,
+            forecasts = forecasts,
+            maintenanceLogs = vMaintLogs,
+            parkingLogs = b.parking.filter { it.vehicleId == vId },
+            tollsOther = vTolls,
+            emergencyDocs = global.second,
+            geofences = global.third,
+            hubOutbox = b.outbox,
+            upcomingObligations = obligations,
+            liveEstimatedOdoKm = liveOdo,
+            avgKmPerUnit = avgKmPerUnit,
+            avgCostPerKm = avgCostPerKm,
+            liveObdSnapshot = tr.liveObdSnapshot,
+            pendingDtcClearToken = tr.pendingDtcClearToken,
+            pendingFuelioImport = tr.pendingFuelioImport,
+            lastDriveExportJson = tr.lastDriveExportJson,
+            lastSanityIssues = tr.lastSanityIssues,
+            statusBanner = tr.statusBanner,
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000L),
+        initialValue = CarHubUiState(),
+    )
+
+    fun selectYear(year: Int) {
+        activeYearFlow.value = year
+    }
+
+    fun selectVehicle(vehicleId: String) {
+        transientFlow.value = transientFlow.value.copy(selectedVehicleId = vehicleId)
+    }
+
+    fun dismissBanner() {
+        transientFlow.value = transientFlow.value.copy(statusBanner = null)
+    }
+
+    fun addFuelLog(
+        date: String,
+        odometerKm: Double,
+        litersOrKwh: Double,
+        pricePerUnit: Double,
+        isFullTank: Boolean,
+        ticksBefore: Double?,
+        ticksAfter: Double?,
+        stationName: String,
+        fuelGrade: String,
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val state = uiState.value
+            val vehicle = state.activeVehicle ?: return@launch
+            val totalCost = roundMoney(litersOrKwh * pricePerUnit)
+            val nowIso = Instant.now().toString()
+            val logId = "fuel_${UUID.randomUUID().toString().take(8)}"
+            val refId = "car_fuel_${state.activeYear}_$logId"
+
+            val snappedBefore = ticksBefore?.let { FuelConsumptionEngine.snapTicks(it, vehicle.gaugeTotalTicks) }
+            val snappedAfter = ticksAfter?.let { FuelConsumptionEngine.snapTicks(it, vehicle.gaugeTotalTicks) }
+
+            val candidate = FuelLogEntity(
+                id = logId,
+                vehicleId = vehicle.id,
+                year = state.activeYear,
+                date = date,
+                odometerKm = roundMoney(odometerKm),
+                litersOrKwh = roundMoney(litersOrKwh),
+                pricePerUnit = roundMoney(pricePerUnit),
+                totalCost = totalCost,
+                isFullTank = isFullTank,
+                ticksBefore = snappedBefore,
+                ticksAfter = snappedAfter,
+                stationName = stationName,
+                fuelGrade = fuelGrade,
+                linkedTxRefId = refId,
+                syncStatus = SyncStatus.PENDING_SYNC,
+                updatedAt = nowIso,
+            )
+
+            val evals = FuelConsumptionEngine.evaluateLogs(
+                logs = state.fuelLogs + candidate,
+                fuelMode = vehicle.fuelMode,
+                tankCapacityLiters = vehicle.tankCapacityLiters,
+                gaugeTotalTicks = vehicle.gaugeTotalTicks,
+            )
+            val myEval = evals.firstOrNull { it.logId == logId }
+
+            val issues = OdoSanityGuard.validate(
+                lastOdoKm = vehicle.lastConfirmedOdoKm,
+                newOdoKm = odometerKm,
+                fuelMode = vehicle.fuelMode,
+                kmPerUnit = myEval?.kmPerUnit,
+            )
+
+            val finalLog = candidate.copy(
+                computedKmPerUnit = myEval?.kmPerUnit,
+                costPerKm = myEval?.costPerKm,
+                sanityWarning = issues.joinToString("; ") { it.message }.ifBlank { null },
+            )
+            dao.upsertFuelLog(finalLog)
+
+            // Reconcile pending trips when ODO moves forward cleanly
+            if (odometerKm > vehicle.lastConfirmedOdoKm) {
+                val pending = dao.getPendingTrips(state.activeYear, vehicle.id)
+                val rec = OdoReconciliationEngine.reconcile(
+                    vehicleId = vehicle.id,
+                    year = state.activeYear,
+                    lastConfirmedOdoKm = vehicle.lastConfirmedOdoKm,
+                    newConfirmedOdoKm = odometerKm,
+                    pendingTrips = pending,
+                    fuelMode = vehicle.fuelMode,
+                    kmPerUnit = myEval?.kmPerUnit,
+                    timestampIso = nowIso,
+                )
+                if (rec.reconciledTrips.isNotEmpty()) {
+                    dao.upsertTrips(rec.reconciledTrips)
+                }
+                dao.upsertVehicle(
+                    vehicle.copy(
+                        currentOdoKm = roundMoney(odometerKm),
+                        lastConfirmedOdoKm = roundMoney(odometerKm),
+                        updatedAt = nowIso,
+                    )
+                )
+            }
+
+            dao.upsertHubOutbox(
+                HubOutboxEntity(
+                    externalRefId = refId,
+                    sourceApp = "car_hub",
+                    sourceYear = state.activeYear,
+                    type = "expense",
+                    subCategory = "รถยนต์",
+                    amount = totalCost,
+                    date = date,
+                    title = "${vehicle.name} Fuel ($fuelGrade)",
+                    note = "${roundMoney(litersOrKwh)} L @ ${roundMoney(pricePerUnit)} • ODO ${roundMoney(odometerKm)}",
+                    linkedEntityId = logId,
+                    status = "pending_review",
+                    updatedAt = nowIso,
+                )
+            )
+
+            transientFlow.value = transientFlow.value.copy(
+                lastSanityIssues = issues,
+                statusBanner = if (issues.isNotEmpty()) {
+                    "Fuel saved with Sanity Alert: ${issues.first().message}"
+                } else {
+                    "Fuel logged & synced to HUB_OUTBOX (฿${roundMoney(totalCost)})"
+                },
+            )
+        }
+    }
+
+    fun reconcilePendingTrips(newConfirmedOdoKm: Double) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val state = uiState.value
+            val vehicle = state.activeVehicle ?: return@launch
+            val pending = dao.getPendingTrips(state.activeYear, vehicle.id)
+            val nowIso = Instant.now().toString()
+            val rec = OdoReconciliationEngine.reconcile(
+                vehicleId = vehicle.id,
+                year = state.activeYear,
+                lastConfirmedOdoKm = vehicle.lastConfirmedOdoKm,
+                newConfirmedOdoKm = newConfirmedOdoKm,
+                pendingTrips = pending,
+                fuelMode = vehicle.fuelMode,
+                timestampIso = nowIso,
+            )
+            if (rec.reconciledTrips.isNotEmpty()) {
+                dao.upsertTrips(rec.reconciledTrips)
+            }
+            if (newConfirmedOdoKm >= vehicle.lastConfirmedOdoKm) {
+                dao.upsertVehicle(
+                    vehicle.copy(
+                        currentOdoKm = roundMoney(newConfirmedOdoKm),
+                        lastConfirmedOdoKm = roundMoney(newConfirmedOdoKm),
+                        updatedAt = nowIso,
+                    )
+                )
+            }
+            transientFlow.value = transientFlow.value.copy(
+                lastSanityIssues = rec.sanityIssues,
+                statusBanner = "Reconciled ${rec.reconciledTrips.size} trip(s) • scaleFactor=${rec.scaleFactor}",
+            )
+        }
+    }
+
+    fun logSplitMaintenance(
+        schedule: MaintenanceScheduleEntity?,
+        category: MaintenanceCategory,
+        itemKey: String,
+        title: String,
+        date: String,
+        odometerKm: Double,
+        partsCost: Double,
+        laborCost: Double,
+        partsPreBought: Boolean,
+        existingPartsTxRefId: String,
+        workshopName: String,
+        note: String,
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val state = uiState.value
+            val vehicle = state.activeVehicle ?: return@launch
+            val nowIso = Instant.now().toString()
+            val logId = "maint_${UUID.randomUUID().toString().take(8)}"
+
+            val submission = MaintenanceForecastEngine.buildSplitMaintenanceSubmission(
+                logId = logId,
+                vehicleId = vehicle.id,
+                scheduleId = schedule?.id,
+                year = state.activeYear,
+                category = category,
+                itemKey = itemKey,
+                title = title,
+                date = date,
+                odometerKm = odometerKm,
+                partsCost = partsCost,
+                laborCost = laborCost,
+                partsPreBought = partsPreBought,
+                existingPartsTxRefId = existingPartsTxRefId,
+                workshopName = workshopName,
+                note = note,
+                updatedAt = nowIso,
+            )
+
+            dao.upsertMaintenanceLog(submission.maintenanceLog)
+            if (submission.outboxEvents.isNotEmpty()) {
+                dao.upsertHubOutboxBatch(submission.outboxEvents)
+            }
+            if (schedule != null) {
+                dao.upsertSchedule(
+                    schedule.copy(
+                        lastDoneOdoKm = roundMoney(odometerKm),
+                        lastDoneDate = date,
+                        updatedAt = nowIso,
+                    )
+                )
+            }
+            transientFlow.value = transientFlow.value.copy(
+                statusBanner = "Saved '$title' (Outbox events: ${submission.outboxEvents.size})",
+            )
+        }
+    }
+
+    fun logTollOrOther(
+        category: TollOtherCategory,
+        title: String,
+        amount: Double,
+        date: String,
+        note: String,
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val state = uiState.value
+            val vehicle = state.activeVehicle ?: return@launch
+            val nowIso = Instant.now().toString()
+            val id = "toll_${UUID.randomUUID().toString().take(8)}"
+            val refId = "car_toll_${state.activeYear}_$id"
+            val cleanAmount = roundMoney(amount)
+
+            dao.upsertTollOther(
+                TollsOtherEntity(
+                    id = id,
+                    vehicleId = vehicle.id,
+                    year = state.activeYear,
+                    category = category,
+                    title = title,
+                    amount = cleanAmount,
+                    date = date,
+                    odometerKm = vehicle.currentOdoKm,
+                    linkedTxRefId = refId,
+                    note = note,
+                    updatedAt = nowIso,
+                )
+            )
+            dao.upsertHubOutbox(
+                HubOutboxEntity(
+                    externalRefId = refId,
+                    sourceApp = "car_hub",
+                    sourceYear = state.activeYear,
+                    type = "expense",
+                    subCategory = "รถยนต์",
+                    amount = cleanAmount,
+                    date = date,
+                    title = title,
+                    note = "${category.name}: $note",
+                    linkedEntityId = id,
+                    status = "pending_review",
+                    updatedAt = nowIso,
+                )
+            )
+            transientFlow.value = transientFlow.value.copy(statusBanner = "Logged $title (฿$cleanAmount)")
+        }
+    }
+
+    fun saveManualParkingSpot(
+        lat: Double,
+        lng: Double,
+        floorZonePillar: String,
+        timerMinutes: Int,
+        photoPath: String = "",
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val state = uiState.value
+            val vehicle = state.activeVehicle ?: return@launch
+            val nowIso = Instant.now().toString()
+            val id = "park_${UUID.randomUUID().toString().take(8)}"
+            val fences = dao.getActiveGeofences()
+            val decision = ParkingAndGeofenceEngine.evaluateAutoSaveParking(
+                id = id,
+                vehicleId = vehicle.id,
+                year = state.activeYear,
+                lat = lat,
+                lng = lng,
+                geofences = fences,
+                triggerSource = TriggerSource.MANUAL,
+                savedAtIso = nowIso,
+            )
+            val expiresAt = if (timerMinutes > 0) System.currentTimeMillis() + (timerMinutes * 60_000L) else null
+            dao.deactivateAllParkingSpots()
+            dao.upsertParkingLog(
+                decision.parkingLog.copy(
+                    floorZonePillar = floorZonePillar.ifBlank { decision.parkingLog.floorZonePillar },
+                    timerMinutes = timerMinutes,
+                    timerExpiresAtMs = expiresAt,
+                    localPhotoPath = photoPath,
+                    isActive = true,
+                )
+            )
+            transientFlow.value = transientFlow.value.copy(
+                statusBanner = if (decision.matchedGeofence != null) {
+                    "Parking saved inside ${decision.matchedGeofence.name} (notification suppressed)"
+                } else {
+                    "Parking spot saved ($floorZonePillar)"
+                }
+            )
+        }
+    }
+
+    fun attachParkingPhotoOrDetails(parkingId: String, floorZonePillar: String, localPhotoPath: String, timerMinutes: Int) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val existing = uiState.value.parkingLogs.firstOrNull { it.id == parkingId } ?: return@launch
+            val expiresAt = if (timerMinutes > 0) System.currentTimeMillis() + (timerMinutes * 60_000L) else existing.timerExpiresAtMs
+            dao.upsertParkingLog(
+                existing.copy(
+                    floorZonePillar = floorZonePillar,
+                    localPhotoPath = localPhotoPath.ifBlank { existing.localPhotoPath },
+                    timerMinutes = timerMinutes,
+                    timerExpiresAtMs = expiresAt,
+                    updatedAt = Instant.now().toString(),
+                )
+            )
+            transientFlow.value = transientFlow.value.copy(statusBanner = "Updated parking pillar & photo")
+        }
+    }
+
+    fun pollObdSnapshot(scenario: MockObdAdapter.MockScenario = MockObdAdapter.MockScenario.NORMAL_CRUISE) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val state = uiState.value
+            val vehicle = state.activeVehicle ?: return@launch
+            mockObdAdapter.scenario = scenario
+            mockObdAdapter.connect()
+            val snap = ObdProtocolEngine.pollSnapshot(mockObdAdapter, vehicle.gaugeTotalTicks)
+            val worst = snap.alerts.maxByOrNull { it.severity.ordinal }
+            dao.insertObdTelemetry(
+                ObdTelemetryEntity(
+                    id = "obd_${UUID.randomUUID().toString().take(8)}",
+                    vehicleId = vehicle.id,
+                    year = state.activeYear,
+                    timestamp = Instant.now().toString(),
+                    pidMask = snap.supportedPids.take(8).joinToString(","),
+                    rpm = snap.rpm,
+                    speedKmh = snap.speedKmh,
+                    coolantTempC = snap.coolantTempC,
+                    batteryVoltage = snap.batteryVoltage,
+                    fuelLevelPercent = snap.fuelLevelPercent,
+                    fuelTicks = snap.fuelTicks,
+                    engineLoadPercent = snap.engineLoadPercent,
+                    shortTermFuelTrim = snap.shortTermFuelTrim,
+                    longTermFuelTrim = snap.longTermFuelTrim,
+                    mafGramsPerSec = snap.mafGramsPerSec,
+                    obdOdometerKm = snap.obdOdometerKm,
+                    alertMessage = worst?.message,
+                    alertSeverity = worst?.severity ?: ObdAlertSeverity.INFO,
+                )
+            )
+            transientFlow.value = transientFlow.value.copy(
+                liveObdSnapshot = snap,
+                statusBanner = worst?.message ?: "OBD polled (${snap.supportedPids.size} PIDs supported)",
+            )
+        }
+    }
+
+    fun scanDtcCodes() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val state = uiState.value
+            val vehicle = state.activeVehicle ?: return@launch
+            val nowIso = Instant.now().toString()
+            val confirmed = ObdProtocolEngine.parseDtcResponse("03", mockObdAdapter.sendCommand("03"))
+            val pending = ObdProtocolEngine.parseDtcResponse("07", mockObdAdapter.sendCommand("07"))
+            val entities = (confirmed + pending).map { dtc ->
+                DtcLogEntity(
+                    id = "dtc_${vehicle.id}_${dtc.code}_${dtc.modeType}",
+                    vehicleId = vehicle.id,
+                    year = state.activeYear,
+                    code = dtc.code,
+                    modeType = dtc.modeType,
+                    descriptionEn = dtc.descriptionEn,
+                    descriptionTh = dtc.descriptionTh,
+                    severity = dtc.severity,
+                    detectedAt = nowIso,
+                    isCleared = false,
+                )
+            }
+            if (entities.isNotEmpty()) {
+                dao.upsertDtcLogs(entities)
+            }
+            transientFlow.value = transientFlow.value.copy(
+                statusBanner = "Scanned ${entities.size} DTC code(s)",
+            )
+        }
+    }
+
+    fun requestDtcClearToken() {
+        val vehicleId = uiState.value.activeVehicle?.id ?: return
+        val token = ObdProtocolEngine.requestClearToken(vehicleId)
+        transientFlow.value = transientFlow.value.copy(pendingDtcClearToken = token)
+    }
+
+    fun cancelDtcClear() {
+        transientFlow.value = transientFlow.value.copy(pendingDtcClearToken = null)
+    }
+
+    fun confirmClearDtc(enteredToken: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val token = transientFlow.value.pendingDtcClearToken ?: return@launch
+            val ok = ObdProtocolEngine.confirmClearDtc(mockObdAdapter, token, enteredToken.trim().uppercase())
+            if (ok) {
+                dao.markVehicleDtcsCleared(token.vehicleId, Instant.now().toString())
+                transientFlow.value = transientFlow.value.copy(
+                    pendingDtcClearToken = null,
+                    statusBanner = "Mode 04 DTCs cleared",
+                )
+            } else {
+                transientFlow.value = transientFlow.value.copy(
+                    statusBanner = "Invalid or expired DTC clear token",
+                )
+            }
+        }
+    }
+
+    fun previewFuelioImport(csvContent: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val state = uiState.value
+            val vehicle = state.activeVehicle ?: return@launch
+            val result = FuelioImporter.importCsv(
+                csvContent = csvContent,
+                vehicleId = vehicle.id,
+                activeYear = state.activeYear,
+                existingSchedules = state.schedules,
+            )
+            transientFlow.value = transientFlow.value.copy(pendingFuelioImport = result)
+        }
+    }
+
+    fun cancelFuelioImport() {
+        transientFlow.value = transientFlow.value.copy(pendingFuelioImport = null)
+    }
+
+    fun applyPendingFuelioImport() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val pending = transientFlow.value.pendingFuelioImport ?: return@launch
+            dao.upsertFuelLogs(pending.activeFuelLogs + pending.archiveFuelLogs)
+            dao.upsertMaintenanceLogs(pending.activeMaintenanceLogs + pending.archiveMaintenanceLogs)
+            dao.upsertTollsOther(pending.activeTollsOther + pending.archiveTollsOther)
+            dao.upsertSchedules(pending.updatedSchedules)
+            transientFlow.value = transientFlow.value.copy(
+                pendingFuelioImport = null,
+                statusBanner = "Imported Fuelio: ${pending.activeFuelLogs.size} active + ${pending.archiveFuelLogs.size} archive fuel logs",
+            )
+        }
+    }
+
+    fun performYearlyRollover(targetYear: Int) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val currentYear = activeYearFlow.value
+            if (targetYear <= currentYear) return@launch
+            val vehicles = dao.getVehiclesByYear(currentYear)
+            val schedules = dao.getSchedulesByYear(currentYear)
+            val trips = dao.getTripsByYear(currentYear)
+            val pendingByVeh = trips.filter { !it.isReconciled }
+                .groupBy { it.vehicleId }
+                .mapValues { (_, list) -> list.sumOf { it.adjustedOdoKm } }
+
+            val pkg = YearlyRolloverManager.buildRolloverPackage(
+                fromYear = currentYear,
+                toYear = targetYear,
+                vehicles = vehicles,
+                schedules = schedules,
+                geofences = dao.getAllGeofences(),
+                emergencyDocs = dao.getEmergencyDocs(),
+                pendingTripsKmByVehicle = pendingByVeh,
+                rolloverTimestampIso = Instant.now().toString(),
+            )
+            dao.upsertVehicles(pkg.carriedVehicles)
+            dao.upsertSchedules(pkg.carriedSchedules)
+            activeYearFlow.value = targetYear
+            pkg.carriedVehicles.firstOrNull { it.isPrimary }?.let {
+                transientFlow.value = transientFlow.value.copy(
+                    selectedVehicleId = it.id,
+                    statusBanner = "Rolled over ${pkg.sheetName}: carried ${pkg.carriedVehicles.size} vehicles & ${pkg.carriedSchedules.size} schedules",
+                )
+            }
+        }
+    }
+
+    fun addVehicle(
+        name: String,
+        plateNumber: String,
+        makeModel: String,
+        fuelMode: VehicleFuelMode,
+        odoKm: Double,
+        tankCapacity: Double,
+        gaugeTotalTicks: Int,
+        btStereoName: String,
+        btStereoMac: String,
+        obdType: ObdConnectionType,
+        obdAddress: String,
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val year = activeYearFlow.value
+            val nowIso = Instant.now().toString()
+            val id = "veh_${UUID.randomUUID().toString().take(8)}"
+            val vehicle = VehicleEntity(
+                id = id,
+                year = year,
+                name = name,
+                plateNumber = plateNumber,
+                makeModel = makeModel,
+                fuelMode = fuelMode,
+                currentOdoKm = roundMoney(odoKm),
+                lastConfirmedOdoKm = roundMoney(odoKm),
+                tankCapacityLiters = roundMoney(tankCapacity),
+                gaugeTotalTicks = gaugeTotalTicks.coerceIn(4, 20),
+                btStereoName = btStereoName,
+                btStereoMac = btStereoMac,
+                obdConnectionType = obdType,
+                obdAddress = obdAddress,
+                isActive = true,
+                isPrimary = uiState.value.vehicles.isEmpty(),
+                updatedAt = nowIso,
+            )
+            dao.upsertVehicle(vehicle)
+            dao.upsertSchedules(
+                MaintenancePresetCatalog.buildScheduleEntities(
+                    vehicleId = id,
+                    fuelMode = fuelMode,
+                    year = year,
+                    currentOdoKm = roundMoney(odoKm),
+                    seedDate = LocalDate.now().toString(),
+                )
+            )
+            transientFlow.value = transientFlow.value.copy(
+                selectedVehicleId = id,
+                statusBanner = "Added vehicle $name with ${fuelMode.name} preset schedules",
+            )
+        }
+    }
+
+    fun addGeofence(name: String, type: GeofenceLabelType, lat: Double, lng: Double, radiusMeters: Double) {
+        viewModelScope.launch(Dispatchers.IO) {
+            dao.upsertGeofence(
+                GeofenceEntity(
+                    id = "geo_${UUID.randomUUID().toString().take(8)}",
+                    name = name,
+                    labelType = type,
+                    lat = lat,
+                    lng = lng,
+                    radiusMeters = radiusMeters,
+                    suppressParkingNotification = true,
+                    isActive = true,
+                    updatedAt = Instant.now().toString(),
+                )
+            )
+            transientFlow.value = transientFlow.value.copy(statusBanner = "Saved geofence $name")
+        }
+    }
+
+    fun addEmergencyDoc(
+        docType: EmergencyDocType,
+        title: String,
+        docNumber: String,
+        provider: String,
+        hotlinePhone: String,
+        expiryDate: String,
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val vehicleId = uiState.value.activeVehicle?.id ?: SeedFixtures.DEMO_VEHICLE_ID
+            dao.upsertEmergencyDoc(
+                EmergencyDocEntity(
+                    id = "doc_${UUID.randomUUID().toString().take(8)}",
+                    vehicleId = vehicleId,
+                    docType = docType,
+                    title = title,
+                    documentNumber = docNumber,
+                    provider = provider,
+                    hotlinePhone = hotlinePhone,
+                    expiryDate = expiryDate,
+                    isPinnedOffline = true,
+                    updatedAt = Instant.now().toString(),
+                )
+            )
+            transientFlow.value = transientFlow.value.copy(statusBanner = "Saved offline doc: $title")
+        }
+    }
+
+    fun exportDriveSyncJson() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val year = activeYearFlow.value
+            val workbook = CarHubDriveSyncSerializer.buildWorkbook(
+                dao = dao,
+                year = year,
+                todayIso = LocalDate.now().toString(),
+            )
+            val json = CarHubDriveSyncSerializer.toJson(workbook)
+            transientFlow.value = transientFlow.value.copy(
+                lastDriveExportJson = json,
+                statusBanner = "Built 12-tab ${workbook.sheetName} workbook (${json.length} chars)",
+            )
+        }
+    }
+}
+
+private data class YearBundleA(
+    val year: Int,
+    val vehicles: List<VehicleEntity>,
+    val fuelLogs: List<FuelLogEntity>,
+    val trips: List<TripLogEntity>,
+    val schedules: List<MaintenanceScheduleEntity>,
+    val maintLogs: List<MaintenanceLogEntity>,
+)
+
+private data class YearBundleB(
+    val obd: List<ObdTelemetryEntity>,
+    val dtc: List<DtcLogEntity>,
+    val parking: List<ParkingLogEntity>,
+    val tolls: List<TollsOtherEntity>,
+    val outbox: List<HubOutboxEntity>,
+)
