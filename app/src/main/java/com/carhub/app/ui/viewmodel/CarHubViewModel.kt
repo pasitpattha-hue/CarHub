@@ -33,6 +33,8 @@ import com.carhub.app.data.model.formatMoney2Dec
 import com.carhub.app.data.model.roundMoney
 import com.carhub.app.data.remote.CarHubDriveSyncSerializer
 import com.carhub.app.domain.DtcClearToken
+import com.carhub.app.domain.DrivingAnalyticsEngine
+import com.carhub.app.domain.DrivingSummaryStats
 import com.carhub.app.domain.FuelCalculationResult
 import com.carhub.app.domain.FuelConsumptionEngine
 import com.carhub.app.domain.FuelioImportResult
@@ -108,6 +110,7 @@ data class CarHubUiState(
     val activeDrive: ActiveDriveSnapshot = ActiveDriveSnapshot(),
     val autoTripOnAndroidAuto: Boolean = true,
     val autoParkingOnAndroidAuto: Boolean = true,
+    val drivingSummary: DrivingSummaryStats = DrivingSummaryStats(),
 ) {
     val activeVehicle: VehicleEntity?
         get() = vehicles.firstOrNull { it.id == selectedVehicleId } ?: vehicles.firstOrNull()
@@ -288,6 +291,13 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
             horizonDays = 90L,
             updatedAt = Instant.now().toString(),
         )
+        val activeTripKm = if (driveSnap.isRecording && driveSnap.vehicleId == vId) driveSnap.rawGpsKm else 0.0
+        val drivingSummary = DrivingAnalyticsEngine.computeSummary(
+            trips = vTrips,
+            fuelLogs = vFuelLogs,
+            activeTripKm = activeTripKm,
+            today = LocalDate.now(),
+        )
 
         CarHubUiState(
             activeYear = a.year,
@@ -321,6 +331,7 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
             activeDrive = driveSnap,
             autoTripOnAndroidAuto = tr.autoTripOnAndroidAuto,
             autoParkingOnAndroidAuto = tr.autoParkingOnAndroidAuto,
+            drivingSummary = drivingSummary,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -1051,6 +1062,14 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch(Dispatchers.IO) {
             dao.deleteEmergencyDocById(docId)
             transientFlow.value = transientFlow.value.copy(statusBanner = "ลบเอกสารฉุกเฉินแล้ว")
+        }
+    }
+
+    fun deleteMaintenanceSchedule(scheduleId: String, title: String = "") {
+        viewModelScope.launch(Dispatchers.IO) {
+            dao.deleteScheduleById(scheduleId)
+            val label = title.ifBlank { "รายการ" }
+            transientFlow.value = transientFlow.value.copy(statusBanner = "ลบ \"$label\" ออกจากการแจ้งเตือนแล้ว")
         }
     }
 

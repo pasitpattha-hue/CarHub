@@ -189,6 +189,19 @@ class CarHubSettingsAndCrudTest {
     }
 
     @Test
+    fun `deleteScheduleById removes target car_loan schedule without deleting other schedules`() = runTest {
+        SeedFixtures.seedIfEmpty(dao)
+        val loanId = "${SeedFixtures.DEMO_VEHICLE_ID}_car_loan"
+        assertTrue(dao.getSchedulesByYear(2026).any { it.id == loanId })
+
+        dao.deleteScheduleById(loanId)
+
+        val remaining = dao.getSchedulesByYear(2026)
+        assertFalse(remaining.any { it.id == loanId })
+        assertTrue(remaining.any { it.id == "${SeedFixtures.DEMO_VEHICLE_ID}_engine_oil" })
+    }
+
+    @Test
     fun `classifyAndSortPairedDevices prioritizes car audio for stereo and ELM OBD for OBD mode`() {
         val raw = listOf(
             Triple("ELM327 OBDII", "00:1D:A5:68:98:8A", BluetoothClass.Device.Major.UNCATEGORIZED),

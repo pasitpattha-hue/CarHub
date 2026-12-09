@@ -153,6 +153,8 @@ fun CarHubMainScreen(
                     state = state,
                     onNavigate = { currentTab = it },
                     onRolloverYear = viewModel::performYearlyRollover,
+                    onStartDriveTrip = viewModel::startManualDriveTrip,
+                    onStopDriveTrip = { viewModel.stopActiveDriveTrip(saveParking = true) },
                     onQuickWash = {
                         viewModel.logTollOrOther(
                             category = TollOtherCategory.CAR_WASH,
@@ -177,6 +179,7 @@ fun CarHubMainScreen(
                     state = state,
                     onLogSplitMaintenance = viewModel::logSplitMaintenance,
                     onLogTollOrWash = viewModel::logTollOrOther,
+                    onDeleteSchedule = viewModel::deleteMaintenanceSchedule,
                 )
 
                 CarHubTab.TRIPS_PARKING -> TripsParkingScreen(

@@ -13,11 +13,16 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -61,9 +66,11 @@ fun MaintenanceScreen(
         note: String,
     ) -> Unit,
     onLogTollOrWash: (TollOtherCategory, String, Double, String, String) -> Unit,
+    onDeleteSchedule: (scheduleId: String, title: String) -> Unit,
 ) {
     var selectedCategory by remember { mutableStateOf<MaintenanceCategory?>(null) }
     var activeModalForecast by remember { mutableStateOf<ScheduleForecast?>(null) }
+    var deletingForecast by remember { mutableStateOf<ScheduleForecast?>(null) }
     var showTollModal by remember { mutableStateOf(false) }
 
     val filtered = if (selectedCategory == null) {
@@ -121,8 +128,17 @@ fun MaintenanceScreen(
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }
-                        TextButton(onClick = { activeModalForecast = forecast }) {
-                            Text("Log Done")
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(onClick = { activeModalForecast = forecast }) {
+                                Text("Log Done")
+                            }
+                            IconButton(onClick = { deletingForecast = forecast }) {
+                                Icon(
+                                    imageVector = Icons.Default.Delete,
+                                    contentDescription = "ลบรายการแจ้งเตือน",
+                                    tint = MaterialTheme.colorScheme.error,
+                                )
+                            }
                         }
                     }
 
@@ -201,6 +217,40 @@ fun MaintenanceScreen(
             onSave = { cat, title, amt, date, note ->
                 onLogTollOrWash(cat, title, amt, date, note)
                 showTollModal = false
+            },
+        )
+    }
+
+    deletingForecast?.let { target ->
+        val sch = target.schedule
+        val isCarLoan = sch.itemKey == "car_loan"
+        AlertDialog(
+            onDismissRequest = { deletingForecast = null },
+            title = {
+                Text(if (isCarLoan) "ลบรายการค่างวดรถ?" else "ลบรายการแจ้งเตือนซ่อมบำรุง?")
+            },
+            text = {
+                Text(
+                    if (isCarLoan) {
+                        "ยืนยันลบ \"${sch.titleTh}\" (เช่น ผ่อนหมดแล้ว) ออกจากการแจ้งเตือนและคาดการณ์งบประมาณ?"
+                    } else {
+                        "ยืนยันลบ \"${sch.title} (${sch.titleTh})\" ออกจากการแจ้งเตือน?"
+                    }
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteSchedule(sch.id, sch.titleTh)
+                        deletingForecast = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                ) {
+                    Text("ยืนยันลบ")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingForecast = null }) { Text("ยกเลิก") }
             },
         )
     }

@@ -247,6 +247,9 @@ interface CarHubDao {
     @Query("DELETE FROM emergency_docs WHERE id = :docId")
     suspend fun deleteEmergencyDocById(docId: String)
 
+    @Query("DELETE FROM maintenance_schedules WHERE id = :scheduleId")
+    suspend fun deleteScheduleById(scheduleId: String)
+
     @Query("DELETE FROM geofences WHERE id LIKE '%_demo_%'")
     suspend fun deleteDemoGeofences()
 
