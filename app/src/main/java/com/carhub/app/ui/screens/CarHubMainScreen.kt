@@ -198,6 +198,7 @@ fun CarHubMainScreen(
                 CarHubTab.EMERGENCY -> EmergencyWalletScreen(
                     state = state,
                     onAddDoc = viewModel::addEmergencyDoc,
+                    onDeleteDoc = viewModel::deleteEmergencyDoc,
                 )
 
                 CarHubTab.SETTINGS -> SettingsScreen(
@@ -205,7 +206,12 @@ fun CarHubMainScreen(
                     onSelectYear = viewModel::selectYear,
                     onRolloverYear = viewModel::performYearlyRollover,
                     onAddVehicle = viewModel::addVehicle,
+                    onUpdateVehicle = viewModel::updateVehicle,
+                    onDeleteVehicle = viewModel::deleteVehicle,
                     onAddGeofence = viewModel::addGeofence,
+                    onUpdateGeofence = viewModel::updateGeofence,
+                    onDeleteGeofence = viewModel::deleteGeofence,
+                    onClearAllDemoData = viewModel::clearAllDemoData,
                     onPreviewFuelioCsv = viewModel::previewFuelioImport,
                     onApplyFuelioImport = viewModel::applyPendingFuelioImport,
                     onCancelFuelioImport = viewModel::cancelFuelioImport,

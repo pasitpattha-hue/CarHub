@@ -74,36 +74,54 @@ fun DashboardScreen(
         item {
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = vehicle?.let { "${it.name} • ${it.plateNumber}" } ?: "No vehicle selected",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        text = vehicle?.let { "${it.makeModel} (${it.fuelMode.name})" } ?: "",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        MetricTile(
-                            label = "Live Est. ODO",
-                            value = "${"%,.1f".format(state.liveEstimatedOdoKm)} km",
-                            modifier = Modifier.weight(1f),
+                    if (vehicle == null) {
+                        Text(
+                            text = "ยังไม่มีรถยนต์ในระบบ",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
                         )
-                        MetricTile(
-                            label = if (vehicle?.fuelMode == VehicleFuelMode.EV) "Avg km/kWh" else "Avg กม./ลิตร",
-                            value = formatMoney2Dec(state.avgKmPerUnit),
-                            modifier = Modifier.weight(1f),
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "เพิ่มรถคันแรกและเลือก Bluetooth เครื่องเสียงรถเพื่อให้ CarHub จับทริปและบันทึกที่จอดอัตโนมัติ",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        MetricTile(
-                            label = "Cost (฿/กม.)",
-                            value = "฿${formatMoney2Dec(state.avgCostPerKm)}",
-                            modifier = Modifier.weight(1f),
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Button(onClick = { onNavigate(CarHubTab.SETTINGS) }) {
+                            Text("+ เพิ่มรถยนต์คันแรก (Setup)")
+                        }
+                    } else {
+                        Text(
+                            text = "${vehicle.name} • ${vehicle.plateNumber}",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
                         )
+                        Text(
+                            text = "${vehicle.makeModel} (${vehicle.fuelMode.name})",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            MetricTile(
+                                label = "Live Est. ODO",
+                                value = "${"%,.1f".format(state.liveEstimatedOdoKm)} km",
+                                modifier = Modifier.weight(1f),
+                            )
+                            MetricTile(
+                                label = if (vehicle.fuelMode == VehicleFuelMode.EV) "Avg km/kWh" else "Avg กม./ลิตร",
+                                value = formatMoney2Dec(state.avgKmPerUnit),
+                                modifier = Modifier.weight(1f),
+                            )
+                            MetricTile(
+                                label = "Cost (฿/กม.)",
+                                value = "฿${formatMoney2Dec(state.avgCostPerKm)}",
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                     }
                 }
             }

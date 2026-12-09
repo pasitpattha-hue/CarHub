@@ -1,6 +1,7 @@
 package com.carhub.app.ui.viewmodel
 
 import android.app.Application
+import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.carhub.app.data.local.CarHubDatabase
@@ -99,6 +100,11 @@ data class CarHubUiState(
 ) {
     val activeVehicle: VehicleEntity?
         get() = vehicles.firstOrNull { it.id == selectedVehicleId } ?: vehicles.firstOrNull()
+
+    val hasDemoData: Boolean
+        get() = vehicles.any { SeedFixtures.isDemoId(it.id) } ||
+            geofences.any { SeedFixtures.isDemoId(it.id) } ||
+            emergencyDocs.any { SeedFixtures.isDemoId(it.id) }
 }
 
 private data class TransientState(
@@ -115,13 +121,17 @@ private data class TransientState(
 class CarHubViewModel(application: Application) : AndroidViewModel(application) {
 
     private val dao = CarHubDatabase.getInstance(application).carHubDao()
+    private val prefs = application.getSharedPreferences("carhub_prefs", Context.MODE_PRIVATE)
     private val activeYearFlow = MutableStateFlow(SeedFixtures.DEMO_YEAR)
     private val transientFlow = MutableStateFlow(TransientState())
     private val mockObdAdapter = MockObdAdapter()
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
-            SeedFixtures.seedIfEmpty(dao)
+            if (!prefs.getBoolean(KEY_DEMO_SEEDED, false)) {
+                SeedFixtures.seedIfEmpty(dao)
+                prefs.edit().putBoolean(KEY_DEMO_SEEDED, true).apply()
+            }
             val years = dao.getAvailableYears()
             if (years.isNotEmpty() && activeYearFlow.value !in years) {
                 activeYearFlow.value = years.first()
@@ -793,7 +803,66 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun addGeofence(name: String, type: GeofenceLabelType, lat: Double, lng: Double, radiusMeters: Double) {
+    fun updateVehicle(
+        existing: VehicleEntity,
+        name: String,
+        plateNumber: String,
+        makeModel: String,
+        fuelMode: VehicleFuelMode,
+        odoKm: Double,
+        tankCapacity: Double,
+        gaugeTotalTicks: Int,
+        btStereoName: String,
+        btStereoMac: String,
+        obdType: ObdConnectionType,
+        obdAddress: String,
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val cleanOdo = roundMoney(odoKm)
+            val updated = existing.copy(
+                name = name,
+                plateNumber = plateNumber,
+                makeModel = makeModel,
+                fuelMode = fuelMode,
+                currentOdoKm = cleanOdo,
+                lastConfirmedOdoKm = cleanOdo,
+                tankCapacityLiters = roundMoney(tankCapacity),
+                gaugeTotalTicks = gaugeTotalTicks.coerceIn(4, 20),
+                btStereoName = btStereoName,
+                btStereoMac = btStereoMac,
+                obdConnectionType = obdType,
+                obdAddress = obdAddress,
+                updatedAt = Instant.now().toString(),
+            )
+            dao.upsertVehicle(updated)
+            transientFlow.value = transientFlow.value.copy(
+                selectedVehicleId = updated.id,
+                statusBanner = "อัปเดตข้อมูลรถ $name แล้ว",
+            )
+        }
+    }
+
+    fun deleteVehicle(vehicleId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            prefs.edit().putBoolean(KEY_DEMO_SEEDED, true).apply()
+            dao.deleteVehicleCascade(vehicleId)
+            val remaining = dao.getVehiclesByYear(activeYearFlow.value)
+            val nextId = remaining.firstOrNull { it.isPrimary }?.id ?: remaining.firstOrNull()?.id.orEmpty()
+            transientFlow.value = transientFlow.value.copy(
+                selectedVehicleId = nextId,
+                statusBanner = "ลบข้อมูลรถแล้ว",
+            )
+        }
+    }
+
+    fun addGeofence(
+        name: String,
+        type: GeofenceLabelType,
+        lat: Double,
+        lng: Double,
+        radiusMeters: Double,
+        suppressParkingNotification: Boolean = true,
+    ) {
         viewModelScope.launch(Dispatchers.IO) {
             dao.upsertGeofence(
                 GeofenceEntity(
@@ -803,12 +872,64 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
                     lat = lat,
                     lng = lng,
                     radiusMeters = radiusMeters,
-                    suppressParkingNotification = true,
+                    suppressParkingNotification = suppressParkingNotification,
                     isActive = true,
                     updatedAt = Instant.now().toString(),
                 )
             )
             transientFlow.value = transientFlow.value.copy(statusBanner = "Saved geofence $name")
+        }
+    }
+
+    fun updateGeofence(
+        existing: GeofenceEntity,
+        name: String,
+        type: GeofenceLabelType,
+        lat: Double,
+        lng: Double,
+        radiusMeters: Double,
+        suppressParkingNotification: Boolean,
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            dao.upsertGeofence(
+                existing.copy(
+                    name = name,
+                    labelType = type,
+                    lat = lat,
+                    lng = lng,
+                    radiusMeters = radiusMeters,
+                    suppressParkingNotification = suppressParkingNotification,
+                    updatedAt = Instant.now().toString(),
+                )
+            )
+            transientFlow.value = transientFlow.value.copy(statusBanner = "อัปเดต Geofence $name แล้ว")
+        }
+    }
+
+    fun deleteGeofence(geofenceId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            dao.deleteGeofenceById(geofenceId)
+            transientFlow.value = transientFlow.value.copy(statusBanner = "ลบ Geofence แล้ว")
+        }
+    }
+
+    fun deleteEmergencyDoc(docId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            dao.deleteEmergencyDocById(docId)
+            transientFlow.value = transientFlow.value.copy(statusBanner = "ลบเอกสารฉุกเฉินแล้ว")
+        }
+    }
+
+    fun clearAllDemoData() {
+        viewModelScope.launch(Dispatchers.IO) {
+            prefs.edit().putBoolean(KEY_DEMO_SEEDED, true).apply()
+            dao.clearAllDemoData()
+            val remaining = dao.getVehiclesByYear(activeYearFlow.value)
+            val nextId = remaining.firstOrNull { it.isPrimary }?.id ?: remaining.firstOrNull()?.id.orEmpty()
+            transientFlow.value = transientFlow.value.copy(
+                selectedVehicleId = nextId,
+                statusBanner = "ลบข้อมูล Demo ทั้งหมดเรียบร้อยแล้ว",
+            )
         }
     }
 
@@ -821,7 +942,7 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
         expiryDate: String,
     ) {
         viewModelScope.launch(Dispatchers.IO) {
-            val vehicleId = uiState.value.activeVehicle?.id ?: SeedFixtures.DEMO_VEHICLE_ID
+            val vehicleId = uiState.value.activeVehicle?.id ?: ""
             dao.upsertEmergencyDoc(
                 EmergencyDocEntity(
                     id = "doc_${UUID.randomUUID().toString().take(8)}",
@@ -854,6 +975,10 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
                 statusBanner = "Built 12-tab ${workbook.sheetName} workbook (${json.length} chars)",
             )
         }
+    }
+
+    companion object {
+        private const val KEY_DEMO_SEEDED = "has_seeded_initial_demo"
     }
 }
 

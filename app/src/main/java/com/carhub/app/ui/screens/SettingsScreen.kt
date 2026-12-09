@@ -12,14 +12,29 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bluetooth
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -30,15 +45,23 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.carhub.app.data.local.GeofenceEntity
+import com.carhub.app.data.local.SeedFixtures
+import com.carhub.app.data.local.VehicleEntity
 import com.carhub.app.data.model.GeofenceLabelType
 import com.carhub.app.data.model.ObdConnectionType
 import com.carhub.app.data.model.VehicleFuelMode
+import com.carhub.app.ui.components.BluetoothDevicePickerDialog
+import com.carhub.app.ui.components.BluetoothPickerMode
+import com.carhub.app.ui.components.GeofenceMapPickerDialog
 import com.carhub.app.ui.viewmodel.CarHubUiState
+import java.util.Locale
 
 @Composable
 fun SettingsScreen(
@@ -46,15 +69,28 @@ fun SettingsScreen(
     onSelectYear: (Int) -> Unit,
     onRolloverYear: (Int) -> Unit,
     onAddVehicle: (String, String, String, VehicleFuelMode, Double, Double, Int, String, String, ObdConnectionType, String) -> Unit,
-    onAddGeofence: (String, GeofenceLabelType, Double, Double, Double) -> Unit,
+    onUpdateVehicle: (VehicleEntity, String, String, String, VehicleFuelMode, Double, Double, Int, String, String, ObdConnectionType, String) -> Unit,
+    onDeleteVehicle: (String) -> Unit,
+    onAddGeofence: (String, GeofenceLabelType, Double, Double, Double, Boolean) -> Unit,
+    onUpdateGeofence: (GeofenceEntity, String, GeofenceLabelType, Double, Double, Double, Boolean) -> Unit,
+    onDeleteGeofence: (String) -> Unit,
+    onClearAllDemoData: () -> Unit,
     onPreviewFuelioCsv: (String) -> Unit,
     onApplyFuelioImport: () -> Unit,
     onCancelFuelioImport: () -> Unit,
     onExportDriveSyncJson: () -> Unit,
 ) {
     val context = LocalContext.current
-    var showAddVehicle by remember { mutableStateOf(false) }
-    var showAddGeofence by remember { mutableStateOf(false) }
+
+    var showVehicleDialog by remember { mutableStateOf(false) }
+    var editingVehicle by remember { mutableStateOf<VehicleEntity?>(null) }
+    var deletingVehicle by remember { mutableStateOf<VehicleEntity?>(null) }
+
+    var showGeofenceDialog by remember { mutableStateOf(false) }
+    var editingGeofence by remember { mutableStateOf<GeofenceEntity?>(null) }
+    var deletingGeofence by remember { mutableStateOf<GeofenceEntity?>(null) }
+
+    var showClearDemoConfirm by remember { mutableStateOf(false) }
 
     val csvPickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
@@ -71,6 +107,44 @@ fun SettingsScreen(
         modifier = Modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        if (state.hasDemoData) {
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "กำลังมีข้อมูลตัวอย่าง (Demo Data)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                        Text(
+                            text = "ลบข้อมูล Demo ทั้งหมด (รถ, พื้นที่, เอกสาร, ประวัติ) เพื่อเริ่มใช้งานจริง",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                        Button(
+                            onClick = { showClearDemoConfirm = true },
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.error,
+                                contentColor = MaterialTheme.colorScheme.onError,
+                            ),
+                        ) {
+                            Icon(Icons.Default.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("ลบ Demo ทั้งหมด")
+                        }
+                    }
+                }
+            }
+        }
+
         item {
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -115,34 +189,180 @@ fun SettingsScreen(
         }
 
         item {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text("Vehicles & BT/OBD Binding (${state.vehicles.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                TextButton(onClick = { showAddVehicle = true }) { Text("+ Vehicle") }
+                TextButton(
+                    onClick = {
+                        editingVehicle = null
+                        showVehicleDialog = true
+                    },
+                ) { Text("+ Vehicle") }
             }
         }
 
-        items(state.vehicles, key = { it.id }) { v ->
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(12.dp)) {
-                    Text("${v.name} (${v.plateNumber})", fontWeight = FontWeight.Bold)
-                    Text("${v.makeModel} • ${v.fuelMode.name} • Tank ${v.tankCapacityLiters}L (${v.gaugeTotalTicks} ticks)", style = MaterialTheme.typography.bodySmall)
-                    Text("Stereo BT: ${v.btStereoName.ifBlank { "-" }} (${v.btStereoMac.ifBlank { "-" }}) • OBD: ${v.obdConnectionType.name} ${v.obdAddress}", style = MaterialTheme.typography.labelSmall)
+        if (state.vehicles.isEmpty()) {
+            item {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "ยังไม่มีรถยนต์ในระบบ",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        FilledTonalButton(
+                            onClick = {
+                                editingVehicle = null
+                                showVehicleDialog = true
+                            },
+                        ) {
+                            Text("+ เพิ่มรถคันแรก")
+                        }
+                    }
+                }
+            }
+        } else {
+            items(state.vehicles, key = { it.id }) { v ->
+                val isDemo = SeedFixtures.isDemoId(v.id)
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "${v.name} (${v.plateNumber.ifBlank { "-" }})",
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = "${v.makeModel.ifBlank { "-" }} • ${v.fuelMode.name} • Tank ${v.tankCapacityLiters}L (${v.gaugeTotalTicks} ticks)",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            val btDisplay = if (v.btStereoName.isNotBlank() || v.btStereoMac.isNotBlank()) {
+                                "${v.btStereoName.ifBlank { "BT" }} (${v.btStereoMac.ifBlank { "-" }})"
+                            } else {
+                                "ยังไม่ผูก"
+                            }
+                            Text(
+                                text = "Stereo BT: $btDisplay • OBD: ${v.obdConnectionType.name}${if (v.obdAddress.isNotBlank()) " ${v.obdAddress}" else ""}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            if (isDemo) {
+                                Text(
+                                    text = "DEMO",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = {
+                                editingVehicle = v
+                                showVehicleDialog = true
+                            },
+                        ) {
+                            Icon(Icons.Default.Edit, contentDescription = "แก้ไขรถ")
+                        }
+                        IconButton(onClick = { deletingVehicle = v }) {
+                            Icon(Icons.Default.Delete, contentDescription = "ลบรถ", tint = MaterialTheme.colorScheme.error)
+                        }
+                    }
                 }
             }
         }
 
         item {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text("Home / Work Geofences (${state.geofences.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                TextButton(onClick = { showAddGeofence = true }) { Text("+ Geofence") }
+                TextButton(
+                    onClick = {
+                        editingGeofence = null
+                        showGeofenceDialog = true
+                    },
+                ) { Text("+ Geofence") }
             }
         }
 
-        items(state.geofences, key = { it.id }) { g ->
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(12.dp)) {
-                    Text("${g.name} [${g.labelType.name}]", fontWeight = FontWeight.Bold)
-                    Text("Center: ${g.lat}, ${g.lng} • Radius ${g.radiusMeters.toInt()}m • Suppress Parking Alert: ${g.suppressParkingNotification}", style = MaterialTheme.typography.bodySmall)
+        if (state.geofences.isEmpty()) {
+            item {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "ยังไม่มีพื้นที่ Geofence",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        FilledTonalButton(
+                            onClick = {
+                                editingGeofence = null
+                                showGeofenceDialog = true
+                            },
+                        ) {
+                            Icon(Icons.Default.LocationOn, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("ปักหมุดบนแผนที่")
+                        }
+                    }
+                }
+            }
+        } else {
+            items(state.geofences, key = { it.id }) { g ->
+                val isDemo = SeedFixtures.isDemoId(g.id)
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("${g.name} [${g.labelType.name}]", fontWeight = FontWeight.Bold)
+                            Text(
+                                text = String.format(
+                                    Locale.US,
+                                    "รัศมี ${g.radiusMeters.toInt()}m • ซ่อนแจ้งเตือน: %s • (%.4f, %.4f)",
+                                    if (g.suppressParkingNotification) "เปิด" else "ปิด",
+                                    g.lat,
+                                    g.lng,
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            if (isDemo) {
+                                Text(
+                                    text = "DEMO",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = {
+                                editingGeofence = g
+                                showGeofenceDialog = true
+                            },
+                        ) {
+                            Icon(Icons.Default.Edit, contentDescription = "แก้ไข Geofence")
+                        }
+                        IconButton(onClick = { deletingGeofence = g }) {
+                            Icon(Icons.Default.Delete, contentDescription = "ลบ Geofence", tint = MaterialTheme.colorScheme.error)
+                        }
+                    }
                 }
             }
         }
@@ -172,119 +392,358 @@ fun SettingsScreen(
         )
     }
 
-    if (showAddVehicle) {
-        AddVehicleDialog(
-            onDismiss = { showAddVehicle = false },
-            onSave = { name, plate, model, mode, odo, tank, ticks, btName, btMac, obdType, obdAddr ->
-                onAddVehicle(name, plate, model, mode, odo, tank, ticks, btName, btMac, obdType, obdAddr)
-                showAddVehicle = false
+    if (showClearDemoConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearDemoConfirm = false },
+            title = { Text("ลบข้อมูล Demo ทั้งหมด?") },
+            text = {
+                Text("ระบบจะลบรถตัวอย่าง, Geofence ตัวอย่าง, เอกสารฉุกเฉินตัวอย่าง และประวัติ Demo ทั้งหมด (ข้อมูลที่คุณเพิ่มเองจะยังคงอยู่ครบ)")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onClearAllDemoData()
+                        showClearDemoConfirm = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                ) {
+                    Text("ยืนยันลบ Demo")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearDemoConfirm = false }) { Text("ยกเลิก") }
             },
         )
     }
 
-    if (showAddGeofence) {
-        AddGeofenceDialog(
-            onDismiss = { showAddGeofence = false },
-            onSave = { name, type, lat, lng, radius ->
-                onAddGeofence(name, type, lat, lng, radius)
-                showAddGeofence = false
+    deletingVehicle?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deletingVehicle = null },
+            title = { Text("ลบข้อมูลรถยนต์?") },
+            text = {
+                Text("ยืนยันลบ \"${target.name}\" (${target.plateNumber}) และประวัติทั้งหมดของรถคันนี้ (น้ำมัน, ทริป, ซ่อมบำรุง, จอดรถ)?")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteVehicle(target.id)
+                        deletingVehicle = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                ) {
+                    Text("ลบรถ")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingVehicle = null }) { Text("ยกเลิก") }
+            },
+        )
+    }
+
+    deletingGeofence?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deletingGeofence = null },
+            title = { Text("ลบ Geofence?") },
+            text = { Text("ยืนยันลบพื้นที่ \"${target.name}\" [${target.labelType.name}]?") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteGeofence(target.id)
+                        deletingGeofence = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                ) {
+                    Text("ลบพื้นที่")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingGeofence = null }) { Text("ยกเลิก") }
+            },
+        )
+    }
+
+    if (showVehicleDialog) {
+        VehicleFormDialog(
+            initialVehicle = editingVehicle,
+            onDismiss = {
+                showVehicleDialog = false
+                editingVehicle = null
+            },
+            onSave = { name, plate, model, mode, odo, tank, ticks, btName, btMac, obdType, obdAddr ->
+                val target = editingVehicle
+                if (target != null) {
+                    onUpdateVehicle(target, name, plate, model, mode, odo, tank, ticks, btName, btMac, obdType, obdAddr)
+                } else {
+                    onAddVehicle(name, plate, model, mode, odo, tank, ticks, btName, btMac, obdType, obdAddr)
+                }
+                showVehicleDialog = false
+                editingVehicle = null
+            },
+        )
+    }
+
+    if (showGeofenceDialog) {
+        GeofenceMapPickerDialog(
+            initialGeofence = editingGeofence,
+            onDismiss = {
+                showGeofenceDialog = false
+                editingGeofence = null
+            },
+            onSave = { name, type, lat, lng, radius, suppressAlert ->
+                val target = editingGeofence
+                if (target != null) {
+                    onUpdateGeofence(target, name, type, lat, lng, radius, suppressAlert)
+                } else {
+                    onAddGeofence(name, type, lat, lng, radius, suppressAlert)
+                }
+                showGeofenceDialog = false
+                editingGeofence = null
             },
         )
     }
 }
 
 @Composable
-private fun AddVehicleDialog(
+private fun VehicleFormDialog(
+    initialVehicle: VehicleEntity?,
     onDismiss: () -> Unit,
     onSave: (String, String, String, VehicleFuelMode, Double, Double, Int, String, String, ObdConnectionType, String) -> Unit,
 ) {
-    var name by remember { mutableStateOf("My Vehicle") }
-    var plate by remember { mutableStateOf("กข 9999 (Demo)") }
-    var model by remember { mutableStateOf("Compact SUV") }
-    var fuelMode by remember { mutableStateOf(VehicleFuelMode.GASOLINE) }
-    var odo by remember { mutableStateOf("10000") }
-    var tank by remember { mutableStateOf("45") }
-    var ticks by remember { mutableStateOf("10") }
-    var btName by remember { mutableStateOf("CarAudio") }
-    var btMac by remember { mutableStateOf("") }
-    var obdType by remember { mutableStateOf(ObdConnectionType.BLUETOOTH_SPP) }
-    var obdAddr by remember { mutableStateOf("192.168.0.10:35000") }
+    var name by remember(initialVehicle) { mutableStateOf(initialVehicle?.name ?: "") }
+    var plate by remember(initialVehicle) { mutableStateOf(initialVehicle?.plateNumber ?: "") }
+    var model by remember(initialVehicle) { mutableStateOf(initialVehicle?.makeModel ?: "") }
+    var fuelMode by remember(initialVehicle) { mutableStateOf(initialVehicle?.fuelMode ?: VehicleFuelMode.GASOLINE) }
+    var odo by remember(initialVehicle) {
+        mutableStateOf(initialVehicle?.currentOdoKm?.let { if (it % 1.0 == 0.0) it.toInt().toString() else it.toString() } ?: "0")
+    }
+    var tank by remember(initialVehicle) {
+        mutableStateOf(initialVehicle?.tankCapacityLiters?.let { if (it % 1.0 == 0.0) it.toInt().toString() else it.toString() } ?: "45")
+    }
+    var ticks by remember(initialVehicle) { mutableStateOf(initialVehicle?.gaugeTotalTicks?.toString() ?: "10") }
+    var btName by remember(initialVehicle) { mutableStateOf(initialVehicle?.btStereoName ?: "") }
+    var btMac by remember(initialVehicle) { mutableStateOf(initialVehicle?.btStereoMac ?: "") }
+    var obdType by remember(initialVehicle) { mutableStateOf(initialVehicle?.obdConnectionType ?: ObdConnectionType.BLUETOOTH_SPP) }
+    var obdAddr by remember(initialVehicle) { mutableStateOf(initialVehicle?.obdAddress ?: "") }
+
+    var activeBtPickerMode by remember { mutableStateOf<BluetoothPickerMode?>(null) }
+    var showManualBtFields by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Add Vehicle") },
+        title = { Text(if (initialVehicle == null) "เพิ่มรถยนต์ใหม่" else "แก้ไขข้อมูลรถยนต์") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name") }, singleLine = true)
-                OutlinedTextField(value = plate, onValueChange = { plate = it }, label = { Text("Plate") }, singleLine = true)
-                OutlinedTextField(value = model, onValueChange = { model = it }, label = { Text("Make & Model") }, singleLine = true)
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("ชื่อเรียก (เช่น รถเก๋ง, รถบ้าน)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = plate,
+                    onValueChange = { plate = it },
+                    label = { Text("ทะเบียนรถ") },
+                    placeholder = { Text("เช่น กข 1234") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = model,
+                    onValueChange = { model = it },
+                    label = { Text("ยี่ห้อ / รุ่น / ปี") },
+                    placeholder = { Text("เช่น Honda Civic e:HEV 2024") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     VehicleFuelMode.entries.forEach { m ->
                         FilterChip(selected = fuelMode == m, onClick = { fuelMode = m }, label = { Text(m.name) })
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedTextField(value = odo, onValueChange = { odo = it }, label = { Text("ODO") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f), singleLine = true)
-                    OutlinedTextField(value = tank, onValueChange = { tank = it }, label = { Text("Tank/kWh") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f), singleLine = true)
-                    OutlinedTextField(value = ticks, onValueChange = { ticks = it }, label = { Text("Ticks") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f), singleLine = true)
+                    OutlinedTextField(
+                        value = odo,
+                        onValueChange = { odo = it },
+                        label = { Text("ODO") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f),
+                        singleLine = true,
+                    )
+                    OutlinedTextField(
+                        value = tank,
+                        onValueChange = { tank = it },
+                        label = { Text("Tank/kWh") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f),
+                        singleLine = true,
+                    )
+                    OutlinedTextField(
+                        value = ticks,
+                        onValueChange = { ticks = it },
+                        label = { Text("Ticks") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f),
+                        singleLine = true,
+                    )
                 }
-                OutlinedTextField(value = btName, onValueChange = { btName = it }, label = { Text("Car Stereo BT Name") }, singleLine = true)
-                OutlinedTextField(value = btMac, onValueChange = { btMac = it }, label = { Text("Car Stereo BT MAC") }, singleLine = true)
+
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Bluetooth เครื่องเสียงรถ (Auto Trip & Park)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = if (btName.isNotBlank() || btMac.isNotBlank()) {
+                                "${btName.ifBlank { "BT" }} (${btMac.ifBlank { "-" }})"
+                            } else {
+                                "ยังไม่ได้เลือกอุปกรณ์ Bluetooth"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        FilledTonalButton(
+                            onClick = { activeBtPickerMode = BluetoothPickerMode.CAR_STEREO },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(Icons.Default.Bluetooth, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("เลือก Bluetooth จากในเครื่อง")
+                        }
+                        TextButton(
+                            onClick = { showManualBtFields = !showManualBtFields },
+                            modifier = Modifier.align(Alignment.End),
+                        ) {
+                            Text(if (showManualBtFields) "ซ่อนช่องกรอกเอง" else "กรอกชื่อ / MAC เอง")
+                        }
+                        if (showManualBtFields) {
+                            OutlinedTextField(
+                                value = btName,
+                                onValueChange = { btName = it },
+                                label = { Text("Car Stereo BT Name") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            OutlinedTextField(
+                                value = btMac,
+                                onValueChange = { btMac = it },
+                                label = { Text("Car Stereo BT MAC") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                }
+
+                Text("การเชื่อมต่อ OBD-II", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                 Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     ObdConnectionType.entries.forEach { t ->
-                        FilterChip(selected = obdType == t, onClick = { obdType = t }, label = { Text(t.name) })
+                        FilterChip(
+                            selected = obdType == t,
+                            onClick = {
+                                obdType = t
+                                if (t == ObdConnectionType.WIFI_TCP && obdAddr.isBlank()) {
+                                    obdAddr = "192.168.0.10:35000"
+                                }
+                            },
+                            label = { Text(t.name) },
+                        )
                     }
                 }
-                OutlinedTextField(value = obdAddr, onValueChange = { obdAddr = it }, label = { Text("OBD MAC or IP:Port") }, singleLine = true)
+
+                when (obdType) {
+                    ObdConnectionType.BLUETOOTH_SPP,
+                    ObdConnectionType.BLE_GATT -> {
+                        OutlinedButton(
+                            onClick = { activeBtPickerMode = BluetoothPickerMode.OBD_ADAPTER },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(Icons.Default.Sensors, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                if (obdAddr.isNotBlank()) "OBD BT: $obdAddr (เปลี่ยน)" else "เลือก Bluetooth OBD-II จากในเครื่อง"
+                            )
+                        }
+                        if (showManualBtFields) {
+                            OutlinedTextField(
+                                value = obdAddr,
+                                onValueChange = { obdAddr = it },
+                                label = { Text("OBD MAC Address") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+
+                    ObdConnectionType.WIFI_TCP -> {
+                        OutlinedTextField(
+                            value = obdAddr,
+                            onValueChange = { obdAddr = it },
+                            label = { Text("OBD Wi-Fi IP:Port") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+
+                    ObdConnectionType.MOCK -> Unit
+                }
             }
         },
         confirmButton = {
-            Button(onClick = {
-                onSave(
-                    name, plate, model, fuelMode,
-                    odo.toDoubleOrNull() ?: 0.0,
-                    tank.toDoubleOrNull() ?: 45.0,
-                    ticks.toIntOrNull() ?: 10,
-                    btName, btMac, obdType, obdAddr,
-                )
-            }) { Text("Save") }
+            Button(
+                enabled = name.isNotBlank(),
+                onClick = {
+                    val cleanObdAddr = if (obdType == ObdConnectionType.MOCK) "" else obdAddr.trim()
+                    onSave(
+                        name.trim(),
+                        plate.trim(),
+                        model.trim(),
+                        fuelMode,
+                        odo.toDoubleOrNull() ?: 0.0,
+                        tank.toDoubleOrNull() ?: 45.0,
+                        ticks.toIntOrNull() ?: 10,
+                        btName.trim(),
+                        btMac.trim(),
+                        obdType,
+                        cleanObdAddr,
+                    )
+                },
+            ) { Text("บันทึก") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("ยกเลิก") } },
     )
-}
 
-@Composable
-private fun AddGeofenceDialog(
-    onDismiss: () -> Unit,
-    onSave: (String, GeofenceLabelType, Double, Double, Double) -> Unit,
-) {
-    var name by remember { mutableStateOf("Home") }
-    var type by remember { mutableStateOf(GeofenceLabelType.HOME) }
-    var lat by remember { mutableStateOf("13.7563") }
-    var lng by remember { mutableStateOf("100.5018") }
-    var radius by remember { mutableStateOf("150") }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Add Geofence") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    GeofenceLabelType.entries.forEach { t ->
-                        FilterChip(selected = type == t, onClick = { type = t; name = t.name }, label = { Text(t.name) })
+    activeBtPickerMode?.let { mode ->
+        BluetoothDevicePickerDialog(
+            mode = mode,
+            selectedMac = if (mode == BluetoothPickerMode.CAR_STEREO) btMac else obdAddr,
+            onDismiss = { activeBtPickerMode = null },
+            onSelectDevice = { pickedName, pickedMac ->
+                when (mode) {
+                    BluetoothPickerMode.CAR_STEREO -> {
+                        btName = pickedName
+                        btMac = pickedMac
+                    }
+                    BluetoothPickerMode.OBD_ADAPTER -> {
+                        obdAddr = pickedMac
                     }
                 }
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name") }, singleLine = true)
-                OutlinedTextField(value = lat, onValueChange = { lat = it }, label = { Text("Latitude") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
-                OutlinedTextField(value = lng, onValueChange = { lng = it }, label = { Text("Longitude") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
-                OutlinedTextField(value = radius, onValueChange = { radius = it }, label = { Text("Radius (m)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
-            }
-        },
-        confirmButton = {
-            Button(onClick = {
-                onSave(name, type, lat.toDoubleOrNull() ?: 13.7563, lng.toDoubleOrNull() ?: 100.5018, radius.toDoubleOrNull() ?: 150.0)
-            }) { Text("Save") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
+                activeBtPickerMode = null
+            },
+            onClearSelection = {
+                when (mode) {
+                    BluetoothPickerMode.CAR_STEREO -> {
+                        btName = ""
+                        btMac = ""
+                    }
+                    BluetoothPickerMode.OBD_ADAPTER -> {
+                        obdAddr = ""
+                    }
+                }
+            },
+        )
+    }
 }

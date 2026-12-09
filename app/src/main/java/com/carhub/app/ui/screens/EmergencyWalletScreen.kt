@@ -14,10 +14,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -28,10 +33,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.carhub.app.data.local.EmergencyDocEntity
 import com.carhub.app.data.model.EmergencyDocType
 import com.carhub.app.ui.viewmodel.CarHubUiState
 
@@ -39,9 +46,11 @@ import com.carhub.app.ui.viewmodel.CarHubUiState
 fun EmergencyWalletScreen(
     state: CarHubUiState,
     onAddDoc: (EmergencyDocType, String, String, String, String, String) -> Unit,
+    onDeleteDoc: (String) -> Unit,
 ) {
     val context = LocalContext.current
     var showAddDialog by remember { mutableStateOf(false) }
+    var deletingDoc by remember { mutableStateOf<EmergencyDocEntity?>(null) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(16.dp),
@@ -62,9 +71,18 @@ fun EmergencyWalletScreen(
         items(state.emergencyDocs, key = { it.id }) { doc ->
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(14.dp)) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(doc.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                        Text(doc.docType.name, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(doc.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text(doc.docType.name, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                        }
+                        IconButton(onClick = { deletingDoc = doc }) {
+                            Icon(Icons.Default.Delete, contentDescription = "ลบเอกสาร", tint = MaterialTheme.colorScheme.error)
+                        }
                     }
                     Spacer(modifier = Modifier.height(4.dp))
                     Text("Doc/Policy #: ${doc.documentNumber}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
@@ -95,6 +113,28 @@ fun EmergencyWalletScreen(
             onSave = { type, title, num, provider, phone, expiry ->
                 onAddDoc(type, title, num, provider, phone, expiry)
                 showAddDialog = false
+            },
+        )
+    }
+
+    deletingDoc?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deletingDoc = null },
+            title = { Text("ลบเอกสารฉุกเฉิน?") },
+            text = { Text("ยืนยันลบ \"${target.title}\"?") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteDoc(target.id)
+                        deletingDoc = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                ) {
+                    Text("ลบเอกสาร")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingDoc = null }) { Text("ยกเลิก") }
             },
         )
     }

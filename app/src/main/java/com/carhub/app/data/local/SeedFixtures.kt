@@ -21,6 +21,8 @@ object SeedFixtures {
     const val DEMO_VEHICLE_ID = "veh_demo_sedan_01"
     const val DEMO_EV_ID = "veh_demo_ev_02"
 
+    fun isDemoId(id: String): Boolean = id.contains("_demo_", ignoreCase = true)
+
     fun demoVehicles(year: Int = DEMO_YEAR): List<VehicleEntity> = listOf(
         VehicleEntity(
             id = DEMO_VEHICLE_ID,

@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -185,4 +186,84 @@ interface CarHubDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertHubOutboxBatch(events: List<HubOutboxEntity>)
+
+    // Delete & Demo Cleanup
+    @Query("DELETE FROM vehicles WHERE id = :vehicleId")
+    suspend fun deleteVehicleById(vehicleId: String)
+
+    @Query("DELETE FROM fuel_logs WHERE vehicleId = :vehicleId")
+    suspend fun deleteFuelLogsByVehicle(vehicleId: String)
+
+    @Query("DELETE FROM trip_logs WHERE vehicleId = :vehicleId")
+    suspend fun deleteTripsByVehicle(vehicleId: String)
+
+    @Query("DELETE FROM obd_telemetry WHERE vehicleId = :vehicleId")
+    suspend fun deleteObdByVehicle(vehicleId: String)
+
+    @Query("DELETE FROM dtc_logs WHERE vehicleId = :vehicleId")
+    suspend fun deleteDtcsByVehicle(vehicleId: String)
+
+    @Query("DELETE FROM maintenance_schedules WHERE vehicleId = :vehicleId")
+    suspend fun deleteSchedulesByVehicle(vehicleId: String)
+
+    @Query("DELETE FROM maintenance_logs WHERE vehicleId = :vehicleId")
+    suspend fun deleteMaintenanceLogsByVehicle(vehicleId: String)
+
+    @Query("DELETE FROM parking_logs WHERE vehicleId = :vehicleId")
+    suspend fun deleteParkingLogsByVehicle(vehicleId: String)
+
+    @Query("DELETE FROM tolls_other WHERE vehicleId = :vehicleId")
+    suspend fun deleteTollsByVehicle(vehicleId: String)
+
+    @Query("DELETE FROM emergency_docs WHERE vehicleId = :vehicleId")
+    suspend fun deleteEmergencyDocsByVehicle(vehicleId: String)
+
+    @Query(
+        "DELETE FROM analytics_hub_outbox WHERE " +
+            "linkedEntityId IN (SELECT id FROM fuel_logs WHERE vehicleId = :vehicleId) OR " +
+            "linkedEntityId IN (SELECT id FROM maintenance_logs WHERE vehicleId = :vehicleId) OR " +
+            "linkedEntityId IN (SELECT id FROM tolls_other WHERE vehicleId = :vehicleId)"
+    )
+    suspend fun deleteOutboxByVehicle(vehicleId: String)
+
+    @Transaction
+    suspend fun deleteVehicleCascade(vehicleId: String) {
+        deleteOutboxByVehicle(vehicleId)
+        deleteFuelLogsByVehicle(vehicleId)
+        deleteTripsByVehicle(vehicleId)
+        deleteObdByVehicle(vehicleId)
+        deleteDtcsByVehicle(vehicleId)
+        deleteSchedulesByVehicle(vehicleId)
+        deleteMaintenanceLogsByVehicle(vehicleId)
+        deleteParkingLogsByVehicle(vehicleId)
+        deleteTollsByVehicle(vehicleId)
+        deleteEmergencyDocsByVehicle(vehicleId)
+        deleteVehicleById(vehicleId)
+    }
+
+    @Query("DELETE FROM geofences WHERE id = :geofenceId")
+    suspend fun deleteGeofenceById(geofenceId: String)
+
+    @Query("DELETE FROM emergency_docs WHERE id = :docId")
+    suspend fun deleteEmergencyDocById(docId: String)
+
+    @Query("DELETE FROM geofences WHERE id LIKE '%_demo_%'")
+    suspend fun deleteDemoGeofences()
+
+    @Query("DELETE FROM emergency_docs WHERE id LIKE '%_demo_%'")
+    suspend fun deleteDemoEmergencyDocs()
+
+    @Query("DELETE FROM analytics_hub_outbox WHERE externalRefId LIKE '%_demo_%' OR linkedEntityId LIKE '%_demo_%'")
+    suspend fun deleteDemoOutbox()
+
+    @Query("SELECT id FROM vehicles WHERE id LIKE '%_demo_%'")
+    suspend fun getDemoVehicleIds(): List<String>
+
+    @Transaction
+    suspend fun clearAllDemoData() {
+        getDemoVehicleIds().forEach { deleteVehicleCascade(it) }
+        deleteDemoGeofences()
+        deleteDemoEmergencyDocs()
+        deleteDemoOutbox()
+    }
 }

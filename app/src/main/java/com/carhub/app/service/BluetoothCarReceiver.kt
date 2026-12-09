@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
 import com.carhub.app.data.local.CarHubDatabase
 import com.carhub.app.data.model.TriggerSource
 import kotlinx.coroutines.CoroutineScope
@@ -68,7 +69,7 @@ class BluetoothCarReceiver : BroadcastReceiver() {
 
             BluetoothDevice.ACTION_ACL_CONNECTED,
             BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
-                val device = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+                val device = IntentCompat.getParcelableExtra(intent, BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
                     ?: return
                 val deviceAddress = runCatching { device.address }.getOrNull().orEmpty()
                 val deviceName = runCatching { device.name }.getOrNull().orEmpty()
@@ -77,7 +78,9 @@ class BluetoothCarReceiver : BroadcastReceiver() {
                 CoroutineScope(Dispatchers.IO).launch {
                     try {
                         val dao = CarHubDatabase.getInstance(context).carHubDao()
-                        val vehicles = dao.getVehiclesByYear(LocalDate.now().year)
+                        val vehicles = dao.getVehiclesByYear(LocalDate.now().year).ifEmpty {
+                            dao.getAvailableYears().firstOrNull()?.let { dao.getVehiclesByYear(it) }.orEmpty()
+                        }
                         val matchedVehicle = vehicles.firstOrNull { v ->
                             (v.btStereoMac.isNotBlank() && v.btStereoMac.equals(deviceAddress, ignoreCase = true)) ||
                                 (v.btStereoName.isNotBlank() && deviceName.contains(v.btStereoName, ignoreCase = true)) ||
