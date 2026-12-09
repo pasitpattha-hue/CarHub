@@ -318,17 +318,26 @@ fun SettingsScreen(
 
                     OutlinedButton(
                         onClick = {
-                            val gearheadIntent = context.packageManager
-                                .getLaunchIntentForPackage("com.google.android.projection.gearhead")
-                            val opened = runCatching {
-                                if (gearheadIntent != null) {
-                                    context.startActivity(gearheadIntent)
-                                    true
-                                } else {
-                                    false
-                                }
+                            val openedSettings = runCatching {
+                                context.startActivity(
+                                    Intent("com.google.android.projection.gearhead.SETTINGS")
+                                        .setPackage("com.google.android.projection.gearhead")
+                                )
+                                true
                             }.getOrDefault(false)
-                            if (!opened) {
+                            val openedLauncher = if (!openedSettings) {
+                                runCatching {
+                                    context.packageManager
+                                        .getLaunchIntentForPackage("com.google.android.projection.gearhead")
+                                        ?.let {
+                                            context.startActivity(it)
+                                            true
+                                        } ?: false
+                                }.getOrDefault(false)
+                            } else {
+                                true
+                            }
+                            if (!openedLauncher) {
                                 runCatching {
                                     context.startActivity(
                                         Intent(

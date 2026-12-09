@@ -35,6 +35,16 @@ object FuelConsumptionEngine {
     }
 
     /**
+     * Computes dispensed liters / kWh from exact amount paid (฿) and price per unit (฿/L or ฿/kWh).
+     */
+    fun computeUnitsFromAmount(totalCost: Double, pricePerUnit: Double): Double {
+        if (!totalCost.isFinite() || !pricePerUnit.isFinite() || totalCost <= 0.0 || pricePerUnit <= 0.0) {
+            return 0.0
+        }
+        return roundMoney(totalCost / pricePerUnit)
+    }
+
+    /**
      * Computes consumption across chronological fuel logs for a vehicle.
      * Supports full-tank fill-ups, partial fill-ups using ticksBefore/ticksAfter (0.5 step),
      * auto-calibration of tank capacity from observed full-tank fills, and EV kWh metrics.

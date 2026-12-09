@@ -23,40 +23,42 @@ export function AddFuelModal({
   const isEv = vehicle.powertrain === 'ev';
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [odoKm, setOdoKm] = useState(() => String(Math.round(lastOdoKm + 420)));
-  const [quantity, setQuantity] = useState(isEv ? '40.0' : '34.5');
-  const [pricePerUnit, setPricePerUnit] = useState(isEv ? '7.50' : '37.85');
+  const [amountPaid, setAmountPaid] = useState(isEv ? '300' : '500');
+  const [pricePerUnit, setPricePerUnit] = useState(isEv ? '7.50' : '36.50');
   const [isFullTank, setIsFullTank] = useState(true);
   const [ticksBefore, setTicksBefore] = useState(2);
   const [ticksAfter, setTicksAfter] = useState(vehicle.gaugeTotalTicks || 8);
-  const [station, setStation] = useState(isEv ? 'EV Station Demo' : 'PTT Demo Station');
+  const [station, setStation] = useState('');
   const [fuelGrade, setFuelGrade] = useState(isEv ? 'DC Fast 120kW' : 'Gasohol 95');
   const [missedPrevious, setMissedPrevious] = useState(false);
 
   if (!isOpen) return null;
 
   const parsedOdo = Number(odoKm) || 0;
-  const parsedQty = Number(quantity) || 0;
+  const parsedAmount = Number(amountPaid) || 0;
   const parsedPrice = Number(pricePerUnit) || 0;
-  const totalCost = roundMoney(parsedQty * parsedPrice);
+  const totalCost = roundMoney(parsedAmount);
+  const computedQty = parsedPrice > 0 && parsedAmount > 0 ? round2(parsedAmount / parsedPrice) : 0;
 
   const sanityAlerts = !missedPrevious
     ? checkOdoSanity({
         lastOdoKm,
         newOdoKm: parsedOdo,
-        litersOrKwh: parsedQty,
+        litersOrKwh: computedQty,
         powertrain: vehicle.powertrain,
       })
     : [];
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (computedQty <= 0 || totalCost <= 0) return;
     const log: FuelLog = {
       fuelLogId: `fuel-${Date.now()}`,
       vehicleId: vehicle.vehicleId,
       date,
       odoKm: round2(parsedOdo),
-      liters: isEv ? 0 : round2(parsedQty),
-      energyKwh: isEv ? round2(parsedQty) : undefined,
+      liters: isEv ? 0 : computedQty,
+      energyKwh: isEv ? computedQty : undefined,
       pricePerUnit: roundMoney(parsedPrice),
       totalCost,
       isFullTank,
@@ -129,20 +131,20 @@ export function AddFuelModal({
 
           <div className="grid grid-cols-3 gap-2.5">
             <div>
-              <label className="block text-[11px] text-slate-400 mb-1">
-                {isEv ? 'พลังงาน (kWh)' : 'ปริมาณ (ลิตร)'}
-              </label>
+              <label className="block text-[11px] text-slate-400 mb-1">จำนวนเงินที่เติม (฿)</label>
               <input
                 type="number"
                 step="0.01"
                 inputMode="decimal"
-                value={quantity}
-                onChange={(e) => setQuantity(e.target.value)}
+                value={amountPaid}
+                onChange={(e) => setAmountPaid(e.target.value)}
                 className="crystal-input rounded-xl px-3 py-2 text-xs w-full tabular-nums"
               />
             </div>
             <div>
-              <label className="block text-[11px] text-slate-400 mb-1">ราคา/หน่วย (฿)</label>
+              <label className="block text-[11px] text-slate-400 mb-1">
+                {isEv ? 'ราคา (฿/kWh)' : 'ราคาน้ำมัน (฿/ลิตร)'}
+              </label>
               <input
                 type="number"
                 step="0.01"
@@ -153,11 +155,30 @@ export function AddFuelModal({
               />
             </div>
             <div>
-              <label className="block text-[11px] text-slate-400 mb-1">รวมเงิน (฿)</label>
+              <label className="block text-[11px] text-slate-400 mb-1">
+                {isEv ? 'ปริมาณ (kWh)' : 'ปริมาณที่คำนวณได้ (ลิตร)'}
+              </label>
               <div className="crystal-well rounded-xl px-3 py-2 text-xs font-semibold text-emerald-300 tabular-nums">
-                ฿{totalCost.toFixed(2)}
+                {computedQty.toFixed(2)} {isEv ? 'kWh' : 'L'}
               </div>
             </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {[300, 500, 800, 1000].map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                onClick={() => setAmountPaid(String(preset))}
+                className={`px-2.5 py-1 rounded-lg text-[11px] border cursor-pointer ${
+                  amountPaid === String(preset)
+                    ? 'bg-sky-500/25 border-sky-400 text-sky-200'
+                    : 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'
+                }`}
+              >
+                {preset.toLocaleString()}฿
+              </button>
+            ))}
           </div>
 
           <div className="grid grid-cols-2 gap-3">
@@ -166,6 +187,7 @@ export function AddFuelModal({
               <input
                 type="text"
                 value={station}
+                placeholder="เช่น ปตท., บางจาก"
                 onChange={(e) => setStation(e.target.value)}
                 className="crystal-input rounded-xl px-3 py-2 text-xs w-full"
               />

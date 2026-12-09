@@ -62,4 +62,12 @@ class FuelConsumptionEngineTest {
         assertEquals(15.0, results[1].kwhPer100Km!!, 0.01) // (45 / 300) * 100
         assertTrue(results[1].costPerKm!! > 1.0)
     }
+
+    @Test
+    fun `computeUnitsFromAmount computes exact 2-decimal liters from Baht and price per liter`() {
+        assertEquals(27.36, FuelConsumptionEngine.computeUnitsFromAmount(1000.0, 36.55), 0.001)
+        assertEquals(14.29, FuelConsumptionEngine.computeUnitsFromAmount(500.0, 35.00), 0.001)
+        assertEquals(0.0, FuelConsumptionEngine.computeUnitsFromAmount(500.0, 0.0), 0.001)
+        assertEquals(0.0, FuelConsumptionEngine.computeUnitsFromAmount(-100.0, 35.00), 0.001)
+    }
 }

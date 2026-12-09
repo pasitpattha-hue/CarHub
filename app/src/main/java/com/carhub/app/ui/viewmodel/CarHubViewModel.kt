@@ -29,6 +29,7 @@ import com.carhub.app.data.model.TollOtherCategory
 import com.carhub.app.data.model.TriggerSource
 import com.carhub.app.data.model.UpcomingObligation
 import com.carhub.app.data.model.VehicleFuelMode
+import com.carhub.app.data.model.formatMoney2Dec
 import com.carhub.app.data.model.roundMoney
 import com.carhub.app.data.remote.CarHubDriveSyncSerializer
 import com.carhub.app.domain.DtcClearToken
@@ -342,7 +343,7 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
     fun addFuelLog(
         date: String,
         odometerKm: Double,
-        litersOrKwh: Double,
+        totalCost: Double,
         pricePerUnit: Double,
         isFullTank: Boolean,
         ticksBefore: Double?,
@@ -353,7 +354,11 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch(Dispatchers.IO) {
             val state = uiState.value
             val vehicle = state.activeVehicle ?: return@launch
-            val totalCost = roundMoney(litersOrKwh * pricePerUnit)
+            val cleanTotalCost = roundMoney(totalCost)
+            val cleanPrice = roundMoney(pricePerUnit)
+            val computedUnits = FuelConsumptionEngine.computeUnitsFromAmount(cleanTotalCost, cleanPrice)
+            if (cleanTotalCost <= 0.0 || cleanPrice <= 0.0 || computedUnits <= 0.0) return@launch
+
             val nowIso = Instant.now().toString()
             val logId = "fuel_${UUID.randomUUID().toString().take(8)}"
             val refId = "car_fuel_${state.activeYear}_$logId"
@@ -367,9 +372,9 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
                 year = state.activeYear,
                 date = date,
                 odometerKm = roundMoney(odometerKm),
-                litersOrKwh = roundMoney(litersOrKwh),
-                pricePerUnit = roundMoney(pricePerUnit),
-                totalCost = totalCost,
+                litersOrKwh = computedUnits,
+                pricePerUnit = cleanPrice,
+                totalCost = cleanTotalCost,
                 isFullTank = isFullTank,
                 ticksBefore = snappedBefore,
                 ticksAfter = snappedAfter,
@@ -434,10 +439,10 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
                     sourceYear = state.activeYear,
                     type = "expense",
                     subCategory = "รถยนต์",
-                    amount = totalCost,
+                    amount = cleanTotalCost,
                     date = date,
                     title = "${vehicle.name} Fuel ($fuelGrade)",
-                    note = "${roundMoney(litersOrKwh)} L @ ${roundMoney(pricePerUnit)} • ODO ${roundMoney(odometerKm)}",
+                    note = "${formatMoney2Dec(computedUnits)} L @ ${formatMoney2Dec(cleanPrice)} • ODO ${formatMoney2Dec(odometerKm)}",
                     linkedEntityId = logId,
                     status = "pending_review",
                     updatedAt = nowIso,
@@ -449,7 +454,7 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
                 statusBanner = if (issues.isNotEmpty()) {
                     "Fuel saved with Sanity Alert: ${issues.first().message}"
                 } else {
-                    "Fuel logged & synced to HUB_OUTBOX (฿${roundMoney(totalCost)})"
+                    "Fuel logged & synced to HUB_OUTBOX (฿${formatMoney2Dec(cleanTotalCost)} • ${formatMoney2Dec(computedUnits)} L)"
                 },
             )
         }
