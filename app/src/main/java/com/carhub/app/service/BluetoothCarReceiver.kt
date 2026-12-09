@@ -6,7 +6,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import androidx.core.app.RemoteInput
-import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import com.carhub.app.data.local.CarHubDatabase
 import com.carhub.app.data.model.TriggerSource
@@ -30,7 +29,7 @@ class BluetoothCarReceiver : BroadcastReceiver() {
                     ?.toString()
                     ?.trim()
                     ?: return
-                val pendingResult = goAsync()
+                val pendingResult: PendingResult? = goAsync()
                 CoroutineScope(Dispatchers.IO).launch {
                     try {
                         val dao = CarHubDatabase.getInstance(context).carHubDao()
@@ -39,14 +38,14 @@ class BluetoothCarReceiver : BroadcastReceiver() {
                             dao.upsertParkingLog(spot.copy(floorZonePillar = inputText, updatedAt = Instant.now().toString()))
                         }
                     } finally {
-                        pendingResult.finish()
+                        runCatching { pendingResult?.finish() }
                     }
                 }
             }
 
             ParkingAutoSaver.ACTION_START_TIMER -> {
                 val parkingId = intent.getStringExtra(ParkingAutoSaver.EXTRA_PARKING_ID) ?: return
-                val pendingResult = goAsync()
+                val pendingResult: PendingResult? = goAsync()
                 CoroutineScope(Dispatchers.IO).launch {
                     try {
                         val dao = CarHubDatabase.getInstance(context).carHubDao()
@@ -62,7 +61,7 @@ class BluetoothCarReceiver : BroadcastReceiver() {
                             )
                         }
                     } finally {
-                        pendingResult.finish()
+                        runCatching { pendingResult?.finish() }
                     }
                 }
             }
@@ -73,7 +72,7 @@ class BluetoothCarReceiver : BroadcastReceiver() {
                     ?: return
                 val deviceAddress = runCatching { device.address }.getOrNull().orEmpty()
                 val deviceName = runCatching { device.name }.getOrNull().orEmpty()
-                val pendingResult = goAsync()
+                val pendingResult: PendingResult? = goAsync()
 
                 CoroutineScope(Dispatchers.IO).launch {
                     try {
@@ -93,23 +92,22 @@ class BluetoothCarReceiver : BroadcastReceiver() {
                             TriggerSource.BT_STEREO
                         }
 
-                        val serviceIntent = Intent(context, CarTripForegroundService::class.java).apply {
-                            this.action = if (action == BluetoothDevice.ACTION_ACL_CONNECTED) {
-                                CarTripForegroundService.ACTION_START_TRIP
-                            } else {
-                                CarTripForegroundService.ACTION_END_TRIP_SAVE_PARKING
-                            }
-                            putExtra(CarTripForegroundService.EXTRA_VEHICLE_ID, matchedVehicle.id)
-                            putExtra(CarTripForegroundService.EXTRA_TRIGGER_SOURCE, trigger.name)
-                        }
-
                         if (action == BluetoothDevice.ACTION_ACL_CONNECTED) {
-                            ContextCompat.startForegroundService(context, serviceIntent)
+                            DriveTriggerLauncher.startTripForTrigger(
+                                context = context,
+                                vehicleId = matchedVehicle.id,
+                                triggerSource = trigger,
+                            )
                         } else {
-                            context.startService(serviceIntent)
+                            DriveTriggerLauncher.endTripForTrigger(
+                                context = context,
+                                vehicleId = matchedVehicle.id,
+                                triggerSource = trigger,
+                                saveParking = true,
+                            )
                         }
                     } finally {
-                        pendingResult.finish()
+                        runCatching { pendingResult?.finish() }
                     }
                 }
             }

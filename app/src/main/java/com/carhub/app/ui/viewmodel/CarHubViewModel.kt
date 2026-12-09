@@ -1,8 +1,9 @@
 package com.carhub.app.ui.viewmodel
 
 import android.app.Application
-import android.content.Context
+import androidx.car.app.connection.CarConnection
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.Observer
 import androidx.lifecycle.viewModelScope
 import com.carhub.app.data.local.CarHubDatabase
 import com.carhub.app.data.local.DtcLogEntity
@@ -46,6 +47,11 @@ import com.carhub.app.domain.OdoSanityIssue
 import com.carhub.app.domain.ParkingAndGeofenceEngine
 import com.carhub.app.domain.ScheduleForecast
 import com.carhub.app.domain.YearlyRolloverManager
+import com.carhub.app.service.ActiveDriveSnapshot
+import com.carhub.app.service.AndroidAutoStatus
+import com.carhub.app.service.CarHubAutomationPrefs
+import com.carhub.app.service.DriveTriggerLauncher
+import com.carhub.app.service.LiveDriveBus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -97,6 +103,10 @@ data class CarHubUiState(
     val lastDriveExportJson: String? = null,
     val lastSanityIssues: List<OdoSanityIssue> = emptyList(),
     val statusBanner: String? = null,
+    val androidAutoStatus: AndroidAutoStatus = AndroidAutoStatus.NOT_CONNECTED,
+    val activeDrive: ActiveDriveSnapshot = ActiveDriveSnapshot(),
+    val autoTripOnAndroidAuto: Boolean = true,
+    val autoParkingOnAndroidAuto: Boolean = true,
 ) {
     val activeVehicle: VehicleEntity?
         get() = vehicles.firstOrNull { it.id == selectedVehicleId } ?: vehicles.firstOrNull()
@@ -115,28 +125,74 @@ private data class TransientState(
     val lastDriveExportJson: String? = null,
     val lastSanityIssues: List<OdoSanityIssue> = emptyList(),
     val statusBanner: String? = null,
+    val autoTripOnAndroidAuto: Boolean = true,
+    val autoParkingOnAndroidAuto: Boolean = true,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class CarHubViewModel(application: Application) : AndroidViewModel(application) {
 
     private val dao = CarHubDatabase.getInstance(application).carHubDao()
-    private val prefs = application.getSharedPreferences("carhub_prefs", Context.MODE_PRIVATE)
     private val activeYearFlow = MutableStateFlow(SeedFixtures.DEMO_YEAR)
-    private val transientFlow = MutableStateFlow(TransientState())
+    private val transientFlow = MutableStateFlow(
+        TransientState(
+            autoTripOnAndroidAuto = CarHubAutomationPrefs.isAutoTripOnAndroidAuto(application),
+            autoParkingOnAndroidAuto = CarHubAutomationPrefs.isAutoParkingOnAndroidAuto(application),
+        )
+    )
     private val mockObdAdapter = MockObdAdapter()
 
+    private val carConnectionLiveData = CarConnection(application).type
+    private var lastCarConnectionType: Int? = null
+    private val carConnectionObserver = Observer<Int> { connType ->
+        val nextStatus = when (connType) {
+            CarConnection.CONNECTION_TYPE_PROJECTION -> AndroidAutoStatus.PROJECTION
+            CarConnection.CONNECTION_TYPE_NATIVE -> AndroidAutoStatus.NATIVE
+            else -> AndroidAutoStatus.NOT_CONNECTED
+        }
+        LiveDriveBus.androidAutoStatus.value = nextStatus
+
+        val prev = lastCarConnectionType
+        lastCarConnectionType = connType
+        val isNowConnected = nextStatus != AndroidAutoStatus.NOT_CONNECTED
+        val wasConnected = prev == CarConnection.CONNECTION_TYPE_PROJECTION || prev == CarConnection.CONNECTION_TYPE_NATIVE
+
+        val appCtx = getApplication<Application>()
+        if (isNowConnected && !wasConnected) {
+            if (CarHubAutomationPrefs.isAutoTripOnAndroidAuto(appCtx) && !LiveDriveBus.activeDrive.value.isRecording) {
+                DriveTriggerLauncher.startTripForTrigger(
+                    context = appCtx,
+                    vehicleId = uiState.value.activeVehicle?.id,
+                    triggerSource = TriggerSource.ANDROID_AUTO,
+                )
+            }
+        } else if (!isNowConnected && wasConnected) {
+            DriveTriggerLauncher.endTripForTrigger(
+                context = appCtx,
+                vehicleId = uiState.value.activeVehicle?.id,
+                triggerSource = TriggerSource.ANDROID_AUTO,
+                saveParking = CarHubAutomationPrefs.isAutoParkingOnAndroidAuto(appCtx),
+            )
+        }
+    }
+
     init {
+        runCatching { carConnectionLiveData.observeForever(carConnectionObserver) }
         viewModelScope.launch(Dispatchers.IO) {
-            if (!prefs.getBoolean(KEY_DEMO_SEEDED, false)) {
+            if (!CarHubAutomationPrefs.isDemoSeeded(getApplication())) {
                 SeedFixtures.seedIfEmpty(dao)
-                prefs.edit().putBoolean(KEY_DEMO_SEEDED, true).apply()
+                CarHubAutomationPrefs.markDemoSeeded(getApplication())
             }
             val years = dao.getAvailableYears()
             if (years.isNotEmpty() && activeYearFlow.value !in years) {
                 activeYearFlow.value = years.first()
             }
         }
+    }
+
+    override fun onCleared() {
+        runCatching { carConnectionLiveData.removeObserver(carConnectionObserver) }
+        super.onCleared()
     }
 
     private val yearScopedBase = activeYearFlow.flatMapLatest { year ->
@@ -171,12 +227,20 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
         Triple(years, docs, fences)
     }
 
+    private val automationFlow = combine(
+        LiveDriveBus.androidAutoStatus,
+        LiveDriveBus.activeDrive,
+    ) { aaStatus, activeDrive ->
+        aaStatus to activeDrive
+    }
+
     val uiState: StateFlow<CarHubUiState> = combine(
         yearScopedBase,
         yearScopedExtras,
         globalData,
         transientFlow,
-    ) { a, b, global, tr ->
+        automationFlow,
+    ) { a, b, global, tr, (aaStatus, driveSnap) ->
         val vehicle = a.vehicles.firstOrNull { it.id == tr.selectedVehicleId }
             ?: a.vehicles.firstOrNull { it.isPrimary }
             ?: a.vehicles.firstOrNull()
@@ -252,6 +316,10 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
             lastDriveExportJson = tr.lastDriveExportJson,
             lastSanityIssues = tr.lastSanityIssues,
             statusBanner = tr.statusBanner,
+            androidAutoStatus = aaStatus,
+            activeDrive = driveSnap,
+            autoTripOnAndroidAuto = tr.autoTripOnAndroidAuto,
+            autoParkingOnAndroidAuto = tr.autoParkingOnAndroidAuto,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -844,7 +912,7 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
 
     fun deleteVehicle(vehicleId: String) {
         viewModelScope.launch(Dispatchers.IO) {
-            prefs.edit().putBoolean(KEY_DEMO_SEEDED, true).apply()
+            CarHubAutomationPrefs.markDemoSeeded(getApplication())
             dao.deleteVehicleCascade(vehicleId)
             val remaining = dao.getVehiclesByYear(activeYearFlow.value)
             val nextId = remaining.firstOrNull { it.isPrimary }?.id ?: remaining.firstOrNull()?.id.orEmpty()
@@ -853,6 +921,67 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
                 statusBanner = "ลบข้อมูลรถแล้ว",
             )
         }
+    }
+
+    fun setPrimaryVehicle(vehicleId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val year = activeYearFlow.value
+            val vehicles = dao.getVehiclesByYear(year)
+            if (vehicles.none { it.id == vehicleId }) return@launch
+            val nowIso = Instant.now().toString()
+            val updated = vehicles.map { v ->
+                v.copy(isPrimary = v.id == vehicleId, updatedAt = nowIso)
+            }
+            dao.upsertVehicles(updated)
+            val targetName = updated.firstOrNull { it.id == vehicleId }?.name.orEmpty()
+            transientFlow.value = transientFlow.value.copy(
+                selectedVehicleId = vehicleId,
+                statusBanner = "ตั้งรถหลักสำหรับ Android Auto เป็น $targetName แล้ว",
+            )
+        }
+    }
+
+    fun setAutoTripOnAndroidAuto(enabled: Boolean) {
+        CarHubAutomationPrefs.setAutoTripOnAndroidAuto(getApplication(), enabled)
+        transientFlow.value = transientFlow.value.copy(
+            autoTripOnAndroidAuto = enabled,
+            statusBanner = if (enabled) "เปิดบันทึกทริปอัตโนมัติเมื่อต่อ Android Auto" else "ปิดบันทึกทริปอัตโนมัติเมื่อต่อ Android Auto",
+        )
+    }
+
+    fun setAutoParkingOnAndroidAuto(enabled: Boolean) {
+        CarHubAutomationPrefs.setAutoParkingOnAndroidAuto(getApplication(), enabled)
+        transientFlow.value = transientFlow.value.copy(
+            autoParkingOnAndroidAuto = enabled,
+            statusBanner = if (enabled) "เปิดบันทึกที่จอดอัตโนมัติเมื่อถอด Android Auto" else "ปิดบันทึกที่จอดอัตโนมัติเมื่อถอด Android Auto",
+        )
+    }
+
+    fun startManualDriveTrip() {
+        val vehicle = uiState.value.activeVehicle
+        if (vehicle == null) {
+            transientFlow.value = transientFlow.value.copy(statusBanner = "กรุณาเพิ่มรถยนต์ในแท็บ Setup ก่อน")
+            return
+        }
+        DriveTriggerLauncher.startTripForTrigger(
+            context = getApplication(),
+            vehicleId = vehicle.id,
+            triggerSource = TriggerSource.MANUAL,
+        )
+        transientFlow.value = transientFlow.value.copy(statusBanner = "เริ่มบันทึกทริป GPS สำหรับ ${vehicle.name}")
+    }
+
+    fun stopActiveDriveTrip(saveParking: Boolean = true) {
+        val active = LiveDriveBus.activeDrive.value
+        val vId = active.vehicleId.ifBlank { uiState.value.activeVehicle?.id.orEmpty() }
+        DriveTriggerLauncher.endTripForTrigger(
+            context = getApplication(),
+            vehicleId = vId,
+            triggerSource = TriggerSource.MANUAL,
+            saveParking = saveParking,
+            forceEnd = true,
+        )
+        transientFlow.value = transientFlow.value.copy(statusBanner = "จบทริปและบันทึกข้อมูลเรียบร้อย")
     }
 
     fun addGeofence(
@@ -922,7 +1051,7 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
 
     fun clearAllDemoData() {
         viewModelScope.launch(Dispatchers.IO) {
-            prefs.edit().putBoolean(KEY_DEMO_SEEDED, true).apply()
+            CarHubAutomationPrefs.markDemoSeeded(getApplication())
             dao.clearAllDemoData()
             val remaining = dao.getVehiclesByYear(activeYearFlow.value)
             val nextId = remaining.firstOrNull { it.isPrimary }?.id ?: remaining.firstOrNull()?.id.orEmpty()
@@ -975,10 +1104,6 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
                 statusBanner = "Built 12-tab ${workbook.sheetName} workbook (${json.length} chars)",
             )
         }
-    }
-
-    companion object {
-        private const val KEY_DEMO_SEEDED = "has_seeded_initial_demo"
     }
 }
 

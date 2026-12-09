@@ -29,6 +29,7 @@ enum class MaintenanceCategory {
 
 enum class TriggerSource {
     BT_STEREO,
+    ANDROID_AUTO,
     OBD_AUTO,
     MANUAL,
     UNLOGGED_BUCKET,

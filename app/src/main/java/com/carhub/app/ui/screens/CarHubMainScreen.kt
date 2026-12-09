@@ -181,6 +181,8 @@ fun CarHubMainScreen(
 
                 CarHubTab.TRIPS_PARKING -> TripsParkingScreen(
                     state = state,
+                    onStartDriveTrip = viewModel::startManualDriveTrip,
+                    onStopDriveTrip = { viewModel.stopActiveDriveTrip(saveParking = true) },
                     onReconcileTrips = viewModel::reconcilePendingTrips,
                     onSaveParking = viewModel::saveManualParkingSpot,
                     onUpdateParkingDetails = viewModel::attachParkingPhotoOrDetails,
@@ -205,8 +207,11 @@ fun CarHubMainScreen(
                     state = state,
                     onSelectYear = viewModel::selectYear,
                     onRolloverYear = viewModel::performYearlyRollover,
+                    onSetAutoTripOnAndroidAuto = viewModel::setAutoTripOnAndroidAuto,
+                    onSetAutoParkingOnAndroidAuto = viewModel::setAutoParkingOnAndroidAuto,
                     onAddVehicle = viewModel::addVehicle,
                     onUpdateVehicle = viewModel::updateVehicle,
+                    onSetPrimaryVehicle = viewModel::setPrimaryVehicle,
                     onDeleteVehicle = viewModel::deleteVehicle,
                     onAddGeofence = viewModel::addGeofence,
                     onUpdateGeofence = viewModel::updateGeofence,

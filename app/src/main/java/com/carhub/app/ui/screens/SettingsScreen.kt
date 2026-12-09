@@ -1,6 +1,11 @@
 package com.carhub.app.ui.screens
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
@@ -23,9 +28,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Sensors
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -38,10 +46,12 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -51,12 +61,15 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.carhub.app.data.local.GeofenceEntity
 import com.carhub.app.data.local.SeedFixtures
 import com.carhub.app.data.local.VehicleEntity
 import com.carhub.app.data.model.GeofenceLabelType
 import com.carhub.app.data.model.ObdConnectionType
 import com.carhub.app.data.model.VehicleFuelMode
+import com.carhub.app.data.model.roundMoney
+import com.carhub.app.service.AndroidAutoStatus
 import com.carhub.app.ui.components.BluetoothDevicePickerDialog
 import com.carhub.app.ui.components.BluetoothPickerMode
 import com.carhub.app.ui.components.GeofenceMapPickerDialog
@@ -68,8 +81,11 @@ fun SettingsScreen(
     state: CarHubUiState,
     onSelectYear: (Int) -> Unit,
     onRolloverYear: (Int) -> Unit,
+    onSetAutoTripOnAndroidAuto: (Boolean) -> Unit,
+    onSetAutoParkingOnAndroidAuto: (Boolean) -> Unit,
     onAddVehicle: (String, String, String, VehicleFuelMode, Double, Double, Int, String, String, ObdConnectionType, String) -> Unit,
     onUpdateVehicle: (VehicleEntity, String, String, String, VehicleFuelMode, Double, Double, Int, String, String, ObdConnectionType, String) -> Unit,
+    onSetPrimaryVehicle: (String) -> Unit,
     onDeleteVehicle: (String) -> Unit,
     onAddGeofence: (String, GeofenceLabelType, Double, Double, Double, Boolean) -> Unit,
     onUpdateGeofence: (GeofenceEntity, String, GeofenceLabelType, Double, Double, Double, Boolean) -> Unit,
@@ -81,6 +97,32 @@ fun SettingsScreen(
     onExportDriveSyncJson: () -> Unit,
 ) {
     val context = LocalContext.current
+    var permissionRefreshNonce by remember { mutableIntStateOf(0) }
+
+    val missingPermissionsLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        permissionRefreshNonce++
+    }
+
+    val hasLocationPerm = remember(permissionRefreshNonce) {
+        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+    }
+    val hasBtPerm = remember(permissionRefreshNonce) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+    }
+    val hasNotifPerm = remember(permissionRefreshNonce) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+    }
 
     var showVehicleDialog by remember { mutableStateOf(false) }
     var editingVehicle by remember { mutableStateOf<VehicleEntity?>(null) }
@@ -140,6 +182,170 @@ fun SettingsScreen(
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("ลบ Demo ทั้งหมด")
                         }
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.DirectionsCar, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Android Auto & Auto-Trip", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        }
+                        Text(
+                            text = when {
+                                state.activeDrive.isRecording -> "กำลังบันทึก (${roundMoney(state.activeDrive.rawGpsKm)} km)"
+                                state.androidAutoStatus != AndroidAutoStatus.NOT_CONNECTED -> "เชื่อมต่ออยู่"
+                                else -> "ยังไม่เชื่อมต่อ"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = if (state.activeDrive.isRecording || state.androidAutoStatus != AndroidAutoStatus.NOT_CONNECTED) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "เริ่มบันทึกทริปอัตโนมัติเมื่อต่อ Android Auto",
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                        )
+                        Switch(
+                            checked = state.autoTripOnAndroidAuto,
+                            onCheckedChange = onSetAutoTripOnAndroidAuto,
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "บันทึกที่จอดอัตโนมัติเมื่อถอด Android Auto",
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                        )
+                        Switch(
+                            checked = state.autoParkingOnAndroidAuto,
+                            onCheckedChange = onSetAutoParkingOnAndroidAuto,
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        val allPermOk = hasLocationPerm && hasBtPerm && hasNotifPerm
+                        FilterChip(
+                            selected = hasLocationPerm,
+                            onClick = {
+                                missingPermissionsLauncher.launch(
+                                    arrayOf(
+                                        Manifest.permission.ACCESS_FINE_LOCATION,
+                                        Manifest.permission.ACCESS_COARSE_LOCATION,
+                                    )
+                                )
+                            },
+                            label = { Text(if (hasLocationPerm) "✓ Location" else "⚠ ขอ Location") },
+                        )
+                        FilterChip(
+                            selected = hasBtPerm,
+                            onClick = {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                    missingPermissionsLauncher.launch(
+                                        arrayOf(
+                                            Manifest.permission.BLUETOOTH_CONNECT,
+                                            Manifest.permission.BLUETOOTH_SCAN,
+                                        )
+                                    )
+                                }
+                            },
+                            label = { Text(if (hasBtPerm) "✓ Bluetooth" else "⚠ ขอ Bluetooth") },
+                        )
+                        FilterChip(
+                            selected = hasNotifPerm,
+                            onClick = {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    missingPermissionsLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+                                }
+                            },
+                            label = { Text(if (hasNotifPerm) "✓ แจ้งเตือน" else "⚠ ขอแจ้งเตือน") },
+                        )
+                        if (!allPermOk) {
+                            FilterChip(
+                                selected = false,
+                                onClick = {
+                                    val req = buildList {
+                                        add(Manifest.permission.ACCESS_FINE_LOCATION)
+                                        add(Manifest.permission.ACCESS_COARSE_LOCATION)
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                            add(Manifest.permission.BLUETOOTH_CONNECT)
+                                            add(Manifest.permission.BLUETOOTH_SCAN)
+                                        }
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                            add(Manifest.permission.POST_NOTIFICATIONS)
+                                        }
+                                    }.toTypedArray()
+                                    missingPermissionsLauncher.launch(req)
+                                },
+                                label = { Text("ขอสิทธิ์ทั้งหมด") },
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = "หากไอคอน CarHub ไม่ขึ้นบนจอรถ: เปิดตั้งค่า Android Auto -> แตะเวอร์ชัน 10 ครั้ง -> เปิด Unknown sources",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+
+                    OutlinedButton(
+                        onClick = {
+                            val gearheadIntent = context.packageManager
+                                .getLaunchIntentForPackage("com.google.android.projection.gearhead")
+                            val opened = runCatching {
+                                if (gearheadIntent != null) {
+                                    context.startActivity(gearheadIntent)
+                                    true
+                                } else {
+                                    false
+                                }
+                            }.getOrDefault(false)
+                            if (!opened) {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(
+                                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                            Uri.parse("package:com.google.android.projection.gearhead"),
+                                        )
+                                    )
+                                }.onFailure {
+                                    runCatching {
+                                        context.startActivity(Intent(Settings.ACTION_SETTINGS))
+                                    }
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("เปิดตั้งค่า Android Auto")
                     }
                 }
             }
@@ -255,12 +461,31 @@ fun SettingsScreen(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            if (isDemo) {
-                                Text(
-                                    text = "DEMO",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.error,
-                                    fontWeight = FontWeight.Bold,
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (v.isPrimary) {
+                                    Text(
+                                        text = "รถหลัก (AA) • ",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                                if (isDemo) {
+                                    Text(
+                                        text = "DEMO",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.error,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                            }
+                        }
+                        if (state.vehicles.size > 1) {
+                            IconButton(onClick = { onSetPrimaryVehicle(v.id) }) {
+                                Icon(
+                                    imageVector = if (v.isPrimary) Icons.Default.Star else Icons.Outlined.StarBorder,
+                                    contentDescription = "ตั้งเป็นรถหลัก",
+                                    tint = if (v.isPrimary) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         }

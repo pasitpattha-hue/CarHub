@@ -74,6 +74,18 @@
             </intent-filter>
         </receiver>
 
+        <receiver
+            android:name=".service.AndroidAutoConnectionReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.app.action.ENTER_CAR_MODE" />
+                <action android:name="android.app.action.EXIT_CAR_MODE" />
+                <action android:name="android.app.action.ENTER_CAR_MODE_PRIORITIZED" />
+                <action android:name="android.app.action.EXIT_CAR_MODE_PRIORITIZED" />
+                <action android:name="androidx.car.app.connection.action.CAR_CONNECTION_UPDATED" />
+            </intent-filter>
+        </receiver>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
