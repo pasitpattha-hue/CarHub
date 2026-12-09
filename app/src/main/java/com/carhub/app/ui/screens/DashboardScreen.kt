@@ -22,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.carhub.app.data.model.VehicleFuelMode
+import com.carhub.app.data.model.formatCurrencyComma
 import com.carhub.app.data.model.formatMoney2Dec
 import com.carhub.app.ui.viewmodel.CarHubTab
 import com.carhub.app.ui.viewmodel.CarHubUiState
@@ -38,7 +39,7 @@ fun DashboardScreen(
     val vehicle = state.activeVehicle
     val currentCalendarYear = LocalDate.now().year
     val nextRolloverYear = maxOf(state.activeYear + 1, currentCalendarYear)
-    val showRolloverBanner = currentCalendarYear > state.activeYear || !state.availableYears.contains(state.activeYear + 1)
+    val showRolloverBanner = currentCalendarYear > state.activeYear
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(16.dp),
@@ -113,19 +114,13 @@ fun DashboardScreen(
             Spacer(modifier = Modifier.height(6.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilledTonalButton(onClick = { onNavigate(CarHubTab.FUEL) }, modifier = Modifier.weight(1f)) {
-                    Text("+ Fuel")
+                    Text("+ Fuel", maxLines = 1)
                 }
                 FilledTonalButton(onClick = onQuickWash, modifier = Modifier.weight(1f)) {
-                    Text("+ Car Wash")
+                    Text("+ Wash", maxLines = 1)
                 }
-            }
-            Spacer(modifier = Modifier.height(6.dp))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = onQuickSaveParking, modifier = Modifier.weight(1f)) {
-                    Text("Save Parking")
-                }
-                OutlinedButton(onClick = { onNavigate(CarHubTab.OBD) }, modifier = Modifier.weight(1f)) {
-                    Text("OBD Health")
+                    Text("Park", maxLines = 1)
                 }
             }
         }
@@ -138,7 +133,7 @@ fun DashboardScreen(
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
-                    text = "Total ฿${formatMoney2Dec(state.upcomingObligations.sumOf { it.estimatedAmount })}",
+                    text = "Total ฿${formatCurrencyComma(state.upcomingObligations.sumOf { it.estimatedAmount })}",
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -151,16 +146,22 @@ fun DashboardScreen(
                     modifier = Modifier.fillMaxWidth().padding(12.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                         Text(obl.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                        val daysText = obl.remainingDays?.let { d ->
+                            if (d < 0) "Overdue ${-d}d" else "${d}d"
+                        } ?: "-"
+                        val kmText = obl.remainingKm?.let { k ->
+                            if (k < 0) "Overdue ${-k.toInt()} km" else "${k.toInt()} km"
+                        } ?: "-"
                         Text(
-                            text = "Due ${obl.dueDate} • ${obl.remainingKm?.let { "${it.toInt()} km" } ?: "-"} / ${obl.remainingDays ?: "-"}d (${obl.confidence})",
+                            text = "Due ${obl.dueDate} • $kmText / $daysText (${obl.confidence})",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     Text(
-                        text = "฿${formatMoney2Dec(obl.estimatedAmount)}",
+                        text = "฿${formatCurrencyComma(obl.estimatedAmount)}",
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.secondary,

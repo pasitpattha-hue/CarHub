@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import com.carhub.app.data.local.MaintenanceScheduleEntity
 import com.carhub.app.data.model.MaintenanceCategory
 import com.carhub.app.data.model.TollOtherCategory
+import com.carhub.app.data.model.formatCurrencyComma
 import com.carhub.app.data.model.formatMoney2Dec
 import com.carhub.app.domain.ScheduleForecast
 import com.carhub.app.ui.viewmodel.CarHubUiState
@@ -116,7 +117,7 @@ fun MaintenanceScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text("${sch.title} (${sch.titleTh})", fontWeight = FontWeight.Bold)
                             Text(
-                                text = "Trigger: ${forecast.triggerReason} • Est. ฿${formatMoney2Dec(forecast.estimatedCost)} (${forecast.confidence.wireValue})",
+                                text = "Trigger: ${forecast.triggerReason} • Est. ฿${formatCurrencyComma(forecast.estimatedCost)} (${forecast.confidence.wireValue})",
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }
@@ -125,8 +126,16 @@ fun MaintenanceScreen(
                         }
                     }
 
-                    val kmLabel = forecast.remainingKm?.let { "${it.toInt()} km left" } ?: ""
-                    val daysLabel = forecast.remainingDays?.let { "${it}d left" } ?: ""
+                    val kmLabel = if (sch.intervalKm != null && sch.intervalKm > 0.0) {
+                        forecast.remainingKm?.let { rem ->
+                            if (rem < 0) "Overdue ${-rem.toInt()} km" else "${rem.toInt()} km left"
+                        } ?: ""
+                    } else {
+                        ""
+                    }
+                    val daysLabel = forecast.remainingDays?.let { d ->
+                        if (d < 0) "Overdue ${-d}d" else "${d}d left"
+                    } ?: ""
                     val psiLabel = if (sch.frontPsiTarget != null) " • PSI ${sch.frontPsiTarget.toInt()}/${sch.rearPsiTarget?.toInt()}" else ""
                     Text(
                         text = listOf(kmLabel, daysLabel).filter { it.isNotBlank() }.joinToString(" • ") + psiLabel,
@@ -149,11 +158,11 @@ fun MaintenanceScreen(
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(10.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("${log.date} • ${log.title}", fontWeight = FontWeight.SemiBold)
-                        Text("฿${formatMoney2Dec(log.totalCost)}", fontWeight = FontWeight.Bold)
+                        Text("${log.date} • ${log.title}", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        Text("฿${formatCurrencyComma(log.totalCost)}", fontWeight = FontWeight.Bold)
                     }
                     Text(
-                        text = "Parts: ฿${formatMoney2Dec(log.partsCost)}${if (log.partsPreBought) " (Pre-bought)" else ""} • Labor: ฿${formatMoney2Dec(log.laborCost)} • ODO ${log.odometerKm}",
+                        text = "Parts: ฿${formatCurrencyComma(log.partsCost)}${if (log.partsPreBought) " (Pre-bought)" else ""} • Labor: ฿${formatCurrencyComma(log.laborCost)} • ODO ${log.odometerKm}",
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }

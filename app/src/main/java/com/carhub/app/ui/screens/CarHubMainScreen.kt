@@ -18,6 +18,9 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
@@ -33,8 +36,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.carhub.app.data.model.TollOtherCategory
@@ -51,7 +56,6 @@ fun CarHubMainScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var currentTab by remember(initialTab) { mutableStateOf(initialTab) }
     var showVehicleMenu by remember { mutableStateOf(false) }
-    var showYearMenu by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(state.statusBanner) {
@@ -68,19 +72,36 @@ fun CarHubMainScreen(
             TopAppBar(
                 title = {
                     Column {
-                        Text("CarHub", fontWeight = FontWeight.Bold)
+                        Text("CarHub", fontWeight = FontWeight.Bold, maxLines = 1)
                         Text(
-                            text = state.activeVehicle?.name ?: "Garage",
-                            fontSize = 12.sp,
+                            text = state.activeVehicle?.plateNumber ?: "Garage",
+                            fontSize = 11.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
                 },
                 actions = {
+                    IconButton(onClick = { currentTab = CarHubTab.OBD }) {
+                        Icon(
+                            imageVector = Icons.Default.Sensors,
+                            contentDescription = "OBD & DTC",
+                            tint = if (currentTab == CarHubTab.OBD) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                        )
+                    }
+                    IconButton(onClick = { currentTab = CarHubTab.EMERGENCY }) {
+                        Icon(
+                            imageVector = Icons.Default.Emergency,
+                            contentDescription = "2-Sec Emergency Wallet",
+                            tint = if (currentTab == CarHubTab.EMERGENCY) Color(0xFFEF4444) else Color(0xFFF87171),
+                        )
+                    }
                     Box {
-                        TextButton(onClick = { showVehicleMenu = true }) {
-                            Text(state.activeVehicle?.plateNumber ?: "Vehicle", maxLines = 1)
+                        TextButton(
+                            onClick = { showVehicleMenu = true },
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp),
+                        ) {
+                            Text("${state.activeYear}", maxLines = 1, softWrap = false)
                         }
                         DropdownMenu(expanded = showVehicleMenu, onDismissRequest = { showVehicleMenu = false }) {
                             state.vehicles.forEach { v ->
@@ -92,19 +113,12 @@ fun CarHubMainScreen(
                                     },
                                 )
                             }
-                        }
-                    }
-                    Box {
-                        TextButton(onClick = { showYearMenu = true }) {
-                            Text("${state.activeYear}")
-                        }
-                        DropdownMenu(expanded = showYearMenu, onDismissRequest = { showYearMenu = false }) {
                             state.availableYears.forEach { yr ->
                                 DropdownMenuItem(
-                                    text = { Text("${yr}_CarHub") },
+                                    text = { Text("Year: ${yr}_CarHub") },
                                     onClick = {
                                         viewModel.selectYear(yr)
-                                        showYearMenu = false
+                                        showVehicleMenu = false
                                     },
                                 )
                             }
@@ -116,20 +130,18 @@ fun CarHubMainScreen(
         bottomBar = {
             NavigationBar {
                 val navItems = listOf(
-                    CarHubTab.DASHBOARD to Icons.Default.Home,
-                    CarHubTab.FUEL to Icons.Default.LocalGasStation,
-                    CarHubTab.MAINTENANCE to Icons.Default.Build,
-                    CarHubTab.TRIPS_PARKING to Icons.Default.DirectionsCar,
-                    CarHubTab.OBD to Icons.Default.Sensors,
-                    CarHubTab.EMERGENCY to Icons.Default.Emergency,
-                    CarHubTab.SETTINGS to Icons.Default.Settings,
+                    Triple(CarHubTab.DASHBOARD, Icons.Default.Home, "Home"),
+                    Triple(CarHubTab.FUEL, Icons.Default.LocalGasStation, "Fuel"),
+                    Triple(CarHubTab.MAINTENANCE, Icons.Default.Build, "Care"),
+                    Triple(CarHubTab.TRIPS_PARKING, Icons.Default.DirectionsCar, "Trips"),
+                    Triple(CarHubTab.SETTINGS, Icons.Default.Settings, "Setup"),
                 )
-                navItems.forEach { (tab, icon) ->
+                navItems.forEach { (tab, icon, label) ->
                     NavigationBarItem(
                         selected = currentTab == tab,
                         onClick = { currentTab = tab },
-                        icon = { Icon(icon, contentDescription = tab.title) },
-                        label = { Text(tab.title.take(6), maxLines = 1, fontSize = 10.sp) },
+                        icon = { Icon(icon, contentDescription = label) },
+                        label = { Text(label, maxLines = 1, softWrap = false, fontSize = 11.sp) },
                     )
                 }
             }

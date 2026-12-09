@@ -144,18 +144,23 @@ fun FuelLogScreen(
                     // Interactive 0.5-step fuel gauge tick bar
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
                             text = "Gauge Before: ${ticksBefore}/${totalTicks} ticks",
                             style = MaterialTheme.typography.labelLarge,
+                            modifier = Modifier.weight(1f),
                         )
                         OutlinedButton(onClick = {
                             onReadObdFuelTicks()
                             if (obdTicks != null) ticksBefore = obdTicks
                         }) {
-                            Text(if (obdTicks != null) "OBD 012F: $obdTicks" else "Read OBD 012F")
+                            Text(
+                                text = if (obdTicks != null) "OBD: $obdTicks" else "OBD 012F",
+                                maxLines = 1,
+                                softWrap = false,
+                            )
                         }
                     }
                     Slider(

@@ -103,15 +103,15 @@ fun TripsParkingScreen(
                             modifier = Modifier.weight(1f),
                             singleLine = true,
                         )
-                        OutlinedTextField(
-                            value = timerText,
-                            onValueChange = { timerText = it },
-                            label = { Text("Timer (min)") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.weight(1f),
-                            singleLine = true,
-                        )
                     }
+                    OutlinedTextField(
+                        value = timerText,
+                        onValueChange = { timerText = it },
+                        label = { Text("Parking Timer (minutes)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                    )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             onClick = {
@@ -189,9 +189,21 @@ fun TripsParkingScreen(
         items(state.tripLogs) { trip ->
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(12.dp)) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("${trip.startTime.take(16)} (${trip.triggerSource.name})", fontWeight = FontWeight.SemiBold)
-                        Text(if (trip.isReconciled) "Reconciled" else "Pending", color = MaterialTheme.colorScheme.primary)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "${trip.startTime.take(16)} (${trip.triggerSource.name})",
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = if (trip.isReconciled) "Reconciled" else "Pending",
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
                     }
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(

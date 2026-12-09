@@ -10,6 +10,8 @@ fun roundMoney(value: Double): Double {
 
 fun formatMoney2Dec(value: Double): String = String.format(java.util.Locale.US, "%.2f", roundMoney(value))
 
+fun formatCurrencyComma(value: Double): String = String.format(java.util.Locale.US, "%,.2f", roundMoney(value))
+
 enum class VehicleFuelMode {
     GASOLINE,
     DIESEL,

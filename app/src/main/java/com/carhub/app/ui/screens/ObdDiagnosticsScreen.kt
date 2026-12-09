@@ -101,25 +101,29 @@ fun ObdDiagnosticsScreen(
             val obdOdo = snap?.obdOdometerKm ?: latestDb?.obdOdometerKm
 
             Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Live Telemetry (PIDs 0100-01A6)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("RPM (010C): ${rpm.toInt()}")
-                        Text("Speed (010D): ${speed.toInt()} km/h")
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        ObdTelemetryCell("RPM (010C)", "${rpm.toInt()}", modifier = Modifier.weight(1f))
+                        ObdTelemetryCell("Speed (010D)", "${speed.toInt()} km/h", modifier = Modifier.weight(1f))
                     }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Coolant (0105): ${coolant.toInt()}°C")
-                        Text("Battery/Alt (0142): ${formatMoney2Dec(batt)} V")
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        ObdTelemetryCell("Coolant (0105)", "${coolant.toInt()}°C", modifier = Modifier.weight(1f))
+                        ObdTelemetryCell("Battery/Alt (0142)", "${formatMoney2Dec(batt)} V", modifier = Modifier.weight(1f))
                     }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Fuel (012F): ${fuelPct?.let { "${formatMoney2Dec(it)}% (${fuelTicks} ticks)" } ?: "-"}")
-                        Text("Load (0104): ${formatMoney2Dec(load)}%")
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        ObdTelemetryCell(
+                            "Fuel (012F)",
+                            fuelPct?.let { "${formatMoney2Dec(it)}% ($fuelTicks ticks)" } ?: "-",
+                            modifier = Modifier.weight(1f),
+                        )
+                        ObdTelemetryCell("Load (0104)", "${formatMoney2Dec(load)}%", modifier = Modifier.weight(1f))
                     }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("STFT/LTFT: ${formatMoney2Dec(stft)}% / ${formatMoney2Dec(ltft)}%")
-                        Text("MAF (0110): ${formatMoney2Dec(maf)} g/s")
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        ObdTelemetryCell("STFT / LTFT", "${formatMoney2Dec(stft)}% / ${formatMoney2Dec(ltft)}%", modifier = Modifier.weight(1f))
+                        ObdTelemetryCell("MAF (0110)", "${formatMoney2Dec(maf)} g/s", modifier = Modifier.weight(1f))
                     }
-                    Text("OBD ODO (01A6): ${obdOdo?.let { "${"%,.1f".format(it)} km" } ?: "Not reported"}")
+                    Text("OBD ODO (01A6): ${obdOdo?.let { "${"%,.1f".format(it)} km" } ?: "Not reported"}", style = MaterialTheme.typography.bodySmall)
                     snap?.let {
                         Text("Supported PIDs (${it.supportedPids.size}): ${it.supportedPids.take(10).joinToString(", ")}", style = MaterialTheme.typography.labelSmall)
                     }
@@ -181,6 +185,22 @@ fun ObdDiagnosticsScreen(
                 Button(onClick = { onConfirmClearDtc(entered) }) { Text("Confirm Clear (04)") }
             },
             dismissButton = { TextButton(onClick = onCancelClearDtc) { Text("Cancel") } },
+        )
+    }
+}
+
+@Composable
+private fun ObdTelemetryCell(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(modifier = modifier) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
         )
     }
 }

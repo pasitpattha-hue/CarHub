@@ -147,13 +147,15 @@ object SeedFixtures {
             vehicleId = DEMO_VEHICLE_ID,
             fuelMode = VehicleFuelMode.HYBRID,
             year = year,
-            currentOdoKm = 20000.0,
-            seedDate = "$year-06-15",
+            currentOdoKm = 24000.0,
+            seedDate = "$year-11-18",
         ).map { schedule ->
             when (schedule.itemKey) {
                 "engine_oil" -> schedule.copy(lastDoneOdoKm = 16000.0, lastDoneDate = "$year-07-01")
                 "insurance" -> schedule.copy(lastDoneDate = "$year-01-15")
                 "car_wash" -> schedule.copy(lastDoneDate = "$year-11-18")
+                "tire_pressure" -> schedule.copy(lastDoneOdoKm = 24000.0, lastDoneDate = "$year-11-25")
+                "car_loan" -> schedule.copy(lastDoneDate = "$year-11-25")
                 else -> schedule
             }
         }
@@ -161,8 +163,8 @@ object SeedFixtures {
             vehicleId = DEMO_EV_ID,
             fuelMode = VehicleFuelMode.EV,
             year = year,
-            currentOdoKm = 10000.0,
-            seedDate = "$year-08-01",
+            currentOdoKm = 12000.0,
+            seedDate = "$year-11-20",
         )
         return primarySchedules + evSchedules
     }
