@@ -68,6 +68,8 @@ Because CarHub is sideloaded via APK (not installed from Google Play Store), And
 3. Enable **Unknown sources** (`ไม่รู้จักแหล่งที่มา`).
 4. Connect to your car head unit; **CarHub** will appear in the Android Auto launcher with Live Trip/ODO, 1-Tap Save Parking & Navigate to Car, Maintenance/PSI alerts, Quick Fuel/Wash marker, and OBD Live Health.
 
+> **Real Car Head Unit Note (Play Store Ownership Check):** Modern Android Auto (`PlayGearheadService`) hides plain sideloaded `CarAppService` APKs on real car screens even with *Unknown sources* enabled (whereas the Desktop Head Unit simulator shows them). To show CarHub on a real car head unit, either install via **Google Play Console → Internal Testing**, or test via ADB with Play Store installer attribution (`adb install -i com.android.vending CarHub-v1.0.0-android.apk`).
+
 ### OBD-II Pairing & Dual-Bluetooth / GPS
 - **Supported OBD-II Transports**: Bluetooth Classic SPP (`00001101-0000-1000-8000-00805F9B34FB`), BLE GATT, Wi-Fi TCP (`192.168.0.10:35000`), and built-in **Mock Simulator**.
 - **PID Bitmask Scan (`0100–01A0`)**: Decodes `010C` RPM, `010D` Speed, `0105` Coolant Temp, `012F` Fuel Level %, `0142` Voltage, `01A6` ODO, `0104` Load, `0106/0107` Fuel Trim, `0110` MAF.
