@@ -57,6 +57,7 @@
             <intent-filter>
                 <action android:name="androidx.car.app.CarAppService" />
                 <category android:name="androidx.car.app.category.PARKING" />
+                <category android:name="androidx.car.app.category.POI" />
             </intent-filter>
         </service>
 
@@ -71,8 +72,11 @@
             <intent-filter>
                 <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
                 <action android:name="android.bluetooth.device.action.ACL_DISCONNECTED" />
+                <action android:name="android.bluetooth.a2dp.profile.action.CONNECTION_STATE_CHANGED" />
+                <action android:name="android.bluetooth.headset.profile.action.CONNECTION_STATE_CHANGED" />
                 <action android:name="com.carhub.app.ACTION_UPDATE_PILLAR" />
                 <action android:name="com.carhub.app.ACTION_START_TIMER" />
+                <action android:name="com.carhub.app.ACTION_SUBMIT_HOME_ODO" />
             </intent-filter>
         </receiver>
 

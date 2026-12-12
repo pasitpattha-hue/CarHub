@@ -1,0 +1,1075 @@
+package com.carhub.app.data.remote
+
+import android.content.Context
+import com.carhub.app.data.local.CarHubDao
+import com.carhub.app.data.local.DtcLogEntity
+import com.carhub.app.data.local.EmergencyDocEntity
+import com.carhub.app.data.local.FuelLogEntity
+import com.carhub.app.data.local.GeofenceEntity
+import com.carhub.app.data.local.HubOutboxEntity
+import com.carhub.app.data.local.MaintenanceLogEntity
+import com.carhub.app.data.local.MaintenanceScheduleEntity
+import com.carhub.app.data.local.ObdTelemetryEntity
+import com.carhub.app.data.local.ParkingLogEntity
+import com.carhub.app.data.local.TollsOtherEntity
+import com.carhub.app.data.local.TripLogEntity
+import com.carhub.app.data.local.VehicleEntity
+import com.carhub.app.data.model.CarHubDriveWorkbook
+import com.carhub.app.data.model.EmergencyDocType
+import com.carhub.app.data.model.GeofenceLabelType
+import com.carhub.app.data.model.MaintenanceCategory
+import com.carhub.app.data.model.ObdAlertSeverity
+import com.carhub.app.data.model.ObdConnectionType
+import com.carhub.app.data.model.SyncStatus
+import com.carhub.app.data.model.TollOtherCategory
+import com.carhub.app.data.model.TriggerSource
+import com.carhub.app.data.model.VehicleFuelMode
+import com.carhub.app.data.model.formatMoney2Dec
+import com.carhub.app.data.model.roundMoney
+import com.carhub.app.domain.MaintenanceForecastEngine
+import com.carhub.app.service.CarHubAutomationPrefs
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.URLEncoder
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
+import java.util.concurrent.TimeUnit
+import java.util.regex.Pattern
+
+data class CloudSyncOutcome(
+    val ok: Boolean,
+    val message: String,
+    val spreadsheetId: String = "",
+    val syncedVehicles: Int = 0,
+    val syncedFuelLogs: Int = 0,
+    val syncedTrips: Int = 0,
+)
+
+/**
+ * Bidirectional 12-Tab Google Sheets & Apps Script Sync Engine for CarHub Android.
+ * Uses the exact same 12-tab column contract as CarHub Desktop (`excelExport.ts`)
+ * and Money Expense Central Hub (`parseCarHubAnalyticsOutboxRows`).
+ */
+object CarHubCloudSyncClient {
+
+    private val syncMutex = Mutex()
+    private val jsonMediaType = "text/plain;charset=utf-8".toMediaType()
+
+    private val httpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+    }
+
+    fun extractSpreadsheetId(input: String): String {
+        val trimmed = input.trim()
+        if (trimmed.isBlank() || trimmed.startsWith("YOUR_", ignoreCase = true)) return ""
+        val matcher = Pattern.compile("/spreadsheets/d/([a-zA-Z0-9-_]+)").matcher(trimmed)
+        if (matcher.find()) {
+            val found = matcher.group(1).orEmpty()
+            return if (found.startsWith("YOUR_", ignoreCase = true)) "" else found
+        }
+        return if (!trimmed.contains("/") && trimmed.length >= 15) trimmed else ""
+    }
+
+    fun isValidGasUrl(url: String): Boolean {
+        val t = url.trim()
+        return t.startsWith("https://script.google.com/") && !t.contains("YOUR_")
+    }
+
+    /**
+     * Builds all 12 tabs as 2D string rows (row 0 = column headers) matching Desktop & Money Expense.
+     */
+    suspend fun buildTwelveTabRows(
+        dao: CarHubDao,
+        year: Int,
+        todayIso: String = LocalDate.now().toString(),
+    ): Map<String, List<List<String>>> {
+        val nowIso = Instant.now().toString()
+        val vehicles = dao.getVehiclesByYear(year)
+        val fuelLogs = dao.getFuelLogsByYear(year)
+        val tripLogs = dao.getTripsByYear(year)
+        val obd = dao.getObdTelemetryByYear(year)
+        val dtcs = dao.getDtcLogsByYear(year)
+        val schedules = dao.getSchedulesByYear(year)
+        val maintLogs = dao.getMaintenanceLogsByYear(year)
+        val parking = dao.getParkingLogsByYear(year)
+        val tolls = dao.getTollsOtherByYear(year)
+        val docs = dao.getEmergencyDocs()
+        val geofences = dao.getAllGeofences()
+        val outbox = dao.getHubOutboxByYear(year)
+
+        val primaryVehicle = vehicles.firstOrNull { it.isPrimary } ?: vehicles.firstOrNull()
+        val pendingKm = tripLogs.filter { !it.isReconciled }.sumOf { it.adjustedOdoKm }
+        val liveOdo = (primaryVehicle?.lastConfirmedOdoKm ?: 0.0) + pendingKm
+        val forecasts = MaintenanceForecastEngine.evaluateSchedules(schedules, maintLogs, liveOdo, todayIso)
+        val obligations = MaintenanceForecastEngine.buildUpcomingObligations(forecasts, 90L, nowIso)
+
+        val tabs = LinkedHashMap<String, List<List<String>>>()
+
+        tabs["VEHICLES"] = buildList {
+            add(
+                listOf(
+                    "vehicleId", "name", "makeModel", "year", "plateNumber", "powertrain",
+                    "tankCapacityLiters", "batteryCapacityKwh", "gaugeTotalTicks", "currentOdoKm",
+                    "calibrationFactor", "frontPsiTarget", "rearPsiTarget", "btDeviceName",
+                    "obdDeviceAddress", "obdProtocol", "suggestedWalletId", "lastConfirmedOdoKm",
+                    "btStereoMac", "isPrimary", "updatedAt"
+                )
+            )
+            vehicles.forEach { v ->
+                val psi = schedules.firstOrNull { it.vehicleId == v.id && it.itemKey == "tire_pressure" }
+                add(
+                    listOf(
+                        v.id,
+                        v.name,
+                        v.makeModel,
+                        v.year.toString(),
+                        v.plateNumber,
+                        v.fuelMode.name.lowercase(),
+                        formatMoney2Dec(v.tankCapacityLiters),
+                        if (v.fuelMode == VehicleFuelMode.EV) formatMoney2Dec(v.tankCapacityLiters) else "",
+                        v.gaugeTotalTicks.toString(),
+                        formatMoney2Dec(v.currentOdoKm),
+                        v.odoScaleRatio.toString(),
+                        (psi?.frontPsiTarget?.toInt() ?: 33).toString(),
+                        (psi?.rearPsiTarget?.toInt() ?: 32).toString(),
+                        v.btStereoName,
+                        v.obdAddress,
+                        v.obdConnectionType.name,
+                        "wallet_car_main",
+                        formatMoney2Dec(v.lastConfirmedOdoKm),
+                        v.btStereoMac,
+                        if (v.isPrimary) "TRUE" else "FALSE",
+                        v.updatedAt,
+                    )
+                )
+            }
+        }
+
+        tabs["FUEL_LOGS"] = buildList {
+            add(
+                listOf(
+                    "fuelLogId", "vehicleId", "date", "odoKm", "liters", "energyKwh",
+                    "pricePerUnit", "totalCost", "isFullTank", "ticksBefore", "ticksAfter",
+                    "station", "fuelGrade", "missedPrevious", "externalRefId", "notes", "updatedAt"
+                )
+            )
+            fuelLogs.forEach { f ->
+                val vMode = vehicles.firstOrNull { it.id == f.vehicleId }?.fuelMode
+                val isEv = vMode == VehicleFuelMode.EV
+                add(
+                    listOf(
+                        f.id,
+                        f.vehicleId,
+                        f.date,
+                        formatMoney2Dec(f.odometerKm),
+                        if (isEv) "0" else formatMoney2Dec(f.litersOrKwh),
+                        if (isEv) formatMoney2Dec(f.litersOrKwh) else "",
+                        formatMoney2Dec(f.pricePerUnit),
+                        formatMoney2Dec(f.totalCost),
+                        if (f.isFullTank) "TRUE" else "FALSE",
+                        f.ticksBefore?.toString().orEmpty(),
+                        f.ticksAfter?.toString().orEmpty(),
+                        f.stationName,
+                        f.fuelGrade,
+                        "FALSE",
+                        f.linkedTxRefId,
+                        f.note,
+                        f.updatedAt,
+                    )
+                )
+            }
+        }
+
+        tabs["TRIP_LOGS"] = buildList {
+            add(
+                listOf(
+                    "tripId", "vehicleId", "startedAt", "endedAt", "originLabel", "destinationLabel",
+                    "rawGpsKm", "obdDistanceKm", "adjustedOdoKm", "scaleFactor",
+                    "checkpointStartOdo", "checkpointEndOdo", "triggerSource", "reconciled", "notes", "updatedAt"
+                )
+            )
+            tripLogs.forEach { t ->
+                val triggerWire = when (t.triggerSource) {
+                    TriggerSource.BT_STEREO -> "bt_stereo"
+                    TriggerSource.OBD_AUTO -> "obd"
+                    TriggerSource.ANDROID_AUTO -> "android_auto"
+                    TriggerSource.MANUAL -> "manual"
+                    TriggerSource.UNLOGGED_BUCKET -> "unlogged_gap"
+                }
+                add(
+                    listOf(
+                        t.id,
+                        t.vehicleId,
+                        t.startTime,
+                        t.endTime,
+                        "",
+                        "",
+                        formatMoney2Dec(t.rawGpsKm),
+                        formatMoney2Dec(t.obdDistanceKm),
+                        formatMoney2Dec(t.adjustedOdoKm),
+                        t.scaleFactor.toString(),
+                        formatMoney2Dec(t.checkpointStart),
+                        formatMoney2Dec(t.checkpointEnd),
+                        triggerWire,
+                        if (t.isReconciled) "TRUE" else "FALSE",
+                        t.note,
+                        t.updatedAt,
+                    )
+                )
+            }
+        }
+
+        tabs["OBD_TELEMETRY"] = buildList {
+            add(
+                listOf(
+                    "telemetryId", "vehicleId", "capturedAt", "transport", "rpm", "speedKmh",
+                    "coolantTempC", "batteryVoltage", "fuelLevelPct", "engineLoadPct",
+                    "shortTermFuelTrimPct", "longTermFuelTrimPct", "mafGps", "obdOdoKm", "supportedPids"
+                )
+            )
+            obd.forEach { o ->
+                add(
+                    listOf(
+                        o.id, o.vehicleId, o.timestamp, "bt_classic_spp",
+                        o.rpm.toString(), o.speedKmh.toString(), o.coolantTempC.toString(),
+                        formatMoney2Dec(o.batteryVoltage), o.fuelLevelPercent?.toString().orEmpty(),
+                        o.engineLoadPercent.toString(), o.shortTermFuelTrim.toString(),
+                        o.longTermFuelTrim.toString(), o.mafGramsPerSec.toString(),
+                        o.obdOdometerKm?.toString().orEmpty(), o.pidMask,
+                    )
+                )
+            }
+        }
+
+        tabs["DTC_LOGS"] = buildList {
+            add(
+                listOf(
+                    "dtcId", "vehicleId", "code", "status", "severity",
+                    "descriptionEn", "descriptionTh", "detectedAt", "clearedAt"
+                )
+            )
+            dtcs.forEach { d ->
+                add(
+                    listOf(
+                        d.id, d.vehicleId, d.code,
+                        if (d.isCleared) "cleared" else "active",
+                        d.severity.name.lowercase(),
+                        d.descriptionEn, d.descriptionTh, d.detectedAt, d.clearedAt.orEmpty(),
+                    )
+                )
+            }
+        }
+
+        tabs["MAINTENANCE_SCHEDULES"] = buildList {
+            add(
+                listOf(
+                    "scheduleId", "vehicleId", "category", "title", "intervalKm", "intervalMonths",
+                    "lastDoneOdo", "lastDoneDate", "estimatedCost", "isActive", "frontPsiRecorded", "rearPsiRecorded", "updatedAt"
+                )
+            )
+            schedules.forEach { s ->
+                val months = s.intervalDays?.let { (it / 30).coerceAtLeast(1).toString() }.orEmpty()
+                add(
+                    listOf(
+                        s.id, s.vehicleId, s.itemKey.ifBlank { s.category.name.lowercase() },
+                        s.titleTh.ifBlank { s.title },
+                        s.intervalKm?.toInt()?.toString().orEmpty(),
+                        months,
+                        formatMoney2Dec(s.lastDoneOdoKm),
+                        s.lastDoneDate,
+                        formatMoney2Dec(s.baselineCost),
+                        if (s.isActive) "TRUE" else "FALSE",
+                        s.frontPsiTarget?.toInt()?.toString().orEmpty(),
+                        s.rearPsiTarget?.toInt()?.toString().orEmpty(),
+                        s.updatedAt,
+                    )
+                )
+            }
+        }
+
+        tabs["MAINTENANCE_LOGS"] = buildList {
+            add(
+                listOf(
+                    "maintLogId", "vehicleId", "scheduleId", "category", "title", "date",
+                    "odoKm", "partsCost", "laborCost", "totalCost", "partsPreBought",
+                    "linkedPartsTxRefId", "linkedLaborTxRefId", "vendor", "notes", "updatedAt"
+                )
+            )
+            maintLogs.forEach { m ->
+                add(
+                    listOf(
+                        m.id, m.vehicleId, m.scheduleId.orEmpty(),
+                        m.itemKey.ifBlank { m.category.name.lowercase() },
+                        m.title, m.date, formatMoney2Dec(m.odometerKm),
+                        formatMoney2Dec(m.partsCost), formatMoney2Dec(m.laborCost),
+                        formatMoney2Dec(m.totalCost),
+                        if (m.partsPreBought) "TRUE" else "FALSE",
+                        m.linkedPartsTxRefId, m.linkedLaborTxRefId,
+                        m.workshopName, m.note, m.updatedAt,
+                    )
+                )
+            }
+        }
+
+        tabs["PARKING_LOGS"] = buildList {
+            add(
+                listOf(
+                    "parkingId", "vehicleId", "parkedAt", "locationName", "floorZonePillar",
+                    "lat", "lng", "localPhotoPath", "driveUrl", "timerMinutes", "parkingFee", "isActive", "updatedAt"
+                )
+            )
+            parking.forEach { p ->
+                add(
+                    listOf(
+                        p.id, p.vehicleId, p.savedAt, p.floorZonePillar, p.floorZonePillar,
+                        p.lat.toString(), p.lng.toString(), p.localPhotoPath, p.driveUrl,
+                        p.timerMinutes.toString(), formatMoney2Dec(p.parkingFee),
+                        if (p.isActive) "TRUE" else "FALSE", p.updatedAt,
+                    )
+                )
+            }
+        }
+
+        tabs["TOLLS_OTHER"] = buildList {
+            add(listOf("tollId", "vehicleId", "date", "category", "title", "amount", "externalRefId", "notes", "updatedAt"))
+            tolls.forEach { t ->
+                add(
+                    listOf(
+                        t.id, t.vehicleId, t.date, t.category.name.lowercase(),
+                        t.title, formatMoney2Dec(t.amount), t.linkedTxRefId, t.note, t.updatedAt,
+                    )
+                )
+            }
+        }
+
+        tabs["EMERGENCY_DOCS"] = buildList {
+            add(
+                listOf(
+                    "docId", "vehicleId", "docType", "title", "policyOrLicenseNo",
+                    "providerName", "hotlinePhone", "expiryDate", "notes", "updatedAt"
+                )
+            )
+            docs.forEach { e ->
+                add(
+                    listOf(
+                        e.id, e.vehicleId, e.docType.name.lowercase(), e.title,
+                        e.documentNumber, e.provider, e.hotlinePhone, e.expiryDate, e.note, e.updatedAt,
+                    )
+                )
+            }
+        }
+
+        tabs["GEOFENCES"] = buildList {
+            add(listOf("geofenceId", "name", "kind", "lat", "lng", "radiusMeters", "suppressParkingAlert", "updatedAt"))
+            geofences.forEach { g ->
+                add(
+                    listOf(
+                        g.id, g.name, g.labelType.name.lowercase(),
+                        g.lat.toString(), g.lng.toString(), g.radiusMeters.toString(),
+                        if (g.suppressParkingNotification) "TRUE" else "FALSE", g.updatedAt,
+                    )
+                )
+            }
+        }
+
+        tabs["ANALYTICS_HUB_OUTBOX"] = buildList {
+            add(
+                listOf(
+                    "recordKind", "refOrObligationId", "sourceApp", "sourceYear",
+                    "typeOrConfidence", "subCategoryOrHint", "amount", "dateOrDueDate",
+                    "title", "noteOrRemaining", "suggestedWalletId", "taxDeductible",
+                    "taxCategory", "linkedEntityId", "status", "updatedAt"
+                )
+            )
+            outbox.forEach { ev ->
+                add(
+                    listOf(
+                        "HUB_OUTBOX", ev.externalRefId, ev.sourceApp, ev.sourceYear.toString(),
+                        ev.type, ev.subCategory, formatMoney2Dec(ev.amount), ev.date,
+                        ev.title, ev.note, ev.suggestedWalletId,
+                        if (ev.taxDeductible) "TRUE" else "FALSE",
+                        ev.taxCategory, ev.linkedEntityId, ev.status, ev.updatedAt,
+                    )
+                )
+            }
+            obligations.forEach { ob ->
+                val remNote = "km=${ob.remainingKm ?: "-"} | days=${ob.remainingDays ?: "-"}"
+                add(
+                    listOf(
+                        "UPCOMING_OBLIGATIONS", ob.obligationId, ob.sourceApp, year.toString(),
+                        ob.confidence, ob.categoryHint, formatMoney2Dec(ob.estimatedAmount), ob.dueDate,
+                        ob.title, remNote, "", "FALSE", "", "", "forecast", ob.updatedAt,
+                    )
+                )
+            }
+        }
+
+        return tabs
+    }
+
+    /**
+     * Full 2-way Sync:
+     * 1) Pulls any remote tabs from GAS Web App (or gviz CSV if only Spreadsheet ID is set) and merges into Room.
+     * 2) If GAS Web App URL is configured, pushes the merged 12-tab workbook back to Google Sheets.
+     */
+    suspend fun syncBidirectional(
+        context: Context,
+        dao: CarHubDao,
+        year: Int,
+        spreadsheetIdInput: String = CarHubAutomationPrefs.getSpreadsheetId(context),
+        gasUrlInput: String = CarHubAutomationPrefs.getGasUrl(context),
+    ): CloudSyncOutcome = withContext(Dispatchers.IO) {
+        syncMutex.withLock {
+            val cleanSheetId = extractSpreadsheetId(spreadsheetIdInput)
+            val cleanGasUrl = gasUrlInput.trim().takeIf { isValidGasUrl(it) }.orEmpty()
+
+            if (cleanSheetId.isBlank() && cleanGasUrl.isBlank()) {
+                return@withLock CloudSyncOutcome(
+                    ok = false,
+                    message = "กรุณาวาง Google Apps Script URL หรือ Spreadsheet ID ในหน้าตั้งค่าก่อนซิงค์",
+                )
+            }
+
+            var resolvedSheetId = cleanSheetId
+
+            // Step 1: Pull remote data first so we merge without overwriting newer records from PC
+            val remoteTabs = if (cleanGasUrl.isNotBlank()) {
+                fetchTabsFromGas(cleanGasUrl, year, resolvedSheetId)?.also { (returnedId, _) ->
+                    if (returnedId.isNotBlank()) resolvedSheetId = returnedId
+                }?.second
+            } else {
+                fetchTabsFromGvizCsv(resolvedSheetId)
+            }
+
+            if (remoteTabs != null) {
+                mergeRemoteTabsIntoRoom(dao, year, remoteTabs)
+            } else if (cleanGasUrl.isBlank()) {
+                return@withLock CloudSyncOutcome(
+                    ok = false,
+                    message = "ดึงข้อมูลจาก Google Sheet ไม่สำเร็จ (ตรวจสอบสิทธิ์การแชร์ชีตหรืออินเทอร์เน็ต)",
+                    spreadsheetId = resolvedSheetId,
+                )
+            }
+
+            // Step 2: Push merged 12-tab state to GAS if configured
+            if (cleanGasUrl.isNotBlank()) {
+                val pushRes = pushToGasInternal(cleanGasUrl, dao, year, resolvedSheetId)
+                if (!pushRes.ok) return@withLock pushRes
+                if (pushRes.spreadsheetId.isNotBlank()) {
+                    resolvedSheetId = pushRes.spreadsheetId
+                }
+            }
+
+            if (resolvedSheetId.isNotBlank()) {
+                CarHubAutomationPrefs.setSpreadsheetId(context, resolvedSheetId)
+            }
+            val timeStr = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"))
+            val syncLabel = "${LocalDate.now()} $timeStr"
+            CarHubAutomationPrefs.setLastCloudSyncTime(context, syncLabel)
+
+            val vehiclesCount = dao.getVehiclesByYear(year).size
+            val fuelsCount = dao.getFuelLogsByYear(year).size
+            val tripsCount = dao.getTripsByYear(year).size
+
+            CloudSyncOutcome(
+                ok = true,
+                message = if (cleanGasUrl.isNotBlank()) {
+                    "ซิงค์ 2 ทางสำเร็จ (${year}_CarHub: รถ $vehiclesCount คัน • น้ำมัน $fuelsCount • ทริป $tripsCount)"
+                } else {
+                    "ดึงข้อมูลจาก Google Sheet สำเร็จ (รถ $vehiclesCount คัน • น้ำมัน $fuelsCount • ทริป $tripsCount)"
+                },
+                spreadsheetId = resolvedSheetId,
+                syncedVehicles = vehiclesCount,
+                syncedFuelLogs = fuelsCount,
+                syncedTrips = tripsCount,
+            )
+        }
+    }
+
+    suspend fun autoPushIfConfigured(context: Context, dao: CarHubDao, year: Int) {
+        if (!CarHubAutomationPrefs.isAutoCloudSyncEnabled(context)) return
+        val gasUrl = CarHubAutomationPrefs.getGasUrl(context)
+        if (!isValidGasUrl(gasUrl)) return
+        withContext(Dispatchers.IO) {
+            runCatching {
+                syncMutex.withLock {
+                    val sheetId = extractSpreadsheetId(CarHubAutomationPrefs.getSpreadsheetId(context))
+                    val res = pushToGasInternal(gasUrl, dao, year, sheetId)
+                    if (res.ok) {
+                        if (res.spreadsheetId.isNotBlank()) {
+                            CarHubAutomationPrefs.setSpreadsheetId(context, res.spreadsheetId)
+                        }
+                        val timeStr = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"))
+                        CarHubAutomationPrefs.setLastCloudSyncTime(context, "${LocalDate.now()} $timeStr")
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun pushToGasInternal(
+        gasUrl: String,
+        dao: CarHubDao,
+        year: Int,
+        spreadsheetId: String,
+    ): CloudSyncOutcome {
+        return try {
+            val tabs = buildTwelveTabRows(dao, year)
+            val root = JSONObject()
+            root.put("year", year)
+            root.put("workbookName", "${year}_CarHub")
+            if (spreadsheetId.isNotBlank()) root.put("spreadsheetId", spreadsheetId)
+
+            val sheetsObj = JSONObject()
+            tabs.forEach { (tabName, rows) ->
+                val tabArr = JSONArray()
+                rows.forEach { r ->
+                    val rowArr = JSONArray()
+                    r.forEach { cell -> rowArr.put(cell) }
+                    tabArr.put(rowArr)
+                }
+                sheetsObj.put(tabName, tabArr)
+            }
+            root.put("sheets", sheetsObj)
+
+            val req = Request.Builder()
+                .url(gasUrl)
+                .post(root.toString().toRequestBody(jsonMediaType))
+                .build()
+
+            httpClient.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) {
+                    return CloudSyncOutcome(
+                        ok = false,
+                        message = "Apps Script ตอบกลับ HTTP ${res.code} (ตรวจสอบการตั้งค่า Who has access: Anyone)",
+                        spreadsheetId = spreadsheetId,
+                    )
+                }
+                val bodyStr = res.body?.string().orEmpty()
+                val parsed = runCatching { JSONObject(bodyStr) }.getOrNull()
+                if (parsed != null && parsed.optBoolean("ok", false)) {
+                    val returnedId = parsed.optString("spreadsheetId", spreadsheetId)
+                    CloudSyncOutcome(
+                        ok = true,
+                        message = "ส่งข้อมูลขึ้น Google Sheets สำเร็จ",
+                        spreadsheetId = returnedId,
+                    )
+                } else {
+                    val errMsg = parsed?.optString("error", "Apps Script ไม่ได้ตอบกลับเป็น JSON")
+                        ?: "Apps Script ไม่ได้ตอบกลับเป็น JSON (ตรวจสอบสิทธิ์ Deploy: Anyone)"
+                    CloudSyncOutcome(ok = false, message = errMsg, spreadsheetId = spreadsheetId)
+                }
+            }
+        } catch (e: Exception) {
+            CloudSyncOutcome(
+                ok = false,
+                message = "ส่งข้อมูลไป Apps Script ไม่สำเร็จ: ${e.message}",
+                spreadsheetId = spreadsheetId,
+            )
+        }
+    }
+
+    private fun fetchTabsFromGas(
+        gasUrl: String,
+        year: Int,
+        spreadsheetId: String,
+    ): Pair<String, Map<String, List<List<String>>>>? {
+        return try {
+            val sep = if (gasUrl.contains("?")) "&" else "?"
+            val idParam = if (spreadsheetId.isNotBlank()) "&spreadsheetId=${URLEncoder.encode(spreadsheetId, "UTF-8")}" else ""
+            val url = "${gasUrl}${sep}year=$year$idParam"
+            val req = Request.Builder().url(url).get().build()
+            httpClient.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return null
+                val body = res.body?.string().orEmpty()
+                val json = JSONObject(body)
+                if (!json.optBoolean("ok", false)) return null
+                val returnedId = json.optString("spreadsheetId", spreadsheetId)
+                val sheetsJson = json.optJSONObject("sheets") ?: return returnedId to emptyMap()
+                val map = LinkedHashMap<String, List<List<String>>>()
+                CarHubDriveWorkbook.TAB_NAMES.forEach { tab ->
+                    val arr = sheetsJson.optJSONArray(tab)
+                    if (arr != null) {
+                        val rows = ArrayList<List<String>>(arr.length())
+                        for (i in 0 until arr.length()) {
+                            val rArr = arr.optJSONArray(i) ?: continue
+                            val cols = ArrayList<String>(rArr.length())
+                            for (j in 0 until rArr.length()) {
+                                cols.add(rArr.optString(j, ""))
+                            }
+                            rows.add(cols)
+                        }
+                        map[tab] = rows
+                    }
+                }
+                returnedId to map
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun fetchTabsFromGvizCsv(spreadsheetId: String): Map<String, List<List<String>>>? {
+        if (spreadsheetId.isBlank()) return null
+        val map = LinkedHashMap<String, List<List<String>>>()
+        var anySuccess = false
+        for (tab in CarHubDriveWorkbook.TAB_NAMES) {
+            try {
+                val encoded = URLEncoder.encode(tab, "UTF-8")
+                val url = "https://docs.google.com/spreadsheets/d/$spreadsheetId/gviz/tq?tqx=out:csv&sheet=$encoded"
+                val req = Request.Builder().url(url).get().build()
+                httpClient.newCall(req).execute().use { res ->
+                    if (res.isSuccessful) {
+                        val csv = res.body?.string().orEmpty()
+                        val rows = parseCsv(csv)
+                        if (rows.isNotEmpty()) {
+                            map[tab] = rows
+                            anySuccess = true
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+        return if (anySuccess) map else null
+    }
+
+    internal fun parseCsv(csv: String): List<List<String>> {
+        val rows = mutableListOf<List<String>>()
+        val currentRow = mutableListOf<String>()
+        val currentField = StringBuilder()
+        var inQuotes = false
+        var i = 0
+        while (i < csv.length) {
+            val c = csv[i]
+            when {
+                inQuotes -> {
+                    if (c == '"') {
+                        if (i + 1 < csv.length && csv[i + 1] == '"') {
+                            currentField.append('"')
+                            i++
+                        } else {
+                            inQuotes = false
+                        }
+                    } else {
+                        currentField.append(c)
+                    }
+                }
+                c == '"' -> inQuotes = true
+                c == ',' -> {
+                    currentRow.add(currentField.toString().trim())
+                    currentField.setLength(0)
+                }
+                c == '\n' || c == '\r' -> {
+                    if (c == '\r' && i + 1 < csv.length && csv[i + 1] == '\n') i++
+                    currentRow.add(currentField.toString().trim())
+                    currentField.setLength(0)
+                    if (currentRow.any { it.isNotBlank() }) {
+                        rows.add(ArrayList(currentRow))
+                    }
+                    currentRow.clear()
+                }
+                else -> currentField.append(c)
+            }
+            i++
+        }
+        if (currentField.isNotEmpty() || currentRow.isNotEmpty()) {
+            currentRow.add(currentField.toString().trim())
+            if (currentRow.any { it.isNotBlank() }) {
+                rows.add(currentRow)
+            }
+        }
+        return rows
+    }
+
+    private suspend fun mergeRemoteTabsIntoRoom(
+        dao: CarHubDao,
+        year: Int,
+        tabs: Map<String, List<List<String>>>,
+    ) {
+        val nowIso = Instant.now().toString()
+
+        // 1. VEHICLES
+        val localVehiclesById = dao.getVehiclesByYear(year).associateBy { it.id }
+        val remoteVehicles = parseTableMaps(tabs["VEHICLES"]).mapNotNull { m ->
+            val id = m["vehicleid"]?.ifBlank { null } ?: m["id"]?.ifBlank { null } ?: return@mapNotNull null
+            val existing = localVehiclesById[id]
+            val remoteUpdated = m["updatedat"].orEmpty()
+            if (existing != null && remoteUpdated.isNotBlank() && existing.updatedAt > remoteUpdated) {
+                return@mapNotNull null
+            }
+            val modeRaw = (m["powertrain"] ?: m["fuelmode"]).orEmpty().uppercase()
+            val fuelMode = VehicleFuelMode.entries.firstOrNull { it.name == modeRaw } ?: existing?.fuelMode ?: VehicleFuelMode.GASOLINE
+            val obdProtoRaw = (m["obdprotocol"] ?: m["obdconnectiontype"]).orEmpty().uppercase()
+            val obdType = ObdConnectionType.entries.firstOrNull { it.name == obdProtoRaw } ?: existing?.obdConnectionType ?: ObdConnectionType.MOCK
+            val currentOdo = (m["currentodokm"]?.toDoubleOrNull() ?: existing?.currentOdoKm ?: 0.0)
+            val confirmedOdo = m["lastconfirmedodokm"]?.toDoubleOrNull() ?: existing?.lastConfirmedOdoKm ?: currentOdo
+            val ratio = (m["calibrationfactor"] ?: m["odoscaleratio"])?.toDoubleOrNull()?.takeIf { it in 0.5..2.0 }
+                ?: existing?.odoScaleRatio ?: 1.0
+            VehicleEntity(
+                id = id,
+                year = m["year"]?.toIntOrNull()?.takeIf { it >= 2020 } ?: year,
+                name = m["name"]?.ifBlank { existing?.name ?: "รถยนต์" } ?: "รถยนต์",
+                plateNumber = m["platenumber"] ?: existing?.plateNumber.orEmpty(),
+                makeModel = m["makemodel"] ?: existing?.makeModel.orEmpty(),
+                fuelMode = fuelMode,
+                currentOdoKm = roundMoney(maxOf(currentOdo, existing?.currentOdoKm ?: 0.0)),
+                lastConfirmedOdoKm = roundMoney(maxOf(confirmedOdo, existing?.lastConfirmedOdoKm ?: 0.0)),
+                tankCapacityLiters = roundMoney(m["tankcapacityliters"]?.toDoubleOrNull() ?: existing?.tankCapacityLiters ?: 45.0),
+                gaugeTotalTicks = m["gaugetotalticks"]?.toIntOrNull()?.coerceIn(4, 20) ?: existing?.gaugeTotalTicks ?: 10,
+                odoScaleRatio = ratio,
+                btStereoName = m["btdevicename"]?.ifBlank { existing?.btStereoName.orEmpty() } ?: existing?.btStereoName.orEmpty(),
+                btStereoMac = m["btstereomac"]?.ifBlank { existing?.btStereoMac.orEmpty() } ?: existing?.btStereoMac.orEmpty(),
+                obdConnectionType = obdType,
+                obdAddress = m["obddeviceaddress"]?.ifBlank { existing?.obdAddress.orEmpty() } ?: existing?.obdAddress.orEmpty(),
+                isActive = true,
+                isPrimary = parseBool(m["isprimary"], existing?.isPrimary ?: false),
+                updatedAt = remoteUpdated.ifBlank { existing?.updatedAt ?: nowIso },
+            )
+        }
+        if (remoteVehicles.isNotEmpty()) dao.upsertVehicles(remoteVehicles)
+
+        // 2. FUEL_LOGS
+        val localFuelById = dao.getFuelLogsByYear(year).associateBy { it.id }
+        val remoteFuel = parseTableMaps(tabs["FUEL_LOGS"]).mapNotNull { m ->
+            val id = m["fuellogid"]?.ifBlank { null } ?: m["id"]?.ifBlank { null } ?: return@mapNotNull null
+            val existing = localFuelById[id]
+            val remoteUpdated = m["updatedat"].orEmpty()
+            if (existing != null && remoteUpdated.isNotBlank() && existing.updatedAt > remoteUpdated) return@mapNotNull null
+            val liters = m["liters"]?.toDoubleOrNull() ?: 0.0
+            val kwh = m["energykwh"]?.toDoubleOrNull() ?: 0.0
+            val units = if (kwh > 0.0) kwh else (if (liters > 0.0) liters else (m["litersorkwh"]?.toDoubleOrNull() ?: 0.0))
+            FuelLogEntity(
+                id = id,
+                vehicleId = m["vehicleid"].orEmpty(),
+                year = year,
+                date = m["date"].orEmpty().ifBlank { LocalDate.now().toString() },
+                odometerKm = roundMoney(m["odokm"]?.toDoubleOrNull() ?: m["odometerkm"]?.toDoubleOrNull() ?: 0.0),
+                litersOrKwh = roundMoney(units),
+                pricePerUnit = roundMoney(m["priceperunit"]?.toDoubleOrNull() ?: 0.0),
+                totalCost = roundMoney(m["totalcost"]?.toDoubleOrNull() ?: 0.0),
+                isFullTank = parseBool(m["isfulltank"], true),
+                ticksBefore = m["ticksbefore"]?.toDoubleOrNull(),
+                ticksAfter = m["ticksafter"]?.toDoubleOrNull(),
+                stationName = m["station"] ?: m["stationname"].orEmpty(),
+                fuelGrade = m["fuelgrade"]?.ifBlank { "Gasohol 95" } ?: "Gasohol 95",
+                note = m["notes"] ?: m["note"].orEmpty(),
+                linkedTxRefId = m["externalrefid"] ?: m["linkedtxrefid"].orEmpty(),
+                syncStatus = SyncStatus.SYNCED,
+                updatedAt = remoteUpdated.ifBlank { existing?.updatedAt ?: nowIso },
+            )
+        }
+        if (remoteFuel.isNotEmpty()) dao.upsertFuelLogs(remoteFuel)
+
+        // 3. TRIP_LOGS
+        val localTripsById = dao.getTripsByYear(year).associateBy { it.id }
+        val remoteTrips = parseTableMaps(tabs["TRIP_LOGS"]).mapNotNull { m ->
+            val id = m["tripid"]?.ifBlank { null } ?: m["id"]?.ifBlank { null } ?: return@mapNotNull null
+            val existing = localTripsById[id]
+            val remoteUpdated = m["updatedat"].orEmpty()
+            if (existing != null && remoteUpdated.isNotBlank() && existing.updatedAt > remoteUpdated) return@mapNotNull null
+            val trigStr = m["triggersource"].orEmpty().lowercase()
+            val trig = when (trigStr) {
+                "bt_stereo" -> TriggerSource.BT_STEREO
+                "obd", "obd_auto" -> TriggerSource.OBD_AUTO
+                "android_auto" -> TriggerSource.ANDROID_AUTO
+                "unlogged_gap", "unlogged_bucket" -> TriggerSource.UNLOGGED_BUCKET
+                else -> TriggerSource.MANUAL
+            }
+            TripLogEntity(
+                id = id,
+                vehicleId = m["vehicleid"].orEmpty(),
+                year = year,
+                startTime = m["startedat"] ?: m["starttime"].orEmpty(),
+                endTime = m["endedat"] ?: m["endtime"].orEmpty(),
+                rawGpsKm = roundMoney(m["rawgpskm"]?.toDoubleOrNull() ?: 0.0),
+                obdDistanceKm = roundMoney(m["obddistancekm"]?.toDoubleOrNull() ?: 0.0),
+                adjustedOdoKm = roundMoney(m["adjustedodokm"]?.toDoubleOrNull() ?: 0.0),
+                scaleFactor = m["scalefactor"]?.toDoubleOrNull() ?: 1.0,
+                checkpointStart = roundMoney((m["checkpointstartodo"] ?: m["checkpointstart"])?.toDoubleOrNull() ?: 0.0),
+                checkpointEnd = roundMoney((m["checkpointendodo"] ?: m["checkpointend"])?.toDoubleOrNull() ?: 0.0),
+                triggerSource = trig,
+                isReconciled = parseBool(m["reconciled"] ?: m["isreconciled"], false),
+                isUnloggedBucket = trig == TriggerSource.UNLOGGED_BUCKET,
+                note = m["notes"] ?: m["note"].orEmpty(),
+                updatedAt = remoteUpdated.ifBlank { existing?.updatedAt ?: nowIso },
+            )
+        }
+        if (remoteTrips.isNotEmpty()) dao.upsertTrips(remoteTrips)
+
+        // 4. MAINTENANCE_SCHEDULES
+        val localSchedById = dao.getSchedulesByYear(year).associateBy { it.id }
+        val remoteSchedules = parseTableMaps(tabs["MAINTENANCE_SCHEDULES"]).mapNotNull { m ->
+            val id = m["scheduleid"]?.ifBlank { null } ?: m["id"]?.ifBlank { null } ?: return@mapNotNull null
+            val existing = localSchedById[id]
+            val remoteUpdated = m["updatedat"].orEmpty()
+            if (existing != null && remoteUpdated.isNotBlank() && existing.updatedAt > remoteUpdated) return@mapNotNull null
+            val itemKey = m["category"]?.ifBlank { existing?.itemKey ?: "engine_oil" } ?: "engine_oil"
+            val cat = existing?.category ?: when {
+                itemKey in setOf("insurance", "prb", "road_tax", "tro_inspection", "drivers_license", "car_loan") -> MaintenanceCategory.RENEWAL
+                itemKey in setOf("tire_pressure", "car_wash") -> MaintenanceCategory.CARE
+                itemKey.contains("oil") || itemKey.contains("fluid") || itemKey.contains("coolant") -> MaintenanceCategory.FLUID
+                else -> MaintenanceCategory.CONSUMABLE
+            }
+            val title = m["title"].orEmpty().ifBlank { existing?.title ?: itemKey }
+            MaintenanceScheduleEntity(
+                id = id,
+                vehicleId = m["vehicleid"].orEmpty(),
+                year = year,
+                category = cat,
+                itemKey = itemKey,
+                title = existing?.title ?: title,
+                titleTh = title,
+                intervalKm = m["intervalkm"]?.toDoubleOrNull() ?: existing?.intervalKm,
+                intervalDays = m["intervalmonths"]?.toIntOrNull()?.let { it * 30 } ?: existing?.intervalDays,
+                lastDoneOdoKm = roundMoney((m["lastdoneodo"] ?: m["lastdoneodokm"])?.toDoubleOrNull() ?: existing?.lastDoneOdoKm ?: 0.0),
+                lastDoneDate = m["lastdonedate"]?.ifBlank { existing?.lastDoneDate.orEmpty() } ?: existing?.lastDoneDate.orEmpty(),
+                baselineCost = roundMoney((m["estimatedcost"] ?: m["baselinecost"])?.toDoubleOrNull() ?: existing?.baselineCost ?: 0.0),
+                frontPsiTarget = m["frontpsirecorded"]?.toDoubleOrNull() ?: existing?.frontPsiTarget,
+                rearPsiTarget = m["rearpsirecorded"]?.toDoubleOrNull() ?: existing?.rearPsiTarget,
+                isActive = parseBool(m["isactive"], true),
+                updatedAt = remoteUpdated.ifBlank { existing?.updatedAt ?: nowIso },
+            )
+        }
+        if (remoteSchedules.isNotEmpty()) dao.upsertSchedules(remoteSchedules)
+
+        // 5. MAINTENANCE_LOGS
+        val localMaintById = dao.getMaintenanceLogsByYear(year).associateBy { it.id }
+        val remoteMaint = parseTableMaps(tabs["MAINTENANCE_LOGS"]).mapNotNull { m ->
+            val id = m["maintlogid"]?.ifBlank { null } ?: m["id"]?.ifBlank { null } ?: return@mapNotNull null
+            val existing = localMaintById[id]
+            val remoteUpdated = m["updatedat"].orEmpty()
+            if (existing != null && remoteUpdated.isNotBlank() && existing.updatedAt > remoteUpdated) return@mapNotNull null
+            val itemKey = m["category"].orEmpty()
+            MaintenanceLogEntity(
+                id = id,
+                vehicleId = m["vehicleid"].orEmpty(),
+                scheduleId = m["scheduleid"]?.ifBlank { null },
+                year = year,
+                category = existing?.category ?: MaintenanceCategory.CONSUMABLE,
+                itemKey = itemKey,
+                title = m["title"].orEmpty(),
+                date = m["date"].orEmpty(),
+                odometerKm = roundMoney((m["odokm"] ?: m["odometerkm"])?.toDoubleOrNull() ?: 0.0),
+                partsCost = roundMoney(m["partscost"]?.toDoubleOrNull() ?: 0.0),
+                laborCost = roundMoney(m["laborcost"]?.toDoubleOrNull() ?: 0.0),
+                totalCost = roundMoney(m["totalcost"]?.toDoubleOrNull() ?: 0.0),
+                partsPreBought = parseBool(m["partsprebought"], false),
+                linkedPartsTxRefId = m["linkedpartstxrefid"].orEmpty(),
+                linkedLaborTxRefId = m["linkedlabortxrefid"].orEmpty(),
+                workshopName = m["vendor"] ?: m["workshopname"].orEmpty(),
+                note = m["notes"] ?: m["note"].orEmpty(),
+                updatedAt = remoteUpdated.ifBlank { existing?.updatedAt ?: nowIso },
+            )
+        }
+        if (remoteMaint.isNotEmpty()) dao.upsertMaintenanceLogs(remoteMaint)
+
+        // 6. PARKING_LOGS
+        val localParkingById = dao.getParkingLogsByYear(year).associateBy { it.id }
+        parseTableMaps(tabs["PARKING_LOGS"]).forEach { m ->
+            val id = m["parkingid"]?.ifBlank { null } ?: m["id"]?.ifBlank { null } ?: return@forEach
+            val existing = localParkingById[id]
+            val remoteUpdated = m["updatedat"].orEmpty()
+            if (existing != null && remoteUpdated.isNotBlank() && existing.updatedAt > remoteUpdated) return@forEach
+            dao.upsertParkingLog(
+                ParkingLogEntity(
+                    id = id,
+                    vehicleId = m["vehicleid"].orEmpty(),
+                    year = year,
+                    lat = m["lat"]?.toDoubleOrNull() ?: 0.0,
+                    lng = m["lng"]?.toDoubleOrNull() ?: 0.0,
+                    floorZonePillar = m["floorzonepillar"]?.ifBlank { m["locationname"].orEmpty() } ?: "",
+                    localPhotoPath = m["localphotopath"].orEmpty(),
+                    driveUrl = m["driveurl"].orEmpty(),
+                    timerMinutes = m["timerminutes"]?.toIntOrNull() ?: 0,
+                    parkingFee = roundMoney(m["parkingfee"]?.toDoubleOrNull() ?: 0.0),
+                    isActive = parseBool(m["isactive"], false),
+                    savedAt = m["parkedat"] ?: m["savedat"] ?: nowIso,
+                    updatedAt = remoteUpdated.ifBlank { existing?.updatedAt ?: nowIso },
+                )
+            )
+        }
+
+        // 7. TOLLS_OTHER
+        val localTollsById = dao.getTollsOtherByYear(year).associateBy { it.id }
+        val remoteTolls = parseTableMaps(tabs["TOLLS_OTHER"]).mapNotNull { m ->
+            val id = m["tollid"]?.ifBlank { null } ?: m["id"]?.ifBlank { null } ?: return@mapNotNull null
+            val existing = localTollsById[id]
+            val remoteUpdated = m["updatedat"].orEmpty()
+            if (existing != null && remoteUpdated.isNotBlank() && existing.updatedAt > remoteUpdated) return@mapNotNull null
+            val catRaw = m["category"].orEmpty().uppercase()
+            val cat = TollOtherCategory.entries.firstOrNull { it.name == catRaw } ?: TollOtherCategory.OTHER
+            TollsOtherEntity(
+                id = id,
+                vehicleId = m["vehicleid"].orEmpty(),
+                year = year,
+                category = cat,
+                title = m["title"].orEmpty(),
+                amount = roundMoney(m["amount"]?.toDoubleOrNull() ?: 0.0),
+                date = m["date"].orEmpty(),
+                linkedTxRefId = m["externalrefid"].orEmpty(),
+                note = m["notes"].orEmpty(),
+                updatedAt = remoteUpdated.ifBlank { existing?.updatedAt ?: nowIso },
+            )
+        }
+        if (remoteTolls.isNotEmpty()) dao.upsertTollsOther(remoteTolls)
+
+        // 8. EMERGENCY_DOCS
+        val localDocsById = dao.getEmergencyDocs().associateBy { it.id }
+        val remoteDocs = parseTableMaps(tabs["EMERGENCY_DOCS"]).mapNotNull { m ->
+            val id = m["docid"]?.ifBlank { null } ?: m["id"]?.ifBlank { null } ?: return@mapNotNull null
+            val existing = localDocsById[id]
+            val remoteUpdated = m["updatedat"].orEmpty()
+            if (existing != null && remoteUpdated.isNotBlank() && existing.updatedAt > remoteUpdated) return@mapNotNull null
+            val dtRaw = m["doctype"].orEmpty().uppercase()
+            val docType = EmergencyDocType.entries.firstOrNull { it.name == dtRaw } ?: EmergencyDocType.OTHER
+            EmergencyDocEntity(
+                id = id,
+                vehicleId = m["vehicleid"].orEmpty(),
+                docType = docType,
+                title = m["title"].orEmpty(),
+                documentNumber = m["policyorlicenseno"] ?: m["documentnumber"].orEmpty(),
+                provider = m["providername"] ?: m["provider"].orEmpty(),
+                hotlinePhone = m["hotlinephone"].orEmpty(),
+                expiryDate = m["expirydate"].orEmpty(),
+                note = m["notes"].orEmpty(),
+                isPinnedOffline = true,
+                updatedAt = remoteUpdated.ifBlank { existing?.updatedAt ?: nowIso },
+            )
+        }
+        if (remoteDocs.isNotEmpty()) dao.upsertEmergencyDocs(remoteDocs)
+
+        // 9. GEOFENCES
+        val localGeoById = dao.getAllGeofences().associateBy { it.id }
+        val remoteGeos = parseTableMaps(tabs["GEOFENCES"]).mapNotNull { m ->
+            val id = m["geofenceid"]?.ifBlank { null } ?: m["id"]?.ifBlank { null } ?: return@mapNotNull null
+            val existing = localGeoById[id]
+            val remoteUpdated = m["updatedat"].orEmpty()
+            if (existing != null && remoteUpdated.isNotBlank() && existing.updatedAt > remoteUpdated) return@mapNotNull null
+            val kindRaw = (m["kind"] ?: m["labeltype"]).orEmpty().uppercase()
+            val labelType = GeofenceLabelType.entries.firstOrNull { it.name == kindRaw } ?: GeofenceLabelType.CUSTOM
+            GeofenceEntity(
+                id = id,
+                name = m["name"].orEmpty().ifBlank { "พื้นที่" },
+                labelType = labelType,
+                lat = m["lat"]?.toDoubleOrNull() ?: 0.0,
+                lng = m["lng"]?.toDoubleOrNull() ?: 0.0,
+                radiusMeters = m["radiusmeters"]?.toDoubleOrNull() ?: 150.0,
+                suppressParkingNotification = parseBool(m["suppressparkingalert"], true),
+                isActive = true,
+                updatedAt = remoteUpdated.ifBlank { existing?.updatedAt ?: nowIso },
+            )
+        }
+        if (remoteGeos.isNotEmpty()) dao.upsertGeofences(remoteGeos)
+
+        // 10.DTC_LOGS & OBD_TELEMETRY & HUB_OUTBOX
+        val remoteDtcs = parseTableMaps(tabs["DTC_LOGS"]).mapNotNull { m ->
+            val id = m["dtcid"]?.ifBlank { null } ?: return@mapNotNull null
+            val sev = ObdAlertSeverity.entries.firstOrNull { it.name == m["severity"].orEmpty().uppercase() } ?: ObdAlertSeverity.WARNING
+            DtcLogEntity(
+                id = id,
+                vehicleId = m["vehicleid"].orEmpty(),
+                year = year,
+                code = m["code"].orEmpty(),
+                modeType = "03_CONFIRMED",
+                descriptionEn = m["descriptionen"].orEmpty(),
+                descriptionTh = m["descriptionth"].orEmpty(),
+                severity = sev,
+                detectedAt = m["detectedat"].orEmpty().ifBlank { nowIso },
+                clearedAt = m["clearedat"]?.ifBlank { null },
+                isCleared = m["status"].equals("cleared", ignoreCase = true),
+            )
+        }
+        if (remoteDtcs.isNotEmpty()) dao.upsertDtcLogs(remoteDtcs)
+
+        parseTableMaps(tabs["OBD_TELEMETRY"]).forEach { m ->
+            val id = m["telemetryid"]?.ifBlank { null } ?: return@forEach
+            dao.insertObdTelemetry(
+                ObdTelemetryEntity(
+                    id = id,
+                    vehicleId = m["vehicleid"].orEmpty(),
+                    year = year,
+                    timestamp = m["capturedat"].orEmpty().ifBlank { nowIso },
+                    pidMask = m["supportedpids"].orEmpty(),
+                    rpm = m["rpm"]?.toDoubleOrNull() ?: 0.0,
+                    speedKmh = m["speedkmh"]?.toDoubleOrNull() ?: 0.0,
+                    coolantTempC = m["coolanttempc"]?.toDoubleOrNull() ?: 0.0,
+                    batteryVoltage = roundMoney(m["batteryvoltage"]?.toDoubleOrNull() ?: 0.0),
+                    fuelLevelPercent = m["fuellevelpct"]?.toDoubleOrNull(),
+                    fuelTicks = null,
+                    engineLoadPercent = m["engineloadpct"]?.toDoubleOrNull() ?: 0.0,
+                    shortTermFuelTrim = m["shorttermfueltrimpct"]?.toDoubleOrNull() ?: 0.0,
+                    longTermFuelTrim = m["longtermfueltrimpct"]?.toDoubleOrNull() ?: 0.0,
+                    mafGramsPerSec = m["mafgps"]?.toDoubleOrNull() ?: 0.0,
+                    obdOdometerKm = m["obdodokm"]?.toDoubleOrNull(),
+                )
+            )
+        }
+
+        val remoteOutbox = parseTableMaps(tabs["ANALYTICS_HUB_OUTBOX"]).mapNotNull { m ->
+            val kind = m["recordkind"].orEmpty().uppercase()
+            if (kind.isNotBlank() && kind != "HUB_OUTBOX") return@mapNotNull null
+            val refId = m["reforobligationid"]?.ifBlank { null } ?: return@mapNotNull null
+            val amt = m["amount"]?.toDoubleOrNull() ?: 0.0
+            if (amt <= 0.0) return@mapNotNull null
+            HubOutboxEntity(
+                externalRefId = refId,
+                sourceApp = m["sourceapp"]?.ifBlank { "car_hub" } ?: "car_hub",
+                sourceYear = m["sourceyear"]?.toIntOrNull() ?: year,
+                type = m["typeorconfidence"]?.ifBlank { "expense" } ?: "expense",
+                subCategory = m["subcategoryorhint"]?.ifBlank { "รถยนต์" } ?: "รถยนต์",
+                amount = roundMoney(amt),
+                date = m["dateorduedate"].orEmpty().ifBlank { LocalDate.now().toString() },
+                title = m["title"].orEmpty(),
+                note = m["noteorremaining"].orEmpty(),
+                suggestedWalletId = m["suggestedwalletid"].orEmpty(),
+                taxDeductible = parseBool(m["taxdeductible"], false),
+                taxCategory = m["taxcategory"].orEmpty(),
+                linkedEntityId = m["linkedentityid"].orEmpty(),
+                status = m["status"]?.ifBlank { "pending_review" } ?: "pending_review",
+                updatedAt = m["updatedat"]?.ifBlank { nowIso } ?: nowIso,
+            )
+        }
+        if (remoteOutbox.isNotEmpty()) dao.upsertHubOutboxBatch(remoteOutbox)
+    }
+
+    private fun parseTableMaps(rows: List<List<String>>?): List<Map<String, String>> {
+        if (rows == null || rows.size < 2) return emptyList()
+        val headers = rows[0].map { it.trim().lowercase() }
+        return rows.drop(1).mapNotNull { row ->
+            if (row.all { it.isBlank() }) return@mapNotNull null
+            val map = HashMap<String, String>(headers.size)
+            headers.forEachIndexed { idx, h ->
+                if (h.isNotBlank()) {
+                    map[h] = row.getOrNull(idx)?.trim().orEmpty()
+                }
+            }
+            map
+        }
+    }
+
+    private fun parseBool(raw: String?, fallback: Boolean): Boolean {
+        if (raw.isNullOrBlank()) return fallback
+        return when (raw.trim().lowercase()) {
+            "true", "1", "yes" -> true
+            "false", "0", "no" -> false
+            else -> fallback
+        }
+    }
+}

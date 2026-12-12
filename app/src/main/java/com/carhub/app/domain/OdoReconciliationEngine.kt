@@ -69,6 +69,57 @@ object OdoSanityGuard {
 
 object OdoReconciliationEngine {
 
+    const val MIN_CALIBRATED_RATIO = 0.70
+    const val MAX_CALIBRATED_RATIO = 1.40
+
+    /**
+     * Estimates trip ODO distance while pending reconciliation using the vehicle's learned
+     * GPS-to-ODO calibration ratio (or direct OBD speed-integrated distance if available).
+     */
+    fun estimateAdjustedDistanceKm(
+        rawGpsKm: Double,
+        obdDistanceKm: Double = 0.0,
+        odoScaleRatio: Double = 1.0,
+    ): Double {
+        if (obdDistanceKm > 0.0) return roundMoney(obdDistanceKm)
+        val safeRatio = if (odoScaleRatio.isFinite() && odoScaleRatio > 0.0) {
+            odoScaleRatio.coerceIn(MIN_CALIBRATED_RATIO, MAX_CALIBRATED_RATIO)
+        } else {
+            1.0
+        }
+        return roundMoney(rawGpsKm.coerceAtLeast(0.0) * safeRatio)
+    }
+
+    /**
+     * Updates the vehicle's persistent GPS-to-ODO calibration ratio (`odoScaleRatio`)
+     * when the driver confirms actual dashboard ODO (e.g., on Home geofence arrival or fuel fill-up).
+     *
+     * Uses distance-weighted adaptive smoothing so longer drives carry higher calibration weight,
+     * while ignoring unlogged gaps or extreme outliers (< 0.50x or > 2.00x).
+     */
+    fun computeCalibratedOdoRatio(
+        previousRatio: Double,
+        segmentScaleFactor: Double,
+        sumRawGpsKm: Double,
+    ): Double {
+        val cleanPrev = if (previousRatio.isFinite() && previousRatio > 0.0) {
+            previousRatio.coerceIn(MIN_CALIBRATED_RATIO, MAX_CALIBRATED_RATIO)
+        } else {
+            1.0
+        }
+        if (!segmentScaleFactor.isFinite() || !sumRawGpsKm.isFinite()) return cleanPrev
+        if (sumRawGpsKm < 0.5 || segmentScaleFactor !in 0.50..2.00) return cleanPrev
+
+        val clampedSegment = segmentScaleFactor.coerceIn(MIN_CALIBRATED_RATIO, MAX_CALIBRATED_RATIO)
+        val blended = if (kotlin.math.abs(cleanPrev - 1.0) < 0.0001) {
+            clampedSegment
+        } else {
+            val alpha = (sumRawGpsKm / 50.0).coerceIn(0.25, 0.75)
+            ((1.0 - alpha) * cleanPrev) + (alpha * clampedSegment)
+        }
+        return kotlin.math.round(blended.coerceIn(MIN_CALIBRATED_RATIO, MAX_CALIBRATED_RATIO) * 10000.0) / 10000.0
+    }
+
     /**
      * Reconciles pending trips against a confirmed odometer checkpoint:
      * d_i = g_i * (ΔODO / ΣG), keeping rawGpsKm & scaleFactor.

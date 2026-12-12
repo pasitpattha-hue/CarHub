@@ -1,11 +1,15 @@
 package com.carhub.app.ui.screens
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
@@ -26,11 +30,14 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bluetooth
+import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.StarBorder
@@ -69,6 +76,7 @@ import com.carhub.app.data.model.GeofenceLabelType
 import com.carhub.app.data.model.ObdConnectionType
 import com.carhub.app.data.model.VehicleFuelMode
 import com.carhub.app.data.model.roundMoney
+import com.carhub.app.data.remote.CarHubAppsScriptTemplate
 import com.carhub.app.service.AndroidAutoStatus
 import com.carhub.app.ui.components.BluetoothDevicePickerDialog
 import com.carhub.app.ui.components.BluetoothPickerMode
@@ -81,8 +89,13 @@ fun SettingsScreen(
     state: CarHubUiState,
     onSelectYear: (Int) -> Unit,
     onRolloverYear: (Int) -> Unit,
+    onSetAutoTripOnBluetooth: (Boolean) -> Unit,
     onSetAutoTripOnAndroidAuto: (Boolean) -> Unit,
     onSetAutoParkingOnAndroidAuto: (Boolean) -> Unit,
+    onSetHomeOdoPromptEnabled: (Boolean) -> Unit,
+    onTriggerHomeOdoPrompt: () -> Unit,
+    onSaveCloudSyncSettings: (String, String, Boolean) -> Unit,
+    onSyncCloudNow: () -> Unit,
     onAddVehicle: (String, String, String, VehicleFuelMode, Double, Double, Int, String, String, ObdConnectionType, String) -> Unit,
     onUpdateVehicle: (VehicleEntity, String, String, String, VehicleFuelMode, Double, Double, Int, String, String, ObdConnectionType, String) -> Unit,
     onSetPrimaryVehicle: (String) -> Unit,
@@ -97,6 +110,9 @@ fun SettingsScreen(
     onExportDriveSyncJson: () -> Unit,
 ) {
     val context = LocalContext.current
+    var sheetIdDraft by remember(state.cloudSpreadsheetId) { mutableStateOf(state.cloudSpreadsheetId) }
+    var gasUrlDraft by remember(state.cloudGasUrl) { mutableStateOf(state.cloudGasUrl) }
+    var autoSyncDraft by remember(state.autoCloudSyncEnabled) { mutableStateOf(state.autoCloudSyncEnabled) }
     var permissionRefreshNonce by remember { mutableIntStateOf(0) }
 
     val missingPermissionsLauncher = rememberLauncherForActivityResult(
@@ -196,15 +212,130 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.CloudSync, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("ซิงค์ Google Sheets & Money Expense Hub", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    Text(
+                        text = if (state.lastCloudSyncTime.isNotBlank()) {
+                            "ซิงค์ล่าสุด: ${state.lastCloudSyncTime} (${state.activeYear}_CarHub 12 แท็บ)"
+                        } else {
+                            "ซิงค์ข้อมูล 2 ทาง มือถือ <-> คอมพิวเตอร์ <-> Money Expense Hub"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (state.lastCloudSyncTime.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+
+                    OutlinedTextField(
+                        value = gasUrlDraft,
+                        onValueChange = { gasUrlDraft = it },
+                        label = { Text("Apps Script Web App URL (ซิงค์ 2 ทาง Push & Pull)") },
+                        placeholder = { Text("https://script.google.com/macros/s/.../exec") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+
+                    OutlinedTextField(
+                        value = sheetIdDraft,
+                        onValueChange = { sheetIdDraft = it },
+                        label = { Text("Google Spreadsheet ID หรือ URL (ใช้เชื่อม Money Expense)") },
+                        placeholder = { Text("สร้างอัตโนมัติเมื่อซิงค์ผ่าน Apps Script ครั้งแรก") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "ซิงค์ขึ้น Google Sheets อัตโนมัติเมื่อบันทึกข้อมูล",
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                        )
+                        Switch(
+                            checked = autoSyncDraft,
+                            onCheckedChange = {
+                                autoSyncDraft = it
+                                onSaveCloudSyncSettings(sheetIdDraft, gasUrlDraft, it)
+                            },
+                        )
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(
+                            enabled = !state.isCloudSyncing,
+                            onClick = { onSaveCloudSyncSettings(sheetIdDraft, gasUrlDraft, autoSyncDraft) },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(if (state.isCloudSyncing) "กำลังซิงค์..." else "บันทึก & ซิงค์ทันที")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                cm?.setPrimaryClip(ClipData.newPlainText("CarHub Apps Script", CarHubAppsScriptTemplate.getCode()))
+                                Toast.makeText(context, "คัดลอกโค้ด Apps Script แล้ว (นำไปวางที่ script.google.com)", Toast.LENGTH_LONG).show()
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("คัดลอกสคริปต์")
+                        }
+                    }
+
+                    if (state.cloudSpreadsheetId.isNotBlank()) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            FilledTonalButton(
+                                onClick = {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    cm?.setPrimaryClip(ClipData.newPlainText("CarHub Sheet ID", state.cloudSpreadsheetId))
+                                    Toast.makeText(context, "คัดลอก Sheet ID แล้ว (วางใน Money Expense -> Hub Center)", Toast.LENGTH_SHORT).show()
+                                },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text("คัดลอก ID ไปเชื่อม Hub")
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(Intent.ACTION_VIEW, Uri.parse("https://docs.google.com/spreadsheets/d/${state.cloudSpreadsheetId}/edit"))
+                                        )
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("เปิด Google Sheet")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Default.DirectionsCar, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Android Auto & Auto-Trip", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text("Bluetooth, Android Auto & เขตบ้าน", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         }
                         Text(
                             text = when {
-                                state.activeDrive.isRecording -> "กำลังบันทึก (${roundMoney(state.activeDrive.rawGpsKm)} km)"
-                                state.androidAutoStatus != AndroidAutoStatus.NOT_CONNECTED -> "เชื่อมต่ออยู่"
-                                else -> "ยังไม่เชื่อมต่อ"
+                                state.activeDrive.isRecording -> "จับระยะอยู่ (${roundMoney(state.activeDrive.estimatedOdoKmDelta)} km)"
+                                state.androidAutoStatus != AndroidAutoStatus.NOT_CONNECTED -> "AA เชื่อมต่ออยู่"
+                                else -> "พร้อมทำงานอัตโนมัติ"
                             },
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
@@ -213,6 +344,23 @@ fun SettingsScreen(
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
                             },
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "เชื่อม Bluetooth รถเสร็จให้เริ่มจับระยะ GPS ทันที",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                        )
+                        Switch(
+                            checked = state.autoTripOnBluetooth,
+                            onCheckedChange = onSetAutoTripOnBluetooth,
                         )
                     }
 
@@ -238,7 +386,7 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = "บันทึกที่จอดอัตโนมัติเมื่อถอด Android Auto",
+                            text = "บันทึกที่จอดอัตโนมัติเมื่อถอด Bluetooth / Android Auto",
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.weight(1f).padding(end = 8.dp),
                         )
@@ -246,6 +394,31 @@ fun SettingsScreen(
                             checked = state.autoParkingOnAndroidAuto,
                             onCheckedChange = onSetAutoParkingOnAndroidAuto,
                         )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "เข้าเขตบ้าน (HOME) ให้เตือนใส่เลขไมล์ ODO & ปรับ Ratio อัตโนมัติ",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                        )
+                        Switch(
+                            checked = state.homeOdoPromptEnabled,
+                            onCheckedChange = onSetHomeOdoPromptEnabled,
+                        )
+                    }
+
+                    FilledTonalButton(
+                        onClick = onTriggerHomeOdoPrompt,
+                        enabled = state.activeVehicle != null,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("กรอกเลขไมล์ ODO ถึงบ้าน & ปรับ Ratio ตอนนี้ (×${"%.4f".format(state.activeVehicle?.odoScaleRatio ?: 1.0)})")
                     }
 
                     Row(
@@ -457,7 +630,7 @@ fun SettingsScreen(
                                 fontWeight = FontWeight.Bold,
                             )
                             Text(
-                                text = "${v.makeModel.ifBlank { "-" }} • ${v.fuelMode.name} • Tank ${v.tankCapacityLiters}L (${v.gaugeTotalTicks} ticks)",
+                                text = "${v.makeModel.ifBlank { "-" }} • ${v.fuelMode.name} • ODO ${roundMoney(v.currentOdoKm)} km • GPS Ratio ×${"%.4f".format(v.odoScaleRatio)}",
                                 style = MaterialTheme.typography.bodySmall,
                             )
                             val btDisplay = if (v.btStereoName.isNotBlank() || v.btStereoMac.isNotBlank()) {

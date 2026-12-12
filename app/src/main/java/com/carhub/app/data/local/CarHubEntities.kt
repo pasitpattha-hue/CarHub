@@ -24,6 +24,7 @@ data class VehicleEntity(
     val lastConfirmedOdoKm: Double,
     val tankCapacityLiters: Double,
     val gaugeTotalTicks: Int = 10,
+    val odoScaleRatio: Double = 1.0,
     val btStereoName: String = "",
     val btStereoMac: String = "",
     val obdConnectionType: ObdConnectionType = ObdConnectionType.MOCK,

@@ -127,7 +127,8 @@ object CarHubDriveSyncSerializer {
         "id" to id, "year" to year, "name" to name, "plateNumber" to plateNumber,
         "makeModel" to makeModel, "fuelMode" to fuelMode.name, "currentOdoKm" to roundMoney(currentOdoKm),
         "lastConfirmedOdoKm" to roundMoney(lastConfirmedOdoKm), "tankCapacityLiters" to roundMoney(tankCapacityLiters),
-        "gaugeTotalTicks" to gaugeTotalTicks, "btStereoMac" to btStereoMac,
+        "gaugeTotalTicks" to gaugeTotalTicks, "odoScaleRatio" to odoScaleRatio, "calibrationFactor" to odoScaleRatio,
+        "btStereoName" to btStereoName, "btStereoMac" to btStereoMac,
         "obdConnectionType" to obdConnectionType.name, "obdAddress" to obdAddress,
         "isActive" to isActive, "isPrimary" to isPrimary, "updatedAt" to updatedAt,
     )

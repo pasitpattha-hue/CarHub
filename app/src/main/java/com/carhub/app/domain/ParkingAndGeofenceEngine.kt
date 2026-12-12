@@ -44,6 +44,18 @@ object ParkingAndGeofenceEngine {
         }
     }
 
+    fun findMatchingHomeGeofence(
+        lat: Double,
+        lng: Double,
+        geofences: List<GeofenceEntity>,
+    ): GeofenceEntity? {
+        return geofences.firstOrNull { fence ->
+            fence.isActive &&
+                fence.labelType == com.carhub.app.data.model.GeofenceLabelType.HOME &&
+                distanceMeters(lat, lng, fence.lat, fence.lng) <= fence.radiusMeters
+        }
+    }
+
     fun buildGoogleMapsWalkingUri(lat: Double, lng: Double): String =
         "https://www.google.com/maps/dir/?api=1&destination=$lat,$lng&travelmode=walking"
 

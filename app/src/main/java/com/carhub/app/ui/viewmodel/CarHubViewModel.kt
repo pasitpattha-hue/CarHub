@@ -31,6 +31,7 @@ import com.carhub.app.data.model.UpcomingObligation
 import com.carhub.app.data.model.VehicleFuelMode
 import com.carhub.app.data.model.formatMoney2Dec
 import com.carhub.app.data.model.roundMoney
+import com.carhub.app.data.remote.CarHubCloudSyncClient
 import com.carhub.app.data.remote.CarHubDriveSyncSerializer
 import com.carhub.app.domain.DtcClearToken
 import com.carhub.app.domain.DrivingAnalyticsEngine
@@ -54,7 +55,9 @@ import com.carhub.app.service.ActiveDriveSnapshot
 import com.carhub.app.service.AndroidAutoStatus
 import com.carhub.app.service.CarHubAutomationPrefs
 import com.carhub.app.service.DriveTriggerLauncher
+import com.carhub.app.service.HomeArrivalOdoPrompter
 import com.carhub.app.service.LiveDriveBus
+import com.carhub.app.service.PendingHomeOdoPrompt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -108,8 +111,17 @@ data class CarHubUiState(
     val statusBanner: String? = null,
     val androidAutoStatus: AndroidAutoStatus = AndroidAutoStatus.NOT_CONNECTED,
     val activeDrive: ActiveDriveSnapshot = ActiveDriveSnapshot(),
+    val autoTripOnBluetooth: Boolean = true,
     val autoTripOnAndroidAuto: Boolean = true,
     val autoParkingOnAndroidAuto: Boolean = true,
+    val homeOdoPromptEnabled: Boolean = true,
+    val pendingHomeOdoPrompt: PendingHomeOdoPrompt? = null,
+    val cloudSpreadsheetId: String = "",
+    val cloudGasUrl: String = "",
+    val autoCloudSyncEnabled: Boolean = true,
+    val lastCloudSyncTime: String = "",
+    val isCloudSyncing: Boolean = false,
+    val themeMode: String = "system",
     val drivingSummary: DrivingSummaryStats = DrivingSummaryStats(),
 ) {
     val activeVehicle: VehicleEntity?
@@ -129,8 +141,22 @@ private data class TransientState(
     val lastDriveExportJson: String? = null,
     val lastSanityIssues: List<OdoSanityIssue> = emptyList(),
     val statusBanner: String? = null,
+    val autoTripOnBluetooth: Boolean = true,
     val autoTripOnAndroidAuto: Boolean = true,
     val autoParkingOnAndroidAuto: Boolean = true,
+    val homeOdoPromptEnabled: Boolean = true,
+    val cloudSpreadsheetId: String = "",
+    val cloudGasUrl: String = "",
+    val autoCloudSyncEnabled: Boolean = true,
+    val lastCloudSyncTime: String = "",
+    val isCloudSyncing: Boolean = false,
+    val themeMode: String = "system",
+)
+
+private data class AutomationBundle(
+    val aaStatus: AndroidAutoStatus,
+    val activeDrive: ActiveDriveSnapshot,
+    val pendingHomePrompt: PendingHomeOdoPrompt?,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -140,8 +166,15 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
     private val activeYearFlow = MutableStateFlow(SeedFixtures.DEMO_YEAR)
     private val transientFlow = MutableStateFlow(
         TransientState(
+            autoTripOnBluetooth = CarHubAutomationPrefs.isAutoTripOnBluetooth(application),
             autoTripOnAndroidAuto = CarHubAutomationPrefs.isAutoTripOnAndroidAuto(application),
             autoParkingOnAndroidAuto = CarHubAutomationPrefs.isAutoParkingOnAndroidAuto(application),
+            homeOdoPromptEnabled = CarHubAutomationPrefs.isHomeOdoPromptEnabled(application),
+            cloudSpreadsheetId = CarHubAutomationPrefs.getSpreadsheetId(application),
+            cloudGasUrl = CarHubAutomationPrefs.getGasUrl(application),
+            autoCloudSyncEnabled = CarHubAutomationPrefs.isAutoCloudSyncEnabled(application),
+            lastCloudSyncTime = CarHubAutomationPrefs.getLastCloudSyncTime(application),
+            themeMode = CarHubAutomationPrefs.getThemeMode(application),
         )
     )
     private val mockObdAdapter = MockObdAdapter()
@@ -181,6 +214,7 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     init {
+        LiveDriveBus.pendingHomeOdoPrompt.value = CarHubAutomationPrefs.getPendingHomeOdoPrompt(application)
         runCatching { carConnectionLiveData.observeForever(carConnectionObserver) }
         viewModelScope.launch(Dispatchers.IO) {
             if (!CarHubAutomationPrefs.isDemoSeeded(getApplication())) {
@@ -190,6 +224,18 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
             val years = dao.getAvailableYears()
             if (years.isNotEmpty() && activeYearFlow.value !in years) {
                 activeYearFlow.value = years.first()
+            }
+            val appCtx = getApplication<Application>()
+            if (CarHubAutomationPrefs.isAutoCloudSyncEnabled(appCtx) &&
+                (CarHubAutomationPrefs.getGasUrl(appCtx).isNotBlank() || CarHubAutomationPrefs.getSpreadsheetId(appCtx).isNotBlank())
+            ) {
+                val res = CarHubCloudSyncClient.syncBidirectional(appCtx, dao, activeYearFlow.value)
+                if (res.ok) {
+                    transientFlow.value = transientFlow.value.copy(
+                        cloudSpreadsheetId = CarHubAutomationPrefs.getSpreadsheetId(appCtx),
+                        lastCloudSyncTime = CarHubAutomationPrefs.getLastCloudSyncTime(appCtx),
+                    )
+                }
             }
         }
     }
@@ -234,8 +280,9 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
     private val automationFlow = combine(
         LiveDriveBus.androidAutoStatus,
         LiveDriveBus.activeDrive,
-    ) { aaStatus, activeDrive ->
-        aaStatus to activeDrive
+        LiveDriveBus.pendingHomeOdoPrompt,
+    ) { aaStatus, activeDrive, homePrompt ->
+        AutomationBundle(aaStatus, activeDrive, homePrompt)
     }
 
     val uiState: StateFlow<CarHubUiState> = combine(
@@ -244,7 +291,9 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
         globalData,
         transientFlow,
         automationFlow,
-    ) { a, b, global, tr, (aaStatus, driveSnap) ->
+    ) { a, b, global, tr, auto ->
+        val aaStatus = auto.aaStatus
+        val driveSnap = auto.activeDrive
         val vehicle = a.vehicles.firstOrNull { it.id == tr.selectedVehicleId }
             ?: a.vehicles.firstOrNull { it.isPrimary }
             ?: a.vehicles.firstOrNull()
@@ -266,7 +315,8 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
         val avgKmPerUnit = if (validKmUnits.isNotEmpty()) roundMoney(validKmUnits.average()) else 0.0
 
         val vTrips = a.trips.filter { it.vehicleId == vId }
-        val pendingTripsKm = vTrips.filter { !it.isReconciled }.sumOf { it.adjustedOdoKm }
+        val activeEstimatedKm = if (driveSnap.isRecording && driveSnap.vehicleId == vId) driveSnap.estimatedOdoKmDelta else 0.0
+        val pendingTripsKm = vTrips.filter { !it.isReconciled }.sumOf { it.adjustedOdoKm } + activeEstimatedKm
         val liveOdo = MaintenanceForecastEngine.computeLiveEstimatedOdo(
             lastConfirmedOdoKm = vehicle?.lastConfirmedOdoKm ?: 0.0,
             pendingTripsKm = pendingTripsKm,
@@ -329,8 +379,17 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
             statusBanner = tr.statusBanner,
             androidAutoStatus = aaStatus,
             activeDrive = driveSnap,
+            autoTripOnBluetooth = tr.autoTripOnBluetooth,
             autoTripOnAndroidAuto = tr.autoTripOnAndroidAuto,
             autoParkingOnAndroidAuto = tr.autoParkingOnAndroidAuto,
+            homeOdoPromptEnabled = tr.homeOdoPromptEnabled,
+            pendingHomeOdoPrompt = auto.pendingHomePrompt,
+            cloudSpreadsheetId = tr.cloudSpreadsheetId,
+            cloudGasUrl = tr.cloudGasUrl,
+            autoCloudSyncEnabled = tr.autoCloudSyncEnabled,
+            lastCloudSyncTime = tr.lastCloudSyncTime,
+            isCloudSyncing = tr.isCloudSyncing,
+            themeMode = tr.themeMode,
             drivingSummary = drivingSummary,
         )
     }.stateIn(
@@ -418,7 +477,7 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
             )
             dao.upsertFuelLog(finalLog)
 
-            // Reconcile pending trips when ODO moves forward cleanly
+            // Reconcile pending trips & calibrate GPS-to-ODO ratio when ODO moves forward cleanly
             if (odometerKm > vehicle.lastConfirmedOdoKm) {
                 val pending = dao.getPendingTrips(state.activeYear, vehicle.id)
                 val rec = OdoReconciliationEngine.reconcile(
@@ -434,10 +493,16 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
                 if (rec.reconciledTrips.isNotEmpty()) {
                     dao.upsertTrips(rec.reconciledTrips)
                 }
+                val newRatio = OdoReconciliationEngine.computeCalibratedOdoRatio(
+                    previousRatio = vehicle.odoScaleRatio,
+                    segmentScaleFactor = rec.scaleFactor,
+                    sumRawGpsKm = rec.sumRawTripKm,
+                )
                 dao.upsertVehicle(
                     vehicle.copy(
                         currentOdoKm = roundMoney(odometerKm),
                         lastConfirmedOdoKm = roundMoney(odometerKm),
+                        odoScaleRatio = newRatio,
                         updatedAt = nowIso,
                     )
                 )
@@ -465,9 +530,10 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
                 statusBanner = if (issues.isNotEmpty()) {
                     "Fuel saved with Sanity Alert: ${issues.first().message}"
                 } else {
-                    "Fuel logged & synced to HUB_OUTBOX (฿${formatMoney2Dec(cleanTotalCost)} • ${formatMoney2Dec(computedUnits)} L)"
+                    "บันทึกเติมเชื้อเพลิงแล้ว (฿${formatMoney2Dec(cleanTotalCost)} • ${formatMoney2Dec(computedUnits)} L)"
                 },
             )
+            triggerBackgroundAutoPush(state.activeYear)
         }
     }
 
@@ -489,19 +555,28 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
             if (rec.reconciledTrips.isNotEmpty()) {
                 dao.upsertTrips(rec.reconciledTrips)
             }
+            var updatedRatio = vehicle.odoScaleRatio
             if (newConfirmedOdoKm >= vehicle.lastConfirmedOdoKm) {
+                updatedRatio = OdoReconciliationEngine.computeCalibratedOdoRatio(
+                    previousRatio = vehicle.odoScaleRatio,
+                    segmentScaleFactor = rec.scaleFactor,
+                    sumRawGpsKm = rec.sumRawTripKm,
+                )
                 dao.upsertVehicle(
                     vehicle.copy(
                         currentOdoKm = roundMoney(newConfirmedOdoKm),
                         lastConfirmedOdoKm = roundMoney(newConfirmedOdoKm),
+                        odoScaleRatio = updatedRatio,
                         updatedAt = nowIso,
                     )
                 )
             }
+            CarHubAutomationPrefs.setPendingHomeOdoPrompt(getApplication(), null)
             transientFlow.value = transientFlow.value.copy(
                 lastSanityIssues = rec.sanityIssues,
-                statusBanner = "Reconciled ${rec.reconciledTrips.size} trip(s) • scaleFactor=${rec.scaleFactor}",
+                statusBanner = "เทียบเลขไมล์ ${rec.reconciledTrips.size} ทริป • ปรับ GPS Ratio เป็น ×${"%.4f".format(updatedRatio)}",
             )
+            triggerBackgroundAutoPush(state.activeYear)
         }
     }
 
@@ -957,6 +1032,14 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun setAutoTripOnBluetooth(enabled: Boolean) {
+        CarHubAutomationPrefs.setAutoTripOnBluetooth(getApplication(), enabled)
+        transientFlow.value = transientFlow.value.copy(
+            autoTripOnBluetooth = enabled,
+            statusBanner = if (enabled) "เปิดจับระยะ GPS ทันทีเมื่อเชื่อม Bluetooth รถ" else "ปิดจับระยะอัตโนมัติผ่าน Bluetooth",
+        )
+    }
+
     fun setAutoTripOnAndroidAuto(enabled: Boolean) {
         CarHubAutomationPrefs.setAutoTripOnAndroidAuto(getApplication(), enabled)
         transientFlow.value = transientFlow.value.copy(
@@ -971,6 +1054,109 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
             autoParkingOnAndroidAuto = enabled,
             statusBanner = if (enabled) "เปิดบันทึกที่จอดอัตโนมัติเมื่อถอด Android Auto" else "ปิดบันทึกที่จอดอัตโนมัติเมื่อถอด Android Auto",
         )
+    }
+
+    fun setHomeOdoPromptEnabled(enabled: Boolean) {
+        CarHubAutomationPrefs.setHomeOdoPromptEnabled(getApplication(), enabled)
+        transientFlow.value = transientFlow.value.copy(
+            homeOdoPromptEnabled = enabled,
+            statusBanner = if (enabled) "เปิดถามเลขไมล์ ODO & ปรับ Ratio เมื่อเข้าเขตบ้าน" else "ปิดถามเลขไมล์เมื่อเข้าเขตบ้าน",
+        )
+    }
+
+    fun submitHomeArrivalOdo(newConfirmedOdoKm: Double) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val prompt = LiveDriveBus.pendingHomeOdoPrompt.value
+            val vId = prompt?.vehicleId ?: uiState.value.activeVehicle?.id ?: return@launch
+            val outcome = HomeArrivalOdoPrompter.applyConfirmedHomeOdo(
+                context = getApplication(),
+                vehicleId = vId,
+                newConfirmedOdoKm = newConfirmedOdoKm,
+            )
+            transientFlow.value = transientFlow.value.copy(
+                lastCloudSyncTime = CarHubAutomationPrefs.getLastCloudSyncTime(getApplication()),
+                statusBanner = outcome.message,
+            )
+        }
+    }
+
+    fun dismissHomeArrivalOdoPrompt() {
+        CarHubAutomationPrefs.setPendingHomeOdoPrompt(getApplication(), null)
+    }
+
+    fun triggerManualHomeOdoPrompt() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val vehicle = uiState.value.activeVehicle ?: return@launch
+            val homeName = uiState.value.geofences
+                .firstOrNull { it.labelType == GeofenceLabelType.HOME }?.name ?: "บ้าน"
+            HomeArrivalOdoPrompter.promptForHomeOdo(
+                context = getApplication(),
+                vehicleId = vehicle.id,
+                homeGeofenceName = homeName,
+            )
+        }
+    }
+
+    fun saveCloudSyncSettings(
+        spreadsheetIdInput: String,
+        gasUrlInput: String,
+        autoSyncEnabled: Boolean,
+    ) {
+        val appCtx = getApplication<Application>()
+        val cleanSheetId = CarHubCloudSyncClient.extractSpreadsheetId(spreadsheetIdInput)
+        val cleanGas = gasUrlInput.trim()
+        CarHubAutomationPrefs.setSpreadsheetId(appCtx, cleanSheetId)
+        CarHubAutomationPrefs.setGasUrl(appCtx, cleanGas)
+        CarHubAutomationPrefs.setAutoCloudSyncEnabled(appCtx, autoSyncEnabled)
+        transientFlow.value = transientFlow.value.copy(
+            cloudSpreadsheetId = cleanSheetId,
+            cloudGasUrl = cleanGas,
+            autoCloudSyncEnabled = autoSyncEnabled,
+            statusBanner = "บันทึกการตั้งค่า Google Sheets & Apps Script แล้ว",
+        )
+        if (cleanSheetId.isNotBlank() || cleanGas.isNotBlank()) {
+            syncCloudNow()
+        }
+    }
+
+    fun syncCloudNow() {
+        if (transientFlow.value.isCloudSyncing) return
+        transientFlow.value = transientFlow.value.copy(isCloudSyncing = true)
+        viewModelScope.launch(Dispatchers.IO) {
+            val appCtx = getApplication<Application>()
+            val outcome = CarHubCloudSyncClient.syncBidirectional(
+                context = appCtx,
+                dao = dao,
+                year = activeYearFlow.value,
+            )
+            transientFlow.value = transientFlow.value.copy(
+                isCloudSyncing = false,
+                cloudSpreadsheetId = CarHubAutomationPrefs.getSpreadsheetId(appCtx),
+                lastCloudSyncTime = CarHubAutomationPrefs.getLastCloudSyncTime(appCtx),
+                statusBanner = outcome.message,
+            )
+        }
+    }
+
+    fun toggleThemeMode() {
+        val next = when (transientFlow.value.themeMode) {
+            "dark" -> "light"
+            "light" -> "dark"
+            else -> "dark"
+        }
+        CarHubAutomationPrefs.setThemeMode(getApplication(), next)
+        transientFlow.value = transientFlow.value.copy(themeMode = next)
+    }
+
+    private fun triggerBackgroundAutoPush(year: Int) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val appCtx = getApplication<Application>()
+            CarHubCloudSyncClient.autoPushIfConfigured(appCtx, dao, year)
+            transientFlow.value = transientFlow.value.copy(
+                cloudSpreadsheetId = CarHubAutomationPrefs.getSpreadsheetId(appCtx),
+                lastCloudSyncTime = CarHubAutomationPrefs.getLastCloudSyncTime(appCtx),
+            )
+        }
     }
 
     fun startManualDriveTrip() {

@@ -33,14 +33,18 @@ import com.carhub.app.data.local.SeedFixtures
 import com.carhub.app.data.local.TollsOtherEntity
 import com.carhub.app.data.model.TollOtherCategory
 import com.carhub.app.data.model.TriggerSource
+import com.carhub.app.data.model.formatMoney2Dec
 import com.carhub.app.data.model.roundMoney
+import com.carhub.app.data.remote.CarHubCloudSyncClient
 import com.carhub.app.domain.MaintenanceForecastEngine
 import com.carhub.app.domain.ParkingAndGeofenceEngine
 import com.carhub.app.service.AndroidAutoStatus
 import com.carhub.app.service.CarHubAutomationPrefs
 import com.carhub.app.service.DriveTriggerLauncher
+import com.carhub.app.service.HomeArrivalOdoPrompter
 import com.carhub.app.service.LiveDriveBus
 import com.carhub.app.service.ParkingAutoSaver
+import com.carhub.app.service.PendingHomeOdoPrompt
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
@@ -96,27 +100,38 @@ class CarHubHomeScreen(carContext: CarContext) : Screen(carContext) {
 
     private var activeVehicleId: String? = null
     private var activeVehicleName: String = "CarHub"
+    private var activeVehicleYear: Int = LocalDate.now().year
+    private var currentLiveOdo: Double = 0.0
+    private var currentRatio: Double = 1.0
     private var liveOdoText = "กำลังโหลดข้อมูลรถ..."
     private var tripStatusText = "พร้อมบันทึกอัตโนมัติ — แตะเพื่อเริ่มทริป"
     private var parkingSummaryText = "แตะเพื่อบันทึกพิกัด GPS ปัจจุบัน"
     private var navigateSummaryText = "ยังไม่มีจุดจอดที่บันทึก"
     private var activeParkingUri: String? = null
     private var maintenanceAlertText = "กำลังตรวจสอบรายการเช็กระยะ & PSI..."
-    private var obdAndMarkerText = "OBD ยังไม่เชื่อมต่อ • แตะเพื่อลงจุดล้างรถ/เติมน้ำมัน"
+    private var obdAndMarkerText = "แตะเพื่อซิงค์ Google Sheets & Money Hub"
+    private var homePromptSnapshot: PendingHomeOdoPrompt? = null
 
     init {
         lifecycleScope.launch {
             LiveDriveBus.activeDrive.collect { drive ->
                 if (drive.isRecording) {
                     val label = if (drive.vehicleName.isNotBlank()) drive.vehicleName else activeVehicleName
-                    tripStatusText = "กำลังบันทึกทริป ($label): ${roundMoney(drive.rawGpsKm)} km — แตะเพื่อจบทริป"
+                    val homeBadge = drive.arrivedHomeGeofenceName?.let { " • ถึง $it" }.orEmpty()
+                    tripStatusText = "กำลังจับระยะ ($label): ${formatMoney2Dec(drive.estimatedOdoKmDelta)} km (GPS ${formatMoney2Dec(drive.rawGpsKm)} ×${"%.2f".format(drive.odoScaleRatio)})$homeBadge"
                 } else {
                     tripStatusText = if (activeVehicleId != null) {
-                        "พร้อมบันทึกทริปอัตโนมัติ — แตะเพื่อเริ่มทริป"
+                        "พร้อมจับระยะอัตโนมัติ (BT / AA) — แตะเพื่อเริ่มทริป"
                     } else {
                         "ยังไม่มีรถในระบบ — เพิ่มรถในแอปมือถือ"
                     }
                 }
+                invalidate()
+            }
+        }
+        lifecycleScope.launch {
+            LiveDriveBus.pendingHomeOdoPrompt.collect { prompt ->
+                homePromptSnapshot = prompt
                 invalidate()
             }
         }
@@ -136,21 +151,25 @@ class CarHubHomeScreen(carContext: CarContext) : Screen(carContext) {
             }
             val primary = vehicles.firstOrNull { it.isPrimary } ?: vehicles.firstOrNull()
             val activeDrive = LiveDriveBus.activeDrive.value
+            homePromptSnapshot = CarHubAutomationPrefs.getPendingHomeOdoPrompt(carContext)
 
             if (primary != null) {
                 activeVehicleId = primary.id
                 activeVehicleName = primary.name
+                activeVehicleYear = primary.year
+                currentRatio = primary.odoScaleRatio
                 val year = primary.year
                 val trips = dao.getTripsByYear(year).filter { it.vehicleId == primary.id }
                 val pendingKm = trips.filter { !it.isReconciled }.sumOf { it.adjustedOdoKm } +
-                    if (activeDrive.isRecording && activeDrive.vehicleId == primary.id) activeDrive.rawGpsKm else 0.0
+                    if (activeDrive.isRecording && activeDrive.vehicleId == primary.id) activeDrive.estimatedOdoKmDelta else 0.0
                 val liveOdo = MaintenanceForecastEngine.computeLiveEstimatedOdo(primary.lastConfirmedOdoKm, pendingKm)
+                currentLiveOdo = liveOdo
 
-                liveOdoText = "${primary.name} (${primary.plateNumber.ifBlank { "-" }}) • ODO ${"%,.1f".format(liveOdo)} km"
+                liveOdoText = "${primary.name} (${primary.plateNumber.ifBlank { "-" }}) • ODO ${"%,.1f".format(liveOdo)} km (Ratio ×${"%.3f".format(primary.odoScaleRatio)})"
                 tripStatusText = if (activeDrive.isRecording) {
-                    "กำลังบันทึกทริป (${roundMoney(activeDrive.rawGpsKm)} km) — แตะเพื่อจบทริป"
+                    "กำลังจับระยะ (${formatMoney2Dec(activeDrive.estimatedOdoKmDelta)} km) — แตะเพื่อจบทริป"
                 } else {
-                    "ทริปรอรวมยอด ${trips.count { !it.isReconciled }} ทริป • แตะเพื่อเริ่มทริป"
+                    "ทริปรอเทียบไมล์ ${trips.count { !it.isReconciled }} ทริป • แตะเพื่อเริ่มทริป"
                 }
 
                 val schedules = dao.getSchedulesByYear(year).filter { it.vehicleId == primary.id }
@@ -207,6 +226,43 @@ class CarHubHomeScreen(carContext: CarContext) : Screen(carContext) {
 
     override fun onGetTemplate(): Template {
         val listBuilder = ItemList.Builder()
+
+        // 0. Home Arrival ODO & Ratio Calibration Card
+        val prompt = homePromptSnapshot
+        val odoTitle = if (prompt != null) {
+            "ถึง ${prompt.homeGeofenceName} แล้ว! แตะยืนยัน/ปรับเลขไมล์ ODO"
+        } else {
+            "เทียบเลขไมล์ ODO หน้าปัด & ปรับ Ratio (×${"%.3f".format(currentRatio)})"
+        }
+        val odoSub = if (prompt != null) {
+            "คาดการณ์ ${formatMoney2Dec(prompt.estimatedOdoKm)} km (GPS รอบนี้ ${formatMoney2Dec(prompt.pendingRawGpsKm)} km)"
+        } else {
+            "คาดการณ์ ${formatMoney2Dec(currentLiveOdo)} km • แตะเพื่อปรับเลขไมล์เมื่อจอดถึงบ้าน"
+        }
+        listBuilder.addItem(
+            Row.Builder()
+                .setTitle(odoTitle)
+                .addText(odoSub)
+                .setImage(CarIcon.Builder(IconCompat.createWithResource(carContext, android.R.drawable.ic_menu_edit)).build())
+                .setOnClickListener {
+                    val vid = prompt?.vehicleId ?: activeVehicleId
+                    if (vid == null) {
+                        CarToast.makeText(carContext, "กรุณาเพิ่มรถในแอป CarHub ก่อน", CarToast.LENGTH_SHORT).show()
+                        return@setOnClickListener
+                    }
+                    val seedOdo = prompt?.estimatedOdoKm ?: currentLiveOdo
+                    screenManager.push(
+                        CarHubOdoCalibrationScreen(
+                            carContext = carContext,
+                            vehicleId = vid,
+                            vehicleName = prompt?.vehicleName ?: activeVehicleName,
+                            initialOdoKm = seedOdo,
+                            onDone = { refreshDashboardData() },
+                        )
+                    )
+                }
+                .build()
+        )
 
         // 1. Live Trip & ODO (Toggle manual Start / Stop Trip)
         listBuilder.addItem(
@@ -313,38 +369,21 @@ class CarHubHomeScreen(carContext: CarContext) : Screen(carContext) {
                 .build()
         )
 
-        // 5. OBD Health & Quick Marker (Real Vehicle ID)
+        // 5. Cloud Sync & Quick Marker
         listBuilder.addItem(
             Row.Builder()
-                .setTitle("5. OBD & ลงจุดล้างรถ/เติมน้ำมัน")
+                .setTitle("5. ซิงค์ Google Sheets & Money Hub")
                 .addText(obdAndMarkerText)
-                .setImage(CarIcon.Builder(IconCompat.createWithResource(carContext, android.R.drawable.ic_menu_add)).build())
+                .setImage(CarIcon.Builder(IconCompat.createWithResource(carContext, android.R.drawable.ic_popup_sync)).build())
                 .setOnClickListener {
-                    val vid = activeVehicleId
-                    if (vid == null) {
-                        CarToast.makeText(carContext, "กรุณาเพิ่มรถในแอป CarHub ก่อน", CarToast.LENGTH_SHORT).show()
-                        return@setOnClickListener
-                    }
                     lifecycleScope.launch(Dispatchers.IO) {
                         val dao = CarHubDatabase.getInstance(carContext).carHubDao()
-                        val vehicle = dao.getVehicleById(vid) ?: return@launch
-                        val nowIso = Instant.now().toString()
-                        val id = "aa_wash_${UUID.randomUUID().toString().take(6)}"
-                        dao.upsertTollOther(
-                            TollsOtherEntity(
-                                id = id,
-                                vehicleId = vehicle.id,
-                                year = vehicle.year,
-                                category = TollOtherCategory.CAR_WASH,
-                                title = "Quick Car Wash Marker (Android Auto)",
-                                amount = 0.0,
-                                date = LocalDate.now().toString(),
-                                odometerKm = vehicle.currentOdoKm,
-                                note = "Marked from Android Auto; update amount on phone",
-                                updatedAt = nowIso,
-                            )
+                        val outcome = CarHubCloudSyncClient.syncBidirectional(
+                            context = carContext,
+                            dao = dao,
+                            year = activeVehicleYear,
                         )
-                        CarToast.makeText(carContext, "บันทึกจุดล้างรถ/เติมน้ำมันให้ ${vehicle.name} แล้ว", CarToast.LENGTH_SHORT).show()
+                        CarToast.makeText(carContext, outcome.message, CarToast.LENGTH_LONG).show()
                         refreshDashboardData()
                     }
                 }
@@ -405,5 +444,58 @@ class CarHubHomeScreen(carContext: CarContext) : Screen(carContext) {
         val lastLat = live.lastLat
         val lastLng = live.lastLng
         return if (lastLat != null && lastLng != null) lastLat to lastLng else null
+    }
+}
+
+class CarHubOdoCalibrationScreen(
+    carContext: CarContext,
+    private val vehicleId: String,
+    private val vehicleName: String,
+    initialOdoKm: Double,
+    private val onDone: () -> Unit,
+) : Screen(carContext) {
+
+    private var workingOdoKm: Double = kotlin.math.round(initialOdoKm)
+
+    override fun onGetTemplate(): Template {
+        val list = ItemList.Builder()
+
+        list.addItem(
+            Row.Builder()
+                .setTitle("ยืนยันบันทึกเลขไมล์: ${"%,.0f".format(workingOdoKm)} km")
+                .addText("$vehicleName • แตะเพื่อบันทึก ODO และคำนวณ GPS Ratio ใหม่")
+                .setOnClickListener {
+                    lifecycleScope.launch(Dispatchers.IO) {
+                        val res = HomeArrivalOdoPrompter.applyConfirmedHomeOdo(
+                            context = carContext,
+                            vehicleId = vehicleId,
+                            newConfirmedOdoKm = workingOdoKm,
+                        )
+                        CarToast.makeText(carContext, res.message, CarToast.LENGTH_LONG).show()
+                        onDone()
+                        screenManager.pop()
+                    }
+                }
+                .build()
+        )
+
+        listOf(+1.0, +5.0, -1.0, -5.0).forEach { step ->
+            val sign = if (step > 0) "+${step.toInt()}" else "${step.toInt()}"
+            list.addItem(
+                Row.Builder()
+                    .setTitle("ปรับเลขไมล์ $sign km (เป็น ${"%,.0f".format((workingOdoKm + step).coerceAtLeast(0.0))} km)")
+                    .setOnClickListener {
+                        workingOdoKm = roundMoney((workingOdoKm + step).coerceAtLeast(0.0))
+                        invalidate()
+                    }
+                    .build()
+            )
+        }
+
+        return ListTemplate.Builder()
+            .setTitle("บันทึก ODO ถึงบ้าน ($vehicleName)")
+            .setHeaderAction(Action.BACK)
+            .setSingleList(list.build())
+            .build()
     }
 }

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   CalendarPlus,
+  Copy,
   Database,
   FileSpreadsheet,
   FileText,
@@ -17,6 +18,7 @@ import {
   triggerDownload,
 } from '../../engines/excelExport';
 import { buildHubOutbox, buildUpcomingObligations } from '../../engines/maintenanceForecast';
+import { CARHUB_APPS_SCRIPT_TEMPLATE } from '../../services/carhubCloudSync';
 import type { CarHubDataset, CarHubYearData, ToastType } from '../../types/carhub';
 import {
   DEFAULT_GAS_URL,
@@ -190,14 +192,33 @@ export function SettingsModal({
               className="crystal-input rounded-xl px-3 py-2 text-xs w-full font-mono"
             />
           </div>
-          <div className="flex items-center justify-between pt-1">
-            <button
-              type="button"
-              onClick={onResetDemoData}
-              className="text-[11px] text-slate-400 hover:text-rose-300 cursor-pointer"
-            >
-              รีเซ็ตข้อมูล Dummy เริ่มต้น
-            </button>
+          <div className="flex items-center justify-between pt-1 gap-2 flex-wrap">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard
+                    .writeText(CARHUB_APPS_SCRIPT_TEMPLATE)
+                    .then(() =>
+                      onToast(
+                        'คัดลอกโค้ด Apps Script แล้ว! นำไปวางที่ script.google.com แล้วกด Deploy > Web App',
+                        'success'
+                      )
+                    );
+                }}
+                className="crystal-btn-ghost rounded-xl px-3 py-1.5 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                <span>คัดลอกโค้ด Apps Script</span>
+              </button>
+              <button
+                type="button"
+                onClick={onResetDemoData}
+                className="text-[11px] text-slate-400 hover:text-rose-500 cursor-pointer"
+              >
+                รีเซ็ตข้อมูล Dummy
+              </button>
+            </div>
             <button
               type="button"
               onClick={() => {
@@ -206,7 +227,7 @@ export function SettingsModal({
               }}
               className="crystal-btn-primary rounded-xl px-4 py-1.5 text-xs font-semibold cursor-pointer"
             >
-              บันทึก &amp; ซิงค์
+              บันทึก &amp; ซิงค์ 2 ทาง
             </button>
           </div>
         </div>

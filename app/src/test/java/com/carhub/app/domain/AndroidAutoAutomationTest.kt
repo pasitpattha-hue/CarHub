@@ -108,4 +108,37 @@ class AndroidAutoAutomationTest {
         receiver.onReceive(context, Intent(UiModeManager.ACTION_EXIT_CAR_MODE))
         assertEquals(AndroidAutoStatus.NOT_CONNECTED, LiveDriveBus.androidAutoStatus.value)
     }
+
+    @Test
+    fun `BluetoothCarReceiver matches explicit stereo MAC, stereo name, and car audio fallback`() {
+        val vehicles = com.carhub.app.data.local.SeedFixtures.demoVehicles()
+
+        val exactMac = com.carhub.app.service.BluetoothCarReceiver.matchVehicleForBluetoothDevice(
+            vehicles = vehicles,
+            deviceAddress = "00:11:22:33:44:55",
+            deviceName = "Unknown",
+            isCarAudioClass = false,
+        )
+        assertEquals(vehicles.first().id, exactMac?.first?.id)
+        assertEquals(TriggerSource.BT_STEREO, exactMac?.second)
+
+        val carAudioFallback = com.carhub.app.service.BluetoothCarReceiver.matchVehicleForBluetoothDevice(
+            vehicles = vehicles,
+            deviceAddress = "99:88:77:66:55:44",
+            deviceName = "Honda HFT",
+            isCarAudioClass = true,
+        )
+        assertEquals(vehicles.first().id, carAudioFallback?.first?.id)
+        assertEquals(TriggerSource.BT_STEREO, carAudioFallback?.second)
+    }
+
+    @Test
+    fun `findMatchingHomeGeofence detects HOME arrival and ignores WORK geofence`() {
+        val fences = com.carhub.app.data.local.SeedFixtures.demoGeofences()
+        val atHome = ParkingAndGeofenceEngine.findMatchingHomeGeofence(13.7564, 100.5018, fences)
+        assertEquals("Home (Demo)", atHome?.name)
+
+        val atWork = ParkingAndGeofenceEngine.findMatchingHomeGeofence(13.7295, 100.5310, fences)
+        assertEquals(null, atWork)
+    }
 }

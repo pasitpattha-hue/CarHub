@@ -71,4 +71,31 @@ class OdoReconciliationEngineTest {
         val tooLowKmL = OdoSanityGuard.validate(15000.0, 15050.0, VehicleFuelMode.GASOLINE, kmPerUnit = 2.5)
         assertTrue(tooLowKmL.any { it.code == "UNREALISTIC_EFFICIENCY" })
     }
+
+    @Test
+    fun `computeCalibratedOdoRatio learns GPS to ODO scale ratio and estimates adjusted distance`() {
+        // First calibration from default 1.0 adopts segment scale factor (e.g. 1.06)
+        val firstRatio = OdoReconciliationEngine.computeCalibratedOdoRatio(
+            previousRatio = 1.0,
+            segmentScaleFactor = 1.06,
+            sumRawGpsKm = 25.0,
+        )
+        assertEquals(1.06, firstRatio, 0.0001)
+
+        // Subsequent drive blends smoothly using distance-weighted EMA
+        val secondRatio = OdoReconciliationEngine.computeCalibratedOdoRatio(
+            previousRatio = firstRatio,
+            segmentScaleFactor = 1.02,
+            sumRawGpsKm = 25.0, // alpha = 0.50 -> (1.06 + 1.02) / 2 = 1.04
+        )
+        assertEquals(1.04, secondRatio, 0.0001)
+
+        // Live trip estimated distance uses learned ratio
+        val estimatedKm = OdoReconciliationEngine.estimateAdjustedDistanceKm(
+            rawGpsKm = 10.0,
+            obdDistanceKm = 0.0,
+            odoScaleRatio = secondRatio,
+        )
+        assertEquals(10.4, estimatedKm, 0.001)
+    }
 }

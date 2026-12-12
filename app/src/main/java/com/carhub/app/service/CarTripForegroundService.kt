@@ -21,15 +21,20 @@ import androidx.core.content.ContextCompat
 import com.carhub.app.MainActivity
 import com.carhub.app.data.local.CarHubDao
 import com.carhub.app.data.local.CarHubDatabase
+import com.carhub.app.data.local.GeofenceEntity
 import com.carhub.app.data.local.ObdTelemetryEntity
 import com.carhub.app.data.local.TripLogEntity
 import com.carhub.app.data.local.VehicleEntity
+import com.carhub.app.data.model.GeofenceLabelType
 import com.carhub.app.data.model.ObdAlertSeverity
 import com.carhub.app.data.model.ObdConnectionType
 import com.carhub.app.data.model.TriggerSource
+import com.carhub.app.data.model.formatMoney2Dec
 import com.carhub.app.data.model.roundMoney
+import com.carhub.app.data.remote.CarHubCloudSyncClient
 import com.carhub.app.domain.MockObdAdapter
 import com.carhub.app.domain.ObdProtocolEngine
+import com.carhub.app.domain.OdoReconciliationEngine
 import com.carhub.app.domain.ParkingAndGeofenceEngine
 import com.google.android.gms.location.FusedLocationProviderClient
 import com.google.android.gms.location.LocationCallback
@@ -104,6 +109,7 @@ class CarTripForegroundService : Service() {
     private val activeTriggers = mutableSetOf<TriggerSource>()
     private var activeVehicleId: String = ""
     private var activeVehicleName: String = ""
+    private var activeVehicleRatio: Double = 1.0
     private var primaryTriggerSource: TriggerSource = TriggerSource.BT_STEREO
     private var tripStartIso: String = Instant.now().toString()
     private var lastLat: Double? = null
@@ -113,9 +119,15 @@ class CarTripForegroundService : Service() {
     private val obdSpeedSamples = mutableListOf<Pair<Long, Double>>()
     private var obdPollJob: Job? = null
 
+    private var cachedHomeGeofences: List<GeofenceEntity> = emptyList()
+    private var hasDrivenOutsideHome = false
+    private var hasPromptedHomeThisTrip = false
+    private var arrivedHomeFenceName: String? = null
+
     private val locationCallback = object : LocationCallback() {
         override fun onLocationResult(result: LocationResult) {
             val loc = result.lastLocation ?: return
+            if (loc.hasAccuracy() && loc.accuracy > 55f && hasFix) return
             val prevLat = lastLat
             val prevLng = lastLng
             if (hasFix && prevLat != null && prevLng != null) {
@@ -127,8 +139,34 @@ class CarTripForegroundService : Service() {
             lastLat = loc.latitude
             lastLng = loc.longitude
             hasFix = true
+            evaluateHomeGeofenceArrival(loc.latitude, loc.longitude)
             publishLiveSnapshot()
             updateTripNotification()
+        }
+    }
+
+    private fun evaluateHomeGeofenceArrival(lat: Double, lng: Double) {
+        if (cachedHomeGeofences.isEmpty() || activeVehicleId.isBlank()) return
+        val matchedHome = ParkingAndGeofenceEngine.findMatchingHomeGeofence(lat, lng, cachedHomeGeofences)
+        if (matchedHome == null) {
+            hasDrivenOutsideHome = true
+            arrivedHomeFenceName = null
+        } else {
+            arrivedHomeFenceName = matchedHome.name
+            if (!hasPromptedHomeThisTrip && (hasDrivenOutsideHome || rawGpsKm >= 0.25)) {
+                hasPromptedHomeThisTrip = true
+                val vid = activeVehicleId
+                val homeName = matchedHome.name
+                val snapshotRawKm = rawGpsKm
+                scope.launch {
+                    HomeArrivalOdoPrompter.promptForHomeOdo(
+                        context = this@CarTripForegroundService,
+                        vehicleId = vid,
+                        homeGeofenceName = homeName,
+                        additionalActiveRawGpsKm = snapshotRawKm,
+                    )
+                }
+            }
         }
     }
 
@@ -207,6 +245,8 @@ class CarTripForegroundService : Service() {
                 return@launch
             }
 
+            cachedHomeGeofences = dao.getActiveGeofences().filter { it.labelType == GeofenceLabelType.HOME }
+
             if (isTripActive && (activeVehicleId.isBlank() || activeVehicleId == targetVehicle.id)) {
                 val (nextTriggers, _) = LiveDriveBus.resolveNextActiveTriggers(
                     current = activeTriggers,
@@ -216,6 +256,7 @@ class CarTripForegroundService : Service() {
                 activeTriggers.addAll(nextTriggers)
                 activeVehicleId = targetVehicle.id
                 activeVehicleName = targetVehicle.name
+                activeVehicleRatio = targetVehicle.odoScaleRatio
                 publishLiveSnapshot()
                 updateTripNotification()
                 return@launch
@@ -225,6 +266,7 @@ class CarTripForegroundService : Service() {
             isTripActive = true
             activeVehicleId = targetVehicle.id
             activeVehicleName = targetVehicle.name
+            activeVehicleRatio = targetVehicle.odoScaleRatio
             primaryTriggerSource = incomingTrigger
             activeTriggers.clear()
             activeTriggers.add(incomingTrigger)
@@ -233,6 +275,9 @@ class CarTripForegroundService : Service() {
             hasFix = false
             lastLat = null
             lastLng = null
+            hasDrivenOutsideHome = false
+            hasPromptedHomeThisTrip = false
+            arrivedHomeFenceName = null
             obdSpeedSamples.clear()
 
             publishLiveSnapshot()
@@ -278,13 +323,16 @@ class CarTripForegroundService : Service() {
                     lastLat = loc.latitude
                     lastLng = loc.longitude
                     hasFix = true
+                    if (ParkingAndGeofenceEngine.findMatchingHomeGeofence(loc.latitude, loc.longitude, cachedHomeGeofences) == null) {
+                        hasDrivenOutsideHome = true
+                    }
                     publishLiveSnapshot()
                 }
             }
         }
 
-        val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 5000L)
-            .setMinUpdateDistanceMeters(15f)
+        val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 3000L)
+            .setMinUpdateDistanceMeters(5f)
             .build()
         runCatching {
             fusedLocationClient.requestLocationUpdates(request, locationCallback, Looper.getMainLooper())
@@ -343,9 +391,14 @@ class CarTripForegroundService : Service() {
             } else {
                 0.0
             }
-            val effectiveKm = roundMoney(if (obdDistKm > 0.0) obdDistKm else rawGpsKm)
 
             val vehicle = if (activeVehicleId.isNotBlank()) dao.getVehicleById(activeVehicleId) else null
+            val ratio = vehicle?.odoScaleRatio ?: activeVehicleRatio
+            val effectiveKm = OdoReconciliationEngine.estimateAdjustedDistanceKm(
+                rawGpsKm = rawGpsKm,
+                obdDistanceKm = obdDistKm,
+                odoScaleRatio = ratio,
+            )
             val startOdo = vehicle?.currentOdoKm ?: 0.0
             val endOdo = roundMoney(startOdo + effectiveKm)
 
@@ -360,29 +413,30 @@ class CarTripForegroundService : Service() {
                         rawGpsKm = roundMoney(rawGpsKm),
                         obdDistanceKm = obdDistKm,
                         adjustedOdoKm = effectiveKm,
-                        scaleFactor = 1.0,
+                        scaleFactor = ratio,
                         checkpointStart = startOdo,
                         checkpointEnd = endOdo,
                         triggerSource = primaryTriggerSource,
                         isReconciled = false,
-                        note = "Auto-recorded (${triggerLabel(primaryTriggerSource)}) trip",
+                        note = "Auto-recorded (${triggerLabel(primaryTriggerSource)}) • Ratio ×${"%.4f".format(ratio)}",
                         updatedAt = nowIso,
                     )
                 )
                 dao.upsertVehicle(vehicle.copy(currentOdoKm = endOdo, updatedAt = nowIso))
             }
 
-            if (saveParking && vehicle != null) {
-                var finalLat = lastLat
-                var finalLng = lastLng
-                if (finalLat == null || finalLng == null) {
-                    val freshLoc = withTimeoutOrNull(4000L) { fetchSingleLocation() }
-                    if (freshLoc != null) {
-                        finalLat = freshLoc.latitude
-                        finalLng = freshLoc.longitude
-                    }
+            var finalLat = lastLat
+            var finalLng = lastLng
+            if (vehicle != null && (finalLat == null || finalLng == null)) {
+                val freshLoc = withTimeoutOrNull(4000L) { fetchSingleLocation() }
+                if (freshLoc != null) {
+                    finalLat = freshLoc.latitude
+                    finalLng = freshLoc.longitude
                 }
-                if (finalLat != null && finalLng != null) {
+            }
+
+            if (vehicle != null && finalLat != null && finalLng != null) {
+                if (saveParking) {
                     ParkingAutoSaver.saveSpotAndNotify(
                         context = this@CarTripForegroundService,
                         vehicleId = vehicle.id,
@@ -391,6 +445,21 @@ class CarTripForegroundService : Service() {
                         triggerSource = primaryTriggerSource,
                     )
                 }
+
+                val allFences = dao.getActiveGeofences()
+                val homeFence = ParkingAndGeofenceEngine.findMatchingHomeGeofence(finalLat, finalLng, allFences)
+                if (homeFence != null && (effectiveKm > 0.05 || hasPromptedHomeThisTrip)) {
+                    HomeArrivalOdoPrompter.promptForHomeOdo(
+                        context = this@CarTripForegroundService,
+                        vehicleId = vehicle.id,
+                        homeGeofenceName = homeFence.name,
+                        additionalActiveRawGpsKm = 0.0,
+                    )
+                }
+            }
+
+            if (vehicle != null) {
+                CarHubCloudSyncClient.autoPushIfConfigured(this@CarTripForegroundService, dao, vehicle.year)
             }
 
             isTripActive = false
@@ -441,15 +510,22 @@ class CarTripForegroundService : Service() {
     }
 
     private fun publishLiveSnapshot() {
+        val estDelta = OdoReconciliationEngine.estimateAdjustedDistanceKm(
+            rawGpsKm = rawGpsKm,
+            odoScaleRatio = activeVehicleRatio,
+        )
         LiveDriveBus.activeDrive.value = ActiveDriveSnapshot(
             isRecording = isTripActive,
             vehicleId = activeVehicleId,
             vehicleName = activeVehicleName,
             activeTriggers = activeTriggers.toSet(),
             rawGpsKm = roundMoney(rawGpsKm),
+            estimatedOdoKmDelta = estDelta,
+            odoScaleRatio = activeVehicleRatio,
             startedAtIso = tripStartIso,
             lastLat = lastLat,
             lastLng = lastLng,
+            arrivedHomeGeofenceName = arrivedHomeFenceName,
         )
     }
 
@@ -465,7 +541,8 @@ class CarTripForegroundService : Service() {
         val triggersText = activeTriggers.joinToString(" + ") { triggerLabel(it) }
             .ifBlank { triggerLabel(primaryTriggerSource) }
         val carPrefix = if (activeVehicleName.isNotBlank()) "$activeVehicleName • " else ""
-        return "${carPrefix}${triggersText} • ${roundMoney(rawGpsKm)} km GPS"
+        val estDelta = OdoReconciliationEngine.estimateAdjustedDistanceKm(rawGpsKm, 0.0, activeVehicleRatio)
+        return "${carPrefix}${triggersText} • ${formatMoney2Dec(estDelta)} km (GPS ${formatMoney2Dec(rawGpsKm)} ×${"%.2f".format(activeVehicleRatio)})"
     }
 
     private fun updateTripNotification() {

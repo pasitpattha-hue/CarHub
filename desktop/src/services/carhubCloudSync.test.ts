@@ -1,0 +1,69 @@
+import { describe, expect, it } from 'vitest';
+import { createDummyDataset } from '../data/dummySeed';
+import {
+  buildTwelveTabPayload,
+  CARHUB_APPS_SCRIPT_TEMPLATE,
+  mergeRemoteSheetsIntoYearData,
+  parseCsvToRows,
+} from './carhubCloudSync';
+
+describe('carhubCloudSync 12-tab bidirectional engine', () => {
+  it('round-trips all 12 tabs including mobile GPS Ratio (calibrationFactor) and trips', () => {
+    const seed = createDummyDataset();
+    const yearData = seed.yearArchives[seed.activeYear];
+    const sheets = buildTwelveTabPayload(yearData);
+
+    expect(Object.keys(sheets)).toHaveLength(12);
+    expect(sheets.ANALYTICS_HUB_OUTBOX[0]).toContain('recordKind');
+
+    // Simulate mobile adding a Bluetooth trip + updating calibrationFactor after Home arrival ODO check-in
+    const mobileSheets: Record<string, string[][]> = {
+      ...sheets,
+      VEHICLES: [
+        sheets.VEHICLES[0],
+        sheets.VEHICLES[1].map((cell, idx) =>
+          sheets.VEHICLES[0][idx] === 'calibrationFactor'
+            ? '1.0425'
+            : sheets.VEHICLES[0][idx] === 'currentOdoKm'
+              ? '99500'
+              : cell
+        ),
+      ],
+      TRIP_LOGS: [
+        ...sheets.TRIP_LOGS,
+        [
+          'trip_mobile_home_01',
+          yearData.vehicles[0].vehicleId,
+          '2026-12-12T18:00:00Z',
+          '2026-12-12T18:40:00Z',
+          'Office',
+          'Home',
+          '24.00',
+          '0.00',
+          '25.02',
+          '1.0425',
+          '99474.98',
+          '99500.00',
+          'bt_stereo',
+          'TRUE',
+          'Calibrated at Home Geofence',
+        ],
+      ],
+    };
+
+    const merged = mergeRemoteSheetsIntoYearData(yearData, mobileSheets);
+    expect(merged.vehicles[0].calibrationFactor).toBeCloseTo(1.0425, 4);
+    expect(merged.vehicles[0].currentOdoKm).toBe(99500);
+    expect(merged.tripLogs.some((t) => t.tripId === 'trip_mobile_home_01')).toBe(true);
+  });
+
+  it('parses RFC 4180 CSV and embeds a valid doGet/doPost Apps Script template', () => {
+    const rows = parseCsvToRows('vehicleId,name\nveh_1,"Honda, Civic"\n');
+    expect(rows).toEqual([
+      ['vehicleId', 'name'],
+      ['veh_1', 'Honda, Civic'],
+    ]);
+    expect(CARHUB_APPS_SCRIPT_TEMPLATE).toContain('function doGet');
+    expect(CARHUB_APPS_SCRIPT_TEMPLATE).toContain('function doPost');
+  });
+});

@@ -1,5 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Header } from './components/Header';
+import {
+  Activity,
+  Car,
+  Cloud,
+  CloudOff,
+  FileSpreadsheet,
+  Fuel,
+  LayoutDashboard,
+  MapPin,
+  Moon,
+  Plus,
+  RefreshCw,
+  Route,
+  SlidersHorizontal,
+  Sun,
+  Wrench,
+} from 'lucide-react';
 import { ToastContainer } from './components/ToastContainer';
 import { AddFuelModal } from './components/modals/AddFuelModal';
 import { FuelioImportModal } from './components/modals/FuelioImportModal';
@@ -18,6 +34,11 @@ import {
   shouldPromptYearlyRollover,
   switchActiveYear,
 } from './engines/yearlyRollover';
+import {
+  isValidGasUrl,
+  isValidSpreadsheetId,
+  syncCarHubCloud,
+} from './services/carhubCloudSync';
 import type {
   CarHubDataset,
   CarHubYearData,
@@ -56,8 +77,20 @@ export function App() {
   const [gasUrl, setGasUrl] = useState<string>(
     () => localStorage.getItem(STORAGE_KEYS.gasUrl) || DEFAULT_GAS_URL
   );
-  const [lastSyncLabel, setLastSyncLabel] = useState<string>('Local Telemetry Ready');
+  const [lastSyncLabel, setLastSyncLabel] = useState<string>(
+    () => localStorage.getItem(STORAGE_KEYS.lastSync) || 'พร้อมซิงค์ข้อมูล'
+  );
   const [isSyncing, setIsSyncing] = useState(false);
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+    return localStorage.getItem('money-expense-theme') === 'dark' ? 'dark' : 'light';
+  });
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (theme === 'dark') root.classList.add('dark');
+    else root.classList.remove('dark');
+    localStorage.setItem('money-expense-theme', theme);
+  }, [theme]);
 
   const [activeView, setActiveView] = useState<WorkspaceView>('overview');
   const [selectedVehicleId, setSelectedVehicleId] = useState<string>(
@@ -107,6 +140,9 @@ export function App() {
           setGasUrl(localGas);
           localStorage.setItem(STORAGE_KEYS.gasUrl, localGas);
         }
+        if ((localId && localId !== DEFAULT_SPREADSHEET_ID) || isValidGasUrl(localGas)) {
+          void handleSync(localId || undefined, localGas || undefined);
+        }
       } catch {
         // ignore when running Vite dev without Electron local config endpoint
       }
@@ -115,6 +151,7 @@ export function App() {
     return () => {
       cancelled = true;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -160,34 +197,62 @@ export function App() {
     []
   );
 
-  const handleSync = useCallback(async () => {
-    setIsSyncing(true);
-    try {
-      if (spreadsheetId && spreadsheetId !== DEFAULT_SPREADSHEET_ID) {
-        const gvizUrl = `https://docs.google.com/spreadsheets/d/${spreadsheetId}/gviz/tq?tqx=out:json&sheet=VEHICLES`;
-        const res = await fetch(gvizUrl);
-        if (!res.ok) {
-          throw new Error(`HTTP ${res.status}`);
+  const handleSync = useCallback(
+    async (overrideSheetId?: string, overrideGasUrl?: string, pushOnly = false) => {
+      const targetSheet = overrideSheetId ?? spreadsheetId;
+      const targetGas = overrideGasUrl ?? gasUrl;
+      if (!isValidSpreadsheetId(targetSheet) && !isValidGasUrl(targetGas)) {
+        if (!pushOnly) {
+          showToast('กรุณาวาง Apps Script URL หรือ Spreadsheet ID ในตั้งค่าเพื่อซิงค์กับมือถือ', 'info');
+          setIsSettingsOpen(true);
         }
+        return;
       }
-      const nowStr = new Date().toLocaleTimeString('th-TH', {
-        hour: '2-digit',
-        minute: '2-digit',
-      });
-      setLastSyncLabel(`ซิงค์ล่าสุด: ${nowStr}`);
-      showToast(
-        spreadsheetId === DEFAULT_SPREADSHEET_ID
-          ? 'บันทึกและตรวจสอบข้อมูลในเครื่องเรียบร้อย (Local Mode)'
-          : `เชื่อมต่อ Google Sheets (${dataset.activeYear}_CarHub) สำเร็จ`,
-        'success'
-      );
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      showToast(`ไม่สามารถเชื่อมต่อ Google Sheets (${msg}) — ใช้ข้อมูลในเครื่องต่อได้`, 'info');
-    } finally {
-      setIsSyncing(false);
-    }
-  }, [spreadsheetId, dataset.activeYear, showToast]);
+
+      setIsSyncing(true);
+      try {
+        const res = await syncCarHubCloud({
+          yearData: currentYearData,
+          spreadsheetId: targetSheet,
+          gasUrl: targetGas,
+          pushOnly,
+        });
+        if (res.ok) {
+          if (res.spreadsheetId && res.spreadsheetId !== targetSheet) {
+            setSpreadsheetId(res.spreadsheetId);
+            localStorage.setItem(STORAGE_KEYS.sheetId, res.spreadsheetId);
+          }
+          if (!pushOnly) {
+            setDataset((prev) => ({
+              ...prev,
+              yearArchives: {
+                ...prev.yearArchives,
+                [prev.activeYear]: res.mergedYearData,
+              },
+            }));
+          }
+          const nowStr = new Date().toLocaleTimeString('th-TH', {
+            hour: '2-digit',
+            minute: '2-digit',
+          });
+          const label = `ซิงค์ล่าสุด ${nowStr}`;
+          setLastSyncLabel(label);
+          localStorage.setItem(STORAGE_KEYS.lastSync, label);
+          if (!pushOnly) {
+            showToast(res.message, 'success');
+          }
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (!pushOnly) {
+          showToast(`ซิงค์ไม่สำเร็จ (${msg}) — ใช้ข้อมูลในเครื่องต่อได้`, 'error');
+        }
+      } finally {
+        setIsSyncing(false);
+      }
+    },
+    [spreadsheetId, gasUrl, currentYearData, showToast]
+  );
 
   const handleAddFuelLog = (log: FuelLog) => {
     mutateActiveYear((yr) => ({
@@ -361,44 +426,248 @@ export function App() {
     (d) => d.vehicleId === activeVehicle.vehicleId && d.status === 'active'
   ).length;
 
+  const isCloudConfigured = isValidGasUrl(gasUrl) || isValidSpreadsheetId(spreadsheetId);
+  const navItems: Array<{
+    id: WorkspaceView;
+    label: string;
+    shortLabel: string;
+    icon: typeof LayoutDashboard;
+    badge?: number;
+  }> = [
+    { id: 'overview', label: 'ภาพรวม & TCO', shortLabel: 'ภาพรวม', icon: LayoutDashboard },
+    {
+      id: 'fuel',
+      label: 'เติมน้ำมัน / ชาร์จไฟ',
+      shortLabel: 'เชื้อเพลิง',
+      icon: Fuel,
+      badge: currentYearData.fuelLogs.filter((f) => f.vehicleId === activeVehicle.vehicleId).length,
+    },
+    {
+      id: 'trips',
+      label: 'ทริป & เทียบไมล์ ODO',
+      shortLabel: 'ทริป & ODO',
+      icon: Route,
+      badge: currentYearData.tripLogs.filter((t) => t.vehicleId === activeVehicle.vehicleId).length,
+    },
+    {
+      id: 'maintenance',
+      label: 'ซ่อมบำรุง & ลมยาง',
+      shortLabel: 'ซ่อมบำรุง',
+      icon: Wrench,
+      badge: currentYearData.maintenanceLogs.filter((m) => m.vehicleId === activeVehicle.vehicleId).length,
+    },
+    {
+      id: 'obd',
+      label: 'OBD-II & DTC',
+      shortLabel: 'OBD-II',
+      icon: Activity,
+      badge: vDtcActiveCount || undefined,
+    },
+    {
+      id: 'parking',
+      label: 'จอดรถ & ฉุกเฉิน',
+      shortLabel: 'จอดรถ',
+      icon: MapPin,
+      badge: currentYearData.parkingLogs.filter((p) => p.vehicleId === activeVehicle.vehicleId).length,
+    },
+  ];
+  const mobileNavItems = navItems.filter((i) => i.id !== 'obd');
+
   return (
-    <div className="min-h-screen flex flex-col">
-      <div className="obsidian-canvas" />
-      <div className="obsidian-grid" />
+    <div className="min-h-screen overflow-x-clip bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col md:flex-row transition-colors">
       <ToastContainer toasts={toasts} />
 
-      <Header
-        spreadsheetId={spreadsheetId}
-        lastSyncLabel={lastSyncLabel}
-        isSyncing={isSyncing}
-        vehicles={vehicles}
-        selectedVehicleId={activeVehicle.vehicleId}
-        onSelectVehicle={(id) => {
-          setSelectedVehicleId(id);
-          localStorage.setItem(STORAGE_KEYS.selectedVehicleId, id);
-        }}
-        activeYear={dataset.activeYear}
-        availableYears={availableYears}
-        onSwitchYear={(yr) => setDataset((prev) => switchActiveYear(prev, yr))}
-        activeView={activeView}
-        onSwitchWorkspace={setActiveView}
-        counts={{
-          fuel: currentYearData.fuelLogs.filter((f) => f.vehicleId === activeVehicle.vehicleId).length,
-          trips: currentYearData.tripLogs.filter((t) => t.vehicleId === activeVehicle.vehicleId).length,
-          maintenance: currentYearData.maintenanceLogs.filter(
-            (m) => m.vehicleId === activeVehicle.vehicleId
-          ).length,
-          dtcActive: vDtcActiveCount,
-          parking: currentYearData.parkingLogs.filter((p) => p.vehicleId === activeVehicle.vehicleId)
-            .length,
-        }}
-        onSync={() => void handleSync()}
-        onOpenAddFuel={() => setIsAddFuelOpen(true)}
-        onOpenFuelioImport={() => setIsFuelioOpen(true)}
-        onOpenSettings={() => setIsSettingsOpen(true)}
-      />
+      {/* Money Expense Unified PC Left Sidebar */}
+      <aside className="hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 z-30">
+        <div className="p-5 border-b border-slate-100 dark:border-slate-800">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center font-bold shadow-sm">
+              <Car className="w-5 h-5" />
+            </div>
+            <div>
+              <h1 className="font-bold text-slate-900 dark:text-slate-100 leading-tight">CarHub</h1>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">รถยนต์ &bull; ซ่อมบำรุง &bull; ODO</p>
+            </div>
+          </div>
 
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-5 space-y-5">
+          <div className="mt-4 p-3 rounded-xl bg-gradient-to-br from-emerald-600 to-teal-700 text-white shadow-sm">
+            <p className="text-[11px] text-emerald-100 truncate">
+              {activeVehicle.name} ({activeVehicle.plateNumber})
+            </p>
+            <p className="text-lg font-bold mt-0.5 tabular-nums">
+              {activeVehicle.currentOdoKm.toLocaleString()} km
+            </p>
+            <div className="flex justify-between text-[11px] text-emerald-100 mt-1.5 pt-1.5 border-t border-white/15">
+              <span>ปี {dataset.activeYear}</span>
+              <span>Ratio ×{(activeVehicle.calibrationFactor || 1).toFixed(3)}</span>
+            </div>
+          </div>
+        </div>
+
+        <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const isActive = activeView === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveView(item.id)}
+                className={`w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-colors cursor-pointer ${
+                  isActive
+                    ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100'
+                }`}
+              >
+                <span className="flex items-center gap-3 truncate">
+                  <Icon
+                    className={`w-5 h-5 shrink-0 ${
+                      isActive ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400 dark:text-slate-500'
+                    }`}
+                  />
+                  <span className="truncate">{item.label}</span>
+                </span>
+                {item.badge !== undefined && item.badge > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 tabular-nums">
+                    {item.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="p-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
+          <button
+            type="button"
+            onClick={() => setIsAddFuelOpen(true)}
+            className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold shadow-sm transition-colors cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            <span>บันทึกเติมน้ำมัน</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setIsFuelioOpen(true)}
+            className="w-full flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-sm font-medium transition-colors cursor-pointer"
+          >
+            <FileSpreadsheet className="w-4 h-4" />
+            <span>นำเข้า Fuelio CSV</span>
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Content Area */}
+      <div className="flex-1 min-w-0 md:pl-64 flex flex-col min-h-screen">
+        {/* Sticky Top Header (Money Expense Style) */}
+        <header className="sticky top-0 z-20 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-3 sm:px-4 py-3 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0 flex-1 md:hidden">
+            <div className="w-8 h-8 shrink-0 rounded-lg bg-emerald-600 text-white flex items-center justify-center">
+              <Car className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <h1 className="font-bold text-[13px] text-slate-900 dark:text-slate-100 leading-tight truncate">
+                CarHub
+              </h1>
+              <p className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium truncate">
+                ปีบัญชี {dataset.activeYear}
+              </p>
+            </div>
+          </div>
+
+          <div className="hidden md:flex items-center gap-3">
+            <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+              {navItems.find((i) => i.id === activeView)?.label}
+            </h2>
+            <span className="text-xs text-slate-400">{lastSyncLabel}</span>
+          </div>
+
+          <div className="shrink-0 flex items-center gap-1.5 sm:gap-2">
+            {vehicles.length > 0 && (
+              <select
+                aria-label="เลือกรถยนต์"
+                value={activeVehicle.vehicleId}
+                onChange={(e) => {
+                  setSelectedVehicleId(e.target.value);
+                  localStorage.setItem(STORAGE_KEYS.selectedVehicleId, e.target.value);
+                }}
+                className="h-9 px-2.5 rounded-xl text-xs font-medium bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700"
+              >
+                {vehicles.map((v) => (
+                  <option key={v.vehicleId} value={v.vehicleId}>
+                    {v.name} ({v.plateNumber})
+                  </option>
+                ))}
+              </select>
+            )}
+
+            <select
+              aria-label="เลือกปีสมุดงาน CarHub"
+              value={dataset.activeYear}
+              onChange={(e) => setDataset((prev) => switchActiveYear(prev, Number(e.target.value)))}
+              className="h-9 px-2 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700"
+            >
+              {availableYears.map((yr) => (
+                <option key={yr} value={yr}>
+                  {yr}
+                </option>
+              ))}
+            </select>
+
+            <button
+              type="button"
+              onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+              title={theme === 'dark' ? 'เปลี่ยนเป็นโหมดสว่าง' : 'เปลี่ยนเป็นโหมดมืด'}
+              className="inline-flex items-center justify-center h-9 w-9 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 border border-transparent dark:border-slate-700 transition-colors cursor-pointer"
+            >
+              {theme === 'dark' ? (
+                <Sun className="w-4 h-4 text-amber-400" />
+              ) : (
+                <Moon className="w-4 h-4 text-slate-600" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleSync()}
+              disabled={isSyncing}
+              className={`inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-xl text-xs font-medium border transition-colors cursor-pointer ${
+                isCloudConfigured
+                  ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100'
+                  : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-50'
+              }`}
+              title="ซิงค์ข้อมูล 2 ทางกับมือถือและ Google Sheets"
+            >
+              {isSyncing ? (
+                <>
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin text-emerald-600 dark:text-emerald-400" />
+                  <span className="hidden sm:inline">กำลังซิงค์...</span>
+                </>
+              ) : isCloudConfigured ? (
+                <>
+                  <Cloud className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                  <span className="hidden sm:inline">ซิงค์มือถือ</span>
+                </>
+              ) : (
+                <>
+                  <CloudOff className="w-3.5 h-3.5 text-slate-400" />
+                  <span className="hidden sm:inline">ตั้งค่าซิงค์</span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsSettingsOpen(true)}
+              className="inline-flex items-center justify-center h-9 w-9 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 border border-transparent dark:border-slate-700 transition-colors cursor-pointer"
+              title="ตั้งค่า Drive / Rollover / Export"
+            >
+              <SlidersHorizontal className="w-4 h-4" />
+            </button>
+          </div>
+        </header>
+
+        <main className="flex-1 p-4 md:p-6 pb-24 md:pb-8 max-w-6xl w-full mx-auto space-y-5">
         {activeView === 'overview' && (
           <OverviewView
             yearData={currentYearData}
@@ -466,12 +735,47 @@ export function App() {
             geofences={currentYearData.geofences}
           />
         )}
-      </main>
+        </main>
+      </div>
 
-      <footer className="border-t border-white/[0.06] py-5 px-6 text-center text-[11px] text-slate-500">
-        CarHub Desktop v1.0.0 &bull; 12-Tab YYYY_CarHub Schema &bull; 0.5-Tick Partial Fuel &bull;
-        100% Proportional ODO &bull; OBD-II Diagnostics &bull; Money Hub Outbox Ready
-      </footer>
+      {/* Mobile Floating Quick Add Fuel Button */}
+      <button
+        type="button"
+        onClick={() => setIsAddFuelOpen(true)}
+        aria-label="บันทึกเติมน้ำมัน"
+        className="md:hidden fixed right-4 bottom-20 z-30 w-13 h-13 rounded-full bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white shadow-lg flex items-center justify-center transition-all cursor-pointer"
+      >
+        <Plus className="w-6 h-6" />
+      </button>
+
+      {/* Mobile Bottom Navigation */}
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800">
+        <div className="grid grid-cols-5 h-16">
+          {mobileNavItems.map((item) => {
+            const Icon = item.icon;
+            const isActive = activeView === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveView(item.id)}
+                className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
+                  isActive
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : 'text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                <Icon
+                  className={`w-5 h-5 ${
+                    isActive ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400 dark:text-slate-500'
+                  }`}
+                />
+                <span className="truncate max-w-full px-0.5">{item.shortLabel}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
 
       <AddFuelModal
         isOpen={isAddFuelOpen}
@@ -507,7 +811,7 @@ export function App() {
           localStorage.setItem(STORAGE_KEYS.sheetId, newId);
           localStorage.setItem(STORAGE_KEYS.gasUrl, newGas);
           setIsSettingsOpen(false);
-          void handleSync();
+          void handleSync(newId, newGas);
         }}
         onSwitchYear={(yr) => setDataset((prev) => switchActiveYear(prev, yr))}
         onTriggerRollover={handleRollover}

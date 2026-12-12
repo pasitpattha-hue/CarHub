@@ -1,0 +1,709 @@
+import { buildCarHubExportTabs } from '../engines/excelExport';
+import type {
+  CarHubYearData,
+  DtcLog,
+  EmergencyDoc,
+  FuelLog,
+  Geofence,
+  MaintenanceCategory,
+  MaintenanceLog,
+  MaintenanceSchedule,
+  ObdTelemetry,
+  ParkingLog,
+  PowertrainType,
+  TollOtherLog,
+  TripLog,
+  Vehicle,
+} from '../types/carhub';
+import { CARHUB_SHEET_TABS, DEFAULT_GAS_URL, DEFAULT_SPREADSHEET_ID } from '../utils/constants';
+import { extractSpreadsheetId, roundMoney } from '../utils/formatters';
+
+export const CARHUB_APPS_SCRIPT_TEMPLATE = `// === CarHub Unified 12-Tab Sync Hub (Mobile Android + Desktop PC + Money Expense Bridge) ===
+// วิธีติดตั้ง (ครั้งเดียว ใช้ได้ทั้งมือถือและคอม):
+// 1. เปิด https://script.google.com (หรือใน Google Sheet กด Extensions > Apps Script)
+// 2. วางโค้ดนี้ทั้งหมด แล้วกด Deploy > New deployment > เลือกประเภท "Web app"
+// 3. ตั้งค่า Execute as: "Me" และ Who has access: "Anyone"
+// 4. คัดลอก Web App URL (https://script.google.com/macros/s/.../exec) มาวางใน CarHub (มือถือ & คอม)
+// 5. เมื่อซิงค์ครั้งแรก ระบบจะแสดง Spreadsheet ID เพื่อนำไปวางเชื่อมในแอป Money Expense (Hub Center) ได้ทันที
+
+var CARHUB_FOLDER_NAME = 'CarHub';
+var TABS = [
+  'VEHICLES',
+  'FUEL_LOGS',
+  'TRIP_LOGS',
+  'OBD_TELEMETRY',
+  'DTC_LOGS',
+  'MAINTENANCE_SCHEDULES',
+  'MAINTENANCE_LOGS',
+  'PARKING_LOGS',
+  'TOLLS_OTHER',
+  'EMERGENCY_DOCS',
+  'GEOFENCES',
+  'ANALYTICS_HUB_OUTBOX'
+];
+
+function jsonResponse(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+function getOrCreateFolder(name) {
+  var folders = DriveApp.getFoldersByName(name);
+  if (folders.hasNext()) return folders.next();
+  return DriveApp.createFolder(name);
+}
+
+function resolveSpreadsheet(year, explicitSheetId) {
+  if (explicitSheetId && explicitSheetId.length >= 15 && explicitSheetId.indexOf('YOUR_') !== 0) {
+    try {
+      return SpreadsheetApp.openById(explicitSheetId);
+    } catch (e) {}
+  }
+  try {
+    var active = SpreadsheetApp.getActiveSpreadsheet();
+    if (active) return active;
+  } catch (e2) {}
+
+  var targetYear = year || new Date().getFullYear();
+  var wbName = targetYear + '_CarHub';
+  var folder = getOrCreateFolder(CARHUB_FOLDER_NAME);
+  var files = folder.getFilesByName(wbName);
+  if (files.hasNext()) {
+    return SpreadsheetApp.openById(files.next().getId());
+  }
+  var ss = SpreadsheetApp.create(wbName);
+  var file = DriveApp.getFileById(ss.getId());
+  folder.addFile(file);
+  try { DriveApp.getRootFolder().removeFile(file); } catch (e3) {}
+  return ss;
+}
+
+function getOrCreateSheet(ss, name) {
+  var sheet = ss.getSheetByName(name);
+  if (!sheet) sheet = ss.insertSheet(name);
+  return sheet;
+}
+
+function doGet(e) {
+  try {
+    var year = (e && e.parameter && e.parameter.year) ? Number(e.parameter.year) : new Date().getFullYear();
+    var sheetId = (e && e.parameter && e.parameter.spreadsheetId) ? String(e.parameter.spreadsheetId) : '';
+    var ss = resolveSpreadsheet(year, sheetId);
+    var tz = ss.getSpreadsheetTimeZone() || 'Asia/Bangkok';
+    var sheets = {};
+
+    TABS.forEach(function (name) {
+      var sheet = ss.getSheetByName(name);
+      if (!sheet) {
+        sheets[name] = [];
+        return;
+      }
+      var lastRow = sheet.getLastRow();
+      var lastCol = sheet.getLastColumn();
+      if (lastRow === 0 || lastCol === 0) {
+        sheets[name] = [];
+        return;
+      }
+      sheets[name] = sheet.getRange(1, 1, lastRow, lastCol).getValues().map(function (row) {
+        return row.map(function (cell) {
+          if (cell instanceof Date) {
+            var hms = Utilities.formatDate(cell, tz, 'HH:mm:ss');
+            return hms === '00:00:00'
+              ? Utilities.formatDate(cell, tz, 'yyyy-MM-dd')
+              : cell.toISOString();
+          }
+          return cell === null || cell === undefined ? '' : String(cell);
+        });
+      });
+    });
+
+    return jsonResponse({
+      ok: true,
+      spreadsheetId: ss.getId(),
+      spreadsheetUrl: ss.getUrl(),
+      workbookName: ss.getName(),
+      sheets: sheets,
+      updatedAt: new Date().toISOString()
+    });
+  } catch (err) {
+    return jsonResponse({ ok: false, error: String(err) });
+  }
+}
+
+function doPost(e) {
+  try {
+    var payload = JSON.parse((e && e.postData && e.postData.contents) ? e.postData.contents : '{}');
+    var year = payload.year || new Date().getFullYear();
+    var ss = resolveSpreadsheet(year, payload.spreadsheetId || '');
+    var sheets = payload.sheets || {};
+
+    TABS.forEach(function (name) {
+      var rows = sheets[name];
+      if (!Array.isArray(rows)) return;
+      var sheet = getOrCreateSheet(ss, name);
+      sheet.clearContents();
+      if (rows.length > 0 && Array.isArray(rows[0]) && rows[0].length > 0) {
+        var colCount = rows[0].length;
+        var normalized = rows.map(function (r) {
+          var copy = r.slice(0, colCount);
+          while (copy.length < colCount) copy.push('');
+          return copy;
+        });
+        sheet.getRange(1, 1, normalized.length, colCount).setValues(normalized);
+      }
+    });
+
+    return jsonResponse({
+      ok: true,
+      spreadsheetId: ss.getId(),
+      spreadsheetUrl: ss.getUrl(),
+      workbookName: ss.getName(),
+      updatedAt: new Date().toISOString()
+    });
+  } catch (err) {
+    return jsonResponse({ ok: false, error: String(err) });
+  }
+}`;
+
+export function isValidGasUrl(url: string): boolean {
+  const t = url.trim();
+  return Boolean(t) && t !== DEFAULT_GAS_URL && t.startsWith('https://script.google.com/') && !t.includes('YOUR_');
+}
+
+export function isValidSpreadsheetId(id: string): boolean {
+  const clean = extractSpreadsheetId(id);
+  return Boolean(clean) && clean !== DEFAULT_SPREADSHEET_ID && !clean.startsWith('YOUR_');
+}
+
+export function buildTwelveTabPayload(yearData: CarHubYearData): Record<string, string[][]> {
+  const exportTabs = buildCarHubExportTabs(yearData);
+  const sheets: Record<string, string[][]> = {};
+  for (const tab of exportTabs) {
+    const headerRow = tab.headers.map((h) => String(h));
+    const bodyRows = tab.rows.map((r) =>
+      r.map((cell) => (cell === null || cell === undefined ? '' : String(cell)))
+    );
+    sheets[tab.name] = [headerRow, ...bodyRows];
+  }
+  return sheets;
+}
+
+export function parseCsvToRows(csv: string): string[][] {
+  const rows: string[][] = [];
+  let currentRow: string[] = [];
+  let currentField = '';
+  let inQuotes = false;
+  let i = 0;
+
+  while (i < csv.length) {
+    const c = csv[i];
+    if (inQuotes) {
+      if (c === '"') {
+        if (i + 1 < csv.length && csv[i + 1] === '"') {
+          currentField += '"';
+          i += 1;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        currentField += c;
+      }
+    } else if (c === '"') {
+      inQuotes = true;
+    } else if (c === ',') {
+      currentRow.push(currentField.trim());
+      currentField = '';
+    } else if (c === '\n' || c === '\r') {
+      if (c === '\r' && i + 1 < csv.length && csv[i + 1] === '\n') i += 1;
+      currentRow.push(currentField.trim());
+      currentField = '';
+      if (currentRow.some((cell) => cell.length > 0)) {
+        rows.push(currentRow);
+      }
+      currentRow = [];
+    } else {
+      currentField += c;
+    }
+    i += 1;
+  }
+
+  if (currentField.length > 0 || currentRow.length > 0) {
+    currentRow.push(currentField.trim());
+    if (currentRow.some((cell) => cell.length > 0)) {
+      rows.push(currentRow);
+    }
+  }
+  return rows;
+}
+
+function rowsToMaps(rows?: string[][]): Array<Record<string, string>> {
+  if (!rows || rows.length < 2) return [];
+  const headers = rows[0].map((h) => h.trim().toLowerCase());
+  const out: Array<Record<string, string>> = [];
+  for (const row of rows.slice(1)) {
+    if (row.every((c) => !c || !c.trim())) continue;
+    const rec: Record<string, string> = {};
+    headers.forEach((h, idx) => {
+      if (h) rec[h] = (row[idx] ?? '').trim();
+    });
+    out.push(rec);
+  }
+  return out;
+}
+
+function toBool(raw: string | undefined, fallback = false): boolean {
+  if (!raw) return fallback;
+  const v = raw.trim().toLowerCase();
+  if (v === 'true' || v === '1' || v === 'yes') return true;
+  if (v === 'false' || v === '0' || v === 'no') return false;
+  return fallback;
+}
+
+function toNum(raw: string | undefined, fallback = 0): number {
+  if (!raw) return fallback;
+  const n = Number(raw.replace(/,/g, ''));
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function mergeById<T>(local: T[], remote: T[], getId: (item: T) => string, mergeItem?: (loc: T, rem: T) => T): T[] {
+  const map = new Map<string, T>();
+  for (const item of local) {
+    map.set(getId(item), item);
+  }
+  for (const rem of remote) {
+    const id = getId(rem);
+    const existing = map.get(id);
+    map.set(id, existing && mergeItem ? mergeItem(existing, rem) : rem);
+  }
+  return Array.from(map.values());
+}
+
+export function mergeRemoteSheetsIntoYearData(
+  current: CarHubYearData,
+  sheets: Record<string, string[][]>
+): CarHubYearData {
+  const remoteVehicles: Vehicle[] = rowsToMaps(sheets.VEHICLES)
+    .map((m): Vehicle | null => {
+      const vehicleId = m.vehicleid || m.id;
+      if (!vehicleId) return null;
+      const ptRaw = (m.powertrain || m.fuelmode || 'gasoline').toLowerCase();
+      const powertrain: PowertrainType =
+        ptRaw === 'diesel' || ptRaw === 'hybrid' || ptRaw === 'ev' || ptRaw === 'motorcycle'
+          ? ptRaw
+          : 'gasoline';
+      const protoRaw = (m.obdprotocol || 'mock').toLowerCase();
+      const obdProtocol: Vehicle['obdProtocol'] =
+        protoRaw.includes('spp')
+          ? 'bt_spp'
+          : protoRaw.includes('ble')
+            ? 'ble_gatt'
+            : protoRaw.includes('wifi')
+              ? 'wifi_tcp'
+              : 'mock';
+      return {
+        vehicleId,
+        name: m.name || 'รถยนต์',
+        makeModel: m.makemodel || '',
+        year: toNum(m.year, current.year),
+        plateNumber: m.platenumber || '',
+        powertrain,
+        tankCapacityLiters: toNum(m.tankcapacityliters, 45),
+        ...(m.batterycapacitykwh ? { batteryCapacityKwh: toNum(m.batterycapacitykwh, 60) } : {}),
+        gaugeTotalTicks: Math.max(4, Math.round(toNum(m.gaugetotalticks, 10))),
+        currentOdoKm: roundMoney(toNum(m.currentodokm, 0)),
+        calibrationFactor: toNum(m.calibrationfactor || m.odoscaleratio, 1) || 1,
+        frontPsiTarget: toNum(m.frontpsitarget, 33),
+        rearPsiTarget: toNum(m.rearpsitarget, 32),
+        btDeviceName: m.btdevicename || '',
+        obdDeviceAddress: m.obddeviceaddress || '',
+        obdProtocol,
+        ...(m.suggestedwalletid ? { suggestedWalletId: m.suggestedwalletid } : {}),
+      };
+    })
+    .filter((v): v is Vehicle => v !== null);
+
+  const remoteFuelLogs: FuelLog[] = rowsToMaps(sheets.FUEL_LOGS)
+    .map((m): FuelLog | null => {
+      const fuelLogId = m.fuellogid || m.id;
+      if (!fuelLogId) return null;
+      return {
+        fuelLogId,
+        vehicleId: m.vehicleid || '',
+        date: (m.date || '').slice(0, 10),
+        odoKm: roundMoney(toNum(m.odokm || m.odometerkm, 0)),
+        liters: roundMoney(toNum(m.liters, 0)),
+        ...(m.energykwh ? { energyKwh: roundMoney(toNum(m.energykwh, 0)) } : {}),
+        pricePerUnit: roundMoney(toNum(m.priceperunit, 0)),
+        totalCost: roundMoney(toNum(m.totalcost, 0)),
+        isFullTank: toBool(m.isfulltank, true),
+        ticksBefore: toNum(m.ticksbefore, 2),
+        ticksAfter: toNum(m.ticksafter, 10),
+        station: m.station || m.stationname || '',
+        fuelGrade: m.fuelgrade || 'Gasohol 95',
+        missedPrevious: toBool(m.missedprevious, false),
+        ...(m.externalrefid ? { externalRefId: m.externalrefid } : {}),
+        ...(m.notes ? { notes: m.notes } : {}),
+      };
+    })
+    .filter((f): f is FuelLog => f !== null);
+
+  const remoteTrips: TripLog[] = rowsToMaps(sheets.TRIP_LOGS)
+    .map((m): TripLog | null => {
+      const tripId = m.tripid || m.id;
+      if (!tripId) return null;
+      const start = m.startedat || m.starttime || '';
+      const trigRaw = (m.triggersource || 'manual').toLowerCase();
+      const triggerSource: TripLog['triggerSource'] =
+        trigRaw === 'bt_stereo' || trigRaw === 'android_auto'
+          ? 'bt_stereo'
+          : trigRaw === 'obd' || trigRaw === 'obd_auto'
+            ? 'obd'
+            : trigRaw.includes('unlogged')
+              ? 'unlogged_gap'
+              : 'manual';
+      return {
+        tripId,
+        vehicleId: m.vehicleid || '',
+        date: start.slice(0, 10) || `${current.year}-01-01`,
+        startTime: start,
+        endTime: m.endedat || m.endtime || start,
+        originLabel: m.originlabel || '',
+        destinationLabel: m.destinationlabel || '',
+        rawGpsKm: roundMoney(toNum(m.rawgpskm, 0)),
+        ...(m.obddistancekm ? { obdDistanceKm: roundMoney(toNum(m.obddistancekm, 0)) } : {}),
+        adjustedOdoKm: roundMoney(toNum(m.adjustedodokm, 0)),
+        scaleFactor: toNum(m.scalefactor, 1) || 1,
+        checkpointStartOdo: roundMoney(toNum(m.checkpointstartodo || m.checkpointstart, 0)),
+        ...(m.checkpointendodo ? { checkpointEndOdo: roundMoney(toNum(m.checkpointendodo, 0)) } : {}),
+        triggerSource,
+        isReconciled: toBool(m.reconciled || m.isreconciled, false),
+      };
+    })
+    .filter((t): t is TripLog => t !== null);
+
+  const remoteSchedules: MaintenanceSchedule[] = rowsToMaps(sheets.MAINTENANCE_SCHEDULES)
+    .map((m): MaintenanceSchedule | null => {
+      const scheduleId = m.scheduleid || m.id;
+      if (!scheduleId) return null;
+      const rawCat = (m.category || 'consumable').toLowerCase();
+      const category: MaintenanceCategory =
+        rawCat === 'fluid' || rawCat.includes('oil') || rawCat.includes('coolant')
+          ? 'fluid'
+          : rawCat === 'tire_psi' || rawCat === 'tire_pressure'
+            ? 'tire_psi'
+            : rawCat === 'car_wash'
+              ? 'car_wash'
+              : rawCat === 'renewal' || ['insurance', 'prb', 'road_tax', 'tro_inspection', 'drivers_license'].includes(rawCat)
+                ? 'renewal'
+                : 'consumable';
+      const months = toNum(m.intervalmonths, 0);
+      return {
+        scheduleId,
+        vehicleId: m.vehicleid || '',
+        title: m.title || scheduleId,
+        category,
+        intervalKm: toNum(m.intervalkm, 10000),
+        intervalDays: months > 0 ? months * 30 : toNum(m.intervaldays, 180),
+        lastDoneOdo: roundMoney(toNum(m.lastdoneodo, 0)),
+        lastDoneDate: m.lastdonedate || `${current.year}-01-01`,
+        baselineCost: roundMoney(toNum(m.estimatedcost || m.baselinecost, 0)),
+        active: toBool(m.isactive, true),
+        ...(m.frontpsirecorded ? { frontPsiRecorded: toNum(m.frontpsirecorded, 33) } : {}),
+        ...(m.rearpsirecorded ? { rearPsiRecorded: toNum(m.rearpsirecorded, 32) } : {}),
+      };
+    })
+    .filter((s): s is MaintenanceSchedule => s !== null);
+
+  const remoteMaintLogs: MaintenanceLog[] = rowsToMaps(sheets.MAINTENANCE_LOGS)
+    .map((m): MaintenanceLog | null => {
+      const maintenanceId = m.maintlogid || m.id;
+      if (!maintenanceId) return null;
+      return {
+        maintenanceId,
+        vehicleId: m.vehicleid || '',
+        ...(m.scheduleid ? { scheduleId: m.scheduleid } : {}),
+        date: (m.date || '').slice(0, 10),
+        odoKm: roundMoney(toNum(m.odokm, 0)),
+        title: m.title || '',
+        category: 'consumable',
+        partsCost: roundMoney(toNum(m.partscost, 0)),
+        laborCost: roundMoney(toNum(m.laborcost, 0)),
+        totalCost: roundMoney(toNum(m.totalcost, 0)),
+        partsPreBought: toBool(m.partsprebought, false),
+        ...(m.linkedpartstxrefid ? { linkedPartsTxRefId: m.linkedpartstxrefid } : {}),
+        ...(m.linkedlabortxrefid ? { linkedLaborTxRefId: m.linkedlabortxrefid } : {}),
+        workshop: m.vendor || m.workshop || '',
+        ...(m.notes ? { notes: m.notes } : {}),
+      };
+    })
+    .filter((l): l is MaintenanceLog => l !== null);
+
+  const remoteParking: ParkingLog[] = rowsToMaps(sheets.PARKING_LOGS)
+    .map((m): ParkingLog | null => {
+      const parkingId = m.parkingid || m.id;
+      if (!parkingId) return null;
+      return {
+        parkingId,
+        vehicleId: m.vehicleid || '',
+        parkedAt: m.parkedat || new Date().toISOString(),
+        locationName: m.locationname || m.floorzonepillar || '',
+        floorZonePillar: m.floorzonepillar || '',
+        lat: toNum(m.lat, 0),
+        lng: toNum(m.lng, 0),
+        ...(m.localphotopath ? { localPhotoPath: m.localphotopath } : {}),
+        ...(m.driveurl ? { driveUrl: m.driveurl } : {}),
+        ...(m.timerminutes ? { timerMinutes: toNum(m.timerminutes, 0) } : {}),
+        parkingFee: roundMoney(toNum(m.parkingfee, 0)),
+        isActive: toBool(m.isactive, false),
+      };
+    })
+    .filter((p): p is ParkingLog => p !== null);
+
+  const remoteTolls: TollOtherLog[] = rowsToMaps(sheets.TOLLS_OTHER)
+    .map((m): TollOtherLog | null => {
+      const tollId = m.tollid || m.id;
+      if (!tollId) return null;
+      const rawCat = (m.category || 'other').toLowerCase();
+      const category: TollOtherLog['category'] =
+        rawCat === 'easy_pass' || rawCat === 'm_flow' || rawCat === 'parking_fee' || rawCat === 'car_wash' || rawCat === 'fine'
+          ? rawCat
+          : rawCat === 'parking'
+            ? 'parking_fee'
+            : 'other';
+      return {
+        tollId,
+        vehicleId: m.vehicleid || '',
+        date: (m.date || '').slice(0, 10),
+        category,
+        title: m.title || '',
+        amount: roundMoney(toNum(m.amount, 0)),
+        ...(m.externalrefid ? { externalRefId: m.externalrefid } : {}),
+        ...(m.notes ? { notes: m.notes } : {}),
+      };
+    })
+    .filter((t): t is TollOtherLog => t !== null);
+
+  const remoteDocs: EmergencyDoc[] = rowsToMaps(sheets.EMERGENCY_DOCS)
+    .map((m): EmergencyDoc | null => {
+      const docId = m.docid || m.id;
+      if (!docId) return null;
+      const dt = (m.doctype || 'insurance').toLowerCase();
+      const docType: EmergencyDoc['docType'] =
+        dt.includes('prb')
+          ? 'prb'
+          : dt.includes('roadside')
+            ? 'roadside'
+            : dt.includes('license')
+              ? 'drivers_license'
+              : dt.includes('reg')
+                ? 'registration'
+                : 'insurance';
+      return {
+        docId,
+        ...(m.vehicleid ? { vehicleId: m.vehicleid } : {}),
+        docType,
+        title: m.title || '',
+        policyOrLicenseNo: m.policyorlicenseno || '',
+        providerName: m.providername || '',
+        hotlinePhone: m.hotlinephone || '',
+        expiryDate: m.expirydate || '',
+        ...(m.notes ? { notes: m.notes } : {}),
+      };
+    })
+    .filter((e): e is EmergencyDoc => e !== null);
+
+  const remoteGeofences: Geofence[] = rowsToMaps(sheets.GEOFENCES)
+    .map((m): Geofence | null => {
+      const geofenceId = m.geofenceid || m.id;
+      if (!geofenceId) return null;
+      const kindRaw = (m.kind || 'other').toLowerCase();
+      const kind: Geofence['kind'] = kindRaw === 'home' || kindRaw === 'work' ? kindRaw : 'other';
+      return {
+        geofenceId,
+        name: m.name || 'พื้นที่',
+        kind,
+        lat: toNum(m.lat, 0),
+        lng: toNum(m.lng, 0),
+        radiusMeters: toNum(m.radiusmeters, 150),
+        suppressParkingAlert: toBool(m.suppressparkingalert, true),
+      };
+    })
+    .filter((g): g is Geofence => g !== null);
+
+  const remoteDtcs: DtcLog[] = rowsToMaps(sheets.DTC_LOGS)
+    .map((m): DtcLog | null => {
+      const dtcId = m.dtcid || m.id;
+      if (!dtcId) return null;
+      const st = (m.status || 'active').toLowerCase();
+      const sev = (m.severity || 'warning').toLowerCase();
+      return {
+        dtcId,
+        vehicleId: m.vehicleid || '',
+        code: m.code || '',
+        status: st === 'cleared' ? 'cleared' : st === 'pending' ? 'pending' : 'active',
+        detectedAt: m.detectedat || new Date().toISOString(),
+        ...(m.clearedat ? { clearedAt: m.clearedat } : {}),
+        descriptionEn: m.descriptionen || '',
+        descriptionTh: m.descriptionth || '',
+        severity: sev === 'critical' ? 'critical' : sev === 'info' ? 'info' : 'warning',
+      };
+    })
+    .filter((d): d is DtcLog => d !== null);
+
+  const remoteObd: ObdTelemetry[] = rowsToMaps(sheets.OBD_TELEMETRY)
+    .map((m): ObdTelemetry | null => {
+      const telemetryId = m.telemetryid || m.id;
+      if (!telemetryId) return null;
+      return {
+        telemetryId,
+        vehicleId: m.vehicleid || '',
+        timestamp: m.capturedat || new Date().toISOString(),
+        rpm: toNum(m.rpm, 0),
+        speedKmh: toNum(m.speedkmh, 0),
+        coolantTempC: toNum(m.coolanttempc, 0),
+        batteryVoltageV: roundMoney(toNum(m.batteryvoltage, 0)),
+        fuelLevelPct: toNum(m.fuellevelpct, 0),
+        ...(m.obdodokm ? { odometerKm: toNum(m.obdodokm, 0) } : {}),
+        engineLoadPct: toNum(m.engineloadpct, 0),
+        shortFuelTrimPct: toNum(m.shorttermfueltrimpct, 0),
+        longFuelTrimPct: toNum(m.longtermfueltrimpct, 0),
+        mafGramsPerSec: toNum(m.mafgps, 0),
+        supportedPids: (m.supportedpids || '').split(',').map((s) => s.trim()).filter(Boolean),
+      };
+    })
+    .filter((o): o is ObdTelemetry => o !== null);
+
+  return {
+    ...current,
+    vehicles:
+      remoteVehicles.length > 0
+        ? mergeById(
+            current.vehicles,
+            remoteVehicles,
+            (v) => v.vehicleId,
+            (loc, rem) => ({
+              ...loc,
+              ...rem,
+              currentOdoKm: Math.max(loc.currentOdoKm, rem.currentOdoKm),
+            })
+          )
+        : current.vehicles,
+    fuelLogs: mergeById(current.fuelLogs, remoteFuelLogs, (f) => f.fuelLogId),
+    tripLogs: mergeById(current.tripLogs, remoteTrips, (t) => t.tripId),
+    obdTelemetry: mergeById(current.obdTelemetry, remoteObd, (o) => o.telemetryId),
+    dtcLogs: mergeById(current.dtcLogs, remoteDtcs, (d) => d.dtcId),
+    maintenanceSchedules: mergeById(current.maintenanceSchedules, remoteSchedules, (s) => s.scheduleId),
+    maintenanceLogs: mergeById(current.maintenanceLogs, remoteMaintLogs, (m) => m.maintenanceId),
+    parkingLogs: mergeById(current.parkingLogs, remoteParking, (p) => p.parkingId),
+    tollsOther: mergeById(current.tollsOther, remoteTolls, (t) => t.tollId),
+    emergencyDocs: mergeById(current.emergencyDocs, remoteDocs, (e) => e.docId),
+    geofences: mergeById(current.geofences, remoteGeofences, (g) => g.geofenceId),
+  };
+}
+
+export interface CarHubCloudSyncResult {
+  ok: boolean;
+  message: string;
+  spreadsheetId: string;
+  mergedYearData: CarHubYearData;
+}
+
+export async function syncCarHubCloud(params: {
+  yearData: CarHubYearData;
+  spreadsheetId: string;
+  gasUrl: string;
+  pushOnly?: boolean;
+}): Promise<CarHubCloudSyncResult> {
+  const { yearData, spreadsheetId, gasUrl, pushOnly = false } = params;
+  let resolvedSheetId = isValidSpreadsheetId(spreadsheetId) ? extractSpreadsheetId(spreadsheetId) : '';
+  const validGas = isValidGasUrl(gasUrl) ? gasUrl.trim() : '';
+
+  if (!resolvedSheetId && !validGas) {
+    return {
+      ok: false,
+      message: 'บันทึกข้อมูลในเครื่องแล้ว (วาง Apps Script URL ในตั้งค่าเพื่อซิงค์กับมือถือ)',
+      spreadsheetId: '',
+      mergedYearData: yearData,
+    };
+  }
+
+  let workingYearData = yearData;
+
+  // Step 1: Pull & Merge
+  if (!pushOnly) {
+    if (validGas) {
+      const sep = validGas.includes('?') ? '&' : '?';
+      const sheetParam = resolvedSheetId ? `&spreadsheetId=${encodeURIComponent(resolvedSheetId)}` : '';
+      const res = await fetch(`${validGas}${sep}year=${yearData.year}${sheetParam}`, { method: 'GET' });
+      if (res.ok) {
+        const json = (await res.json()) as {
+          ok?: boolean;
+          spreadsheetId?: string;
+          sheets?: Record<string, string[][]>;
+        };
+        if (json.ok && json.sheets) {
+          if (json.spreadsheetId) resolvedSheetId = json.spreadsheetId;
+          workingYearData = mergeRemoteSheetsIntoYearData(workingYearData, json.sheets);
+        }
+      }
+    } else if (resolvedSheetId) {
+      const fetchedSheets: Record<string, string[][]> = {};
+      const settled = await Promise.allSettled(
+        CARHUB_SHEET_TABS.map(async (tab) => {
+          const url = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(
+            resolvedSheetId
+          )}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(tab)}`;
+          const r = await fetch(url);
+          if (!r.ok) throw new Error(`HTTP ${r.status}`);
+          const csv = await r.text();
+          return { tab, rows: parseCsvToRows(csv) };
+        })
+      );
+      let anyOk = false;
+      for (const item of settled) {
+        if (item.status === 'fulfilled' && item.value.rows.length > 0) {
+          fetchedSheets[item.value.tab] = item.value.rows;
+          anyOk = true;
+        }
+      }
+      if (!anyOk) {
+        throw new Error('ไม่สามารถอ่าน Google Sheet ได้ (ตรวจสอบการแชร์ลิงก์)');
+      }
+      workingYearData = mergeRemoteSheetsIntoYearData(workingYearData, fetchedSheets);
+    }
+  }
+
+  // Step 2: Push merged 12-tab state to GAS Web App
+  if (validGas) {
+    const sheetsPayload = buildTwelveTabPayload(workingYearData);
+    const postRes = await fetch(validGas, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({
+        year: workingYearData.year,
+        workbookName: `${workingYearData.year}_CarHub`,
+        ...(resolvedSheetId ? { spreadsheetId: resolvedSheetId } : {}),
+        sheets: sheetsPayload,
+      }),
+    });
+    if (!postRes.ok) {
+      throw new Error(`Apps Script HTTP ${postRes.status}`);
+    }
+    const postJson = (await postRes.json()) as { ok?: boolean; spreadsheetId?: string; error?: string };
+    if (!postJson.ok) {
+      throw new Error(postJson.error || 'Apps Script ส่งข้อมูลกลับไม่สำเร็จ');
+    }
+    if (postJson.spreadsheetId) {
+      resolvedSheetId = postJson.spreadsheetId;
+    }
+  }
+
+  return {
+    ok: true,
+    spreadsheetId: resolvedSheetId,
+    mergedYearData: workingYearData,
+    message: validGas
+      ? `ซิงค์ 2 ทางสำเร็จ (${workingYearData.year}_CarHub • รถ ${workingYearData.vehicles.length} คัน • ทริป ${workingYearData.tripLogs.length})`
+      : `ดึงข้อมูลจาก Google Sheets สำเร็จ (${workingYearData.year}_CarHub)`,
+  };
+}

@@ -62,7 +62,7 @@ class CarHubConverters {
         GeofenceEntity::class,
         HubOutboxEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 @TypeConverters(CarHubConverters::class)
@@ -75,7 +75,7 @@ abstract class CarHubDatabase : RoomDatabase() {
 
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                // Explicit forward migration scaffold to avoid destructive data loss on future upgrades.
+                db.execSQL("ALTER TABLE vehicles ADD COLUMN odoScaleRatio REAL NOT NULL DEFAULT 1.0")
             }
         }
 
