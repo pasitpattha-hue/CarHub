@@ -9,11 +9,14 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.RemoteInput
 import com.carhub.app.MainActivity
 import com.carhub.app.data.local.CarHubDatabase
+import com.carhub.app.data.local.TripLogEntity
+import com.carhub.app.data.model.TriggerSource
 import com.carhub.app.data.model.formatMoney2Dec
 import com.carhub.app.data.model.roundMoney
 import com.carhub.app.data.remote.CarHubCloudSyncClient
 import com.carhub.app.domain.OdoReconciliationEngine
 import java.time.Instant
+import java.util.UUID
 
 data class HomeOdoCalibrationOutcome(
     val ok: Boolean,
@@ -159,12 +162,47 @@ object HomeArrivalOdoPrompter {
 
         val nowIso = Instant.now().toString()
         val pendingTrips = dao.getPendingTrips(vehicle.year, vehicle.id)
+
+        // If a trip is still actively recording for this vehicle (e.g. Bluetooth still connected
+        // right after arriving home), its GPS distance has not been persisted to Room yet. Fold
+        // that live segment into this reconciliation so the ratio is calibrated against the trip
+        // that was just driven, instead of ignoring it entirely.
+        val activeDrive = LiveDriveBus.activeDrive.value
+        val activeSegment = if (
+            activeDrive.isRecording &&
+            activeDrive.vehicleId == vehicle.id &&
+            activeDrive.rawGpsKm > 0.05 &&
+            pendingTrips.none { it.startTime == activeDrive.startedAtIso }
+        ) {
+            TripLogEntity(
+                id = "trip_active_${activeDrive.sessionResetId}_${UUID.randomUUID().toString().take(8)}",
+                vehicleId = vehicle.id,
+                year = vehicle.year,
+                startTime = activeDrive.startedAtIso.ifBlank { nowIso },
+                endTime = nowIso,
+                rawGpsKm = roundMoney(activeDrive.rawGpsKm),
+                obdDistanceKm = 0.0,
+                adjustedOdoKm = roundMoney(activeDrive.estimatedOdoKmDelta),
+                scaleFactor = activeDrive.odoScaleRatio.takeIf { it > 0.0 } ?: vehicle.odoScaleRatio,
+                checkpointStart = roundMoney(vehicle.currentOdoKm),
+                checkpointEnd = roundMoney(vehicle.currentOdoKm + activeDrive.estimatedOdoKmDelta),
+                triggerSource = activeDrive.activeTriggers.firstOrNull() ?: TriggerSource.BT_STEREO,
+                isReconciled = false,
+                note = "Active trip segment finalized on Home ODO entry",
+                updatedAt = nowIso,
+            )
+        } else {
+            null
+        }
+
+        val tripsForReconcile = if (activeSegment != null) pendingTrips + activeSegment else pendingTrips
+
         val rec = OdoReconciliationEngine.reconcile(
             vehicleId = vehicle.id,
             year = vehicle.year,
             lastConfirmedOdoKm = vehicle.lastConfirmedOdoKm,
             newConfirmedOdoKm = cleanNewOdo,
-            pendingTrips = pendingTrips,
+            pendingTrips = tripsForReconcile,
             fuelMode = vehicle.fuelMode,
             timestampIso = nowIso,
         )
@@ -187,6 +225,13 @@ object HomeArrivalOdoPrompter {
                 updatedAt = nowIso,
             )
         )
+
+        // The active segment just finalized was reconciled into Room above; reset the live
+        // session baseline to the actual ODO so the still-recording trip does not double-count
+        // that distance when it eventually stops.
+        if (activeSegment != null) {
+            LiveDriveBus.resetActiveSessionBaseline(cleanNewOdo, nowIso)
+        }
 
         CarHubAutomationPrefs.setPendingHomeOdoPrompt(context, null)
         runCatching {

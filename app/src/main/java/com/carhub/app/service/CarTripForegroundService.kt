@@ -116,6 +116,8 @@ class CarTripForegroundService : Service() {
     private var lastLng: Double? = null
     private var hasFix = false
     private var rawGpsKm = 0.0
+    private var sessionBaselineOdoKm = 0.0
+    private var lastSessionResetId = 0L
     private val obdSpeedSamples = mutableListOf<Pair<Long, Double>>()
     private var obdPollJob: Job? = null
 
@@ -272,6 +274,8 @@ class CarTripForegroundService : Service() {
             activeTriggers.add(incomingTrigger)
             tripStartIso = Instant.now().toString()
             rawGpsKm = 0.0
+            sessionBaselineOdoKm = 0.0
+            lastSessionResetId = 0L
             hasFix = false
             lastLat = null
             lastLng = null
@@ -386,6 +390,8 @@ class CarTripForegroundService : Service() {
             val year = LocalDate.now().year
             val nowIso = Instant.now().toString()
 
+            applyExternalSessionResetIfNeeded()
+
             val obdDistKm = if (obdSpeedSamples.size >= 2) {
                 ObdProtocolEngine.integrateSpeedDistanceKm(obdSpeedSamples)
             } else {
@@ -399,7 +405,7 @@ class CarTripForegroundService : Service() {
                 obdDistanceKm = obdDistKm,
                 odoScaleRatio = ratio,
             )
-            val startOdo = vehicle?.currentOdoKm ?: 0.0
+            val startOdo = if (sessionBaselineOdoKm > 0.0) sessionBaselineOdoKm else (vehicle?.currentOdoKm ?: 0.0)
             val endOdo = roundMoney(startOdo + effectiveKm)
 
             if (effectiveKm > 0.05 && vehicle != null) {
@@ -464,6 +470,8 @@ class CarTripForegroundService : Service() {
 
             isTripActive = false
             activeTriggers.clear()
+            sessionBaselineOdoKm = 0.0
+            lastSessionResetId = 0L
             LiveDriveBus.activeDrive.value = ActiveDriveSnapshot()
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
@@ -509,7 +517,25 @@ class CarTripForegroundService : Service() {
         }.getOrNull()
     }
 
+    /**
+     * Applies an externally requested session-baseline reset (e.g. from HomeArrivalOdoPrompter
+     * when the driver confirms dashboard ODO while this trip is still recording). The accumulated
+     * raw distance is cleared and the segment is restarted from the confirmed [baselineOdoKm]
+     * so the already-reconciled distance is not saved a second time when the trip ends.
+     */
+    private fun applyExternalSessionResetIfNeeded() {
+        val live = LiveDriveBus.activeDrive.value
+        if (!isTripActive || !live.isRecording) return
+        if (live.sessionResetId <= lastSessionResetId) return
+        rawGpsKm = 0.0
+        obdSpeedSamples.clear()
+        tripStartIso = live.startedAtIso.ifBlank { Instant.now().toString() }
+        sessionBaselineOdoKm = live.baselineOdoKm
+        lastSessionResetId = live.sessionResetId
+    }
+
     private fun publishLiveSnapshot() {
+        applyExternalSessionResetIfNeeded()
         val estDelta = OdoReconciliationEngine.estimateAdjustedDistanceKm(
             rawGpsKm = rawGpsKm,
             odoScaleRatio = activeVehicleRatio,
@@ -526,6 +552,8 @@ class CarTripForegroundService : Service() {
             lastLat = lastLat,
             lastLng = lastLng,
             arrivedHomeGeofenceName = arrivedHomeFenceName,
+            baselineOdoKm = sessionBaselineOdoKm,
+            sessionResetId = lastSessionResetId,
         )
     }
 
@@ -607,6 +635,8 @@ class CarTripForegroundService : Service() {
         runCatching { fusedLocationClient.removeLocationUpdates(locationCallback) }
         isTripActive = false
         activeTriggers.clear()
+        sessionBaselineOdoKm = 0.0
+        lastSessionResetId = 0L
         LiveDriveBus.activeDrive.value = ActiveDriveSnapshot()
         scope.cancel()
         super.onDestroy()

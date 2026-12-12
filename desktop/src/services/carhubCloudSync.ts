@@ -278,6 +278,49 @@ function mergeById<T>(local: T[], remote: T[], getId: (item: T) => string, merge
   return Array.from(map.values());
 }
 
+function mapMaintenanceCategory(raw: string): MaintenanceCategory | null {
+  const v = (raw || '').toLowerCase().trim();
+  if (!v) return null;
+  if (v === 'fluid' || v.includes('oil') || v.includes('fluid') || v.includes('coolant')) return 'fluid';
+  if (v === 'tire_psi' || v === 'tire_pressure' || v.includes('tire') || v.includes('tyre') || v.includes('psi')) {
+    return 'tire_psi';
+  }
+  if (v === 'car_wash' || v.includes('wash') || v.includes('clean')) return 'car_wash';
+  if (
+    v === 'renewal' ||
+    ['insurance', 'prb', 'road_tax', 'tro_inspection', 'drivers_license', 'car_loan'].includes(v) ||
+    v.includes('renew') ||
+    v.includes('tax') ||
+    v.includes('insurance')
+  ) {
+    return 'renewal';
+  }
+  if (v === 'consumable' || v === 'care') return 'consumable';
+  return null;
+}
+
+function inferMaintenanceCategoryFromText(text: string): MaintenanceCategory {
+  const t = (text || '').toLowerCase();
+  if (/oil|fluid|coolant|brake|transmission|น้ำมัน|ของเหลว|หล่อลื่น/.test(t)) return 'fluid';
+  if (/tire|tyre|psi|ยาง|ลมยาง/.test(t)) return 'tire_psi';
+  if (/wash|clean|ล้าง/.test(t)) return 'car_wash';
+  if (/insurance|renew|tax|license|registration|inspection|ประกัน|ภาษี|ทะเบียน|ตรวจสภาพ/.test(t)) {
+    return 'renewal';
+  }
+  return 'consumable';
+}
+
+function inferMaintenanceLogCategory(
+  rawCategory: string,
+  schedule: MaintenanceSchedule | undefined,
+  title: string
+): MaintenanceCategory {
+  const mapped = mapMaintenanceCategory(rawCategory);
+  if (mapped) return mapped;
+  if (schedule?.category) return schedule.category;
+  return inferMaintenanceCategoryFromText(title || rawCategory);
+}
+
 export function mergeRemoteSheetsIntoYearData(
   current: CarHubYearData,
   sheets: Record<string, string[][]>
@@ -416,16 +459,27 @@ export function mergeRemoteSheetsIntoYearData(
 
   const remoteMaintLogs: MaintenanceLog[] = rowsToMaps(sheets.MAINTENANCE_LOGS)
     .map((m): MaintenanceLog | null => {
-      const maintenanceId = m.maintlogid || m.id;
+      const maintenanceId = m.maintlogid || m.maintenanceid || m.id;
       if (!maintenanceId) return null;
+      const existing = current.maintenanceLogs.find((l) => l.maintenanceId === maintenanceId);
+      const scheduleId = m.scheduleid || undefined;
+      const schedule = scheduleId
+        ? remoteSchedules.find((s) => s.scheduleId === scheduleId) ||
+          current.maintenanceSchedules.find((s) => s.scheduleId === scheduleId)
+        : undefined;
+      // Preserve the existing local category when merging by maintenanceId; otherwise infer
+      // the category from the schedule/title instead of blindly hardcoding 'consumable'.
+      const category: MaintenanceCategory = existing
+        ? existing.category
+        : inferMaintenanceLogCategory(m.category || '', schedule, m.title || '');
       return {
         maintenanceId,
         vehicleId: m.vehicleid || '',
-        ...(m.scheduleid ? { scheduleId: m.scheduleid } : {}),
+        ...(scheduleId ? { scheduleId } : {}),
         date: (m.date || '').slice(0, 10),
         odoKm: roundMoney(toNum(m.odokm, 0)),
         title: m.title || '',
-        category: 'consumable',
+        category,
         partsCost: roundMoney(toNum(m.partscost, 0)),
         laborCost: roundMoney(toNum(m.laborcost, 0)),
         totalCost: roundMoney(toNum(m.totalcost, 0)),
@@ -635,17 +689,19 @@ export async function syncCarHubCloud(params: {
       const sep = validGas.includes('?') ? '&' : '?';
       const sheetParam = resolvedSheetId ? `&spreadsheetId=${encodeURIComponent(resolvedSheetId)}` : '';
       const res = await fetch(`${validGas}${sep}year=${yearData.year}${sheetParam}`, { method: 'GET' });
-      if (res.ok) {
-        const json = (await res.json()) as {
-          ok?: boolean;
-          spreadsheetId?: string;
-          sheets?: Record<string, string[][]>;
-        };
-        if (json.ok && json.sheets) {
-          if (json.spreadsheetId) resolvedSheetId = json.spreadsheetId;
-          workingYearData = mergeRemoteSheetsIntoYearData(workingYearData, json.sheets);
-        }
+      if (!res.ok) {
+        throw new Error(`ดึงข้อมูลจาก Google Sheet ไม่สำเร็จ (HTTP ${res.status}) — ยกเลิกการอัปโหลดเพื่อป้องกันการเขียนทับ`);
       }
+      const json = (await res.json()) as {
+        ok?: boolean;
+        spreadsheetId?: string;
+        sheets?: Record<string, string[][]>;
+      };
+      if (!json.ok || !json.sheets) {
+        throw new Error('ดึงข้อมูลจาก Google Sheet ไม่สำเร็จ (Apps Script ตอบกลับไม่ถูกต้อง) — ยกเลิกการอัปโหลดเพื่อป้องกันการเขียนทับ');
+      }
+      if (json.spreadsheetId) resolvedSheetId = json.spreadsheetId;
+      workingYearData = mergeRemoteSheetsIntoYearData(workingYearData, json.sheets);
     } else if (resolvedSheetId) {
       const fetchedSheets: Record<string, string[][]> = {};
       const settled = await Promise.allSettled(

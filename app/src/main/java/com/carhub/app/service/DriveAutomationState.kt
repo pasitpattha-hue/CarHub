@@ -23,6 +23,8 @@ data class ActiveDriveSnapshot(
     val lastLat: Double? = null,
     val lastLng: Double? = null,
     val arrivedHomeGeofenceName: String? = null,
+    val baselineOdoKm: Double = 0.0,
+    val sessionResetId: Long = 0L,
 )
 
 data class PendingHomeOdoPrompt(
@@ -179,6 +181,26 @@ object LiveDriveBus {
     val activeDrive = MutableStateFlow(ActiveDriveSnapshot())
     val androidAutoStatus = MutableStateFlow(AndroidAutoStatus.NOT_CONNECTED)
     val pendingHomeOdoPrompt = MutableStateFlow<PendingHomeOdoPrompt?>(null)
+
+    /**
+     * Resets the in-progress drive segment so the distance recorded from now on starts at
+     * [actualOdoKm]. Used after a Home-arrival ODO confirmation while the trip is still
+     * recording (e.g. Bluetooth still connected) so the segment that was just reconciled is
+     * not counted twice when the trip finally ends. Bumping [ActiveDriveSnapshot.sessionResetId]
+     * signals the active trip recorder to drop its accumulated raw distance and restart the
+     * segment baseline at [actualOdoKm].
+     */
+    fun resetActiveSessionBaseline(actualOdoKm: Double, nowIso: String) {
+        val current = activeDrive.value
+        if (!current.isRecording) return
+        activeDrive.value = current.copy(
+            rawGpsKm = 0.0,
+            estimatedOdoKmDelta = 0.0,
+            startedAtIso = nowIso,
+            baselineOdoKm = actualOdoKm,
+            sessionResetId = current.sessionResetId + 1,
+        )
+    }
 
     /**
      * Resolves active trigger set transitions when multiple triggers (BT Stereo, Android Auto,

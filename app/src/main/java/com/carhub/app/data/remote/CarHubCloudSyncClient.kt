@@ -448,24 +448,33 @@ object CarHubCloudSyncClient {
 
             var resolvedSheetId = cleanSheetId
 
-            // Step 1: Pull remote data first so we merge without overwriting newer records from PC
-            val remoteTabs = if (cleanGasUrl.isNotBlank()) {
-                fetchTabsFromGas(cleanGasUrl, year, resolvedSheetId)?.also { (returnedId, _) ->
-                    if (returnedId.isNotBlank()) resolvedSheetId = returnedId
-                }?.second
+            // Step 1: Pull remote data first so we merge without overwriting newer records from PC.
+            // If the pull fails we MUST abort BEFORE pushing; otherwise a transient GET failure
+            // would let the subsequent POST (clearContents + setValues) wipe the remote sheet.
+            val remoteTabs: Map<String, List<List<String>>> = if (cleanGasUrl.isNotBlank()) {
+                val fetched = runCatching { fetchTabsFromGas(cleanGasUrl, year, resolvedSheetId) }.getOrNull()
+                if (fetched == null) {
+                    return@withLock CloudSyncOutcome(
+                        ok = false,
+                        message = "ดึงข้อมูลจาก Google Sheet ไม่สำเร็จ (ตรวจสอบการแชร์ชีตหรืออินเทอร์เน็ต) — ยกเลิกการอัปโหลดเพื่อป้องกันการเขียนทับข้อมูลบนคลาวด์",
+                        spreadsheetId = resolvedSheetId,
+                    )
+                }
+                if (fetched.first.isNotBlank()) resolvedSheetId = fetched.first
+                fetched.second
             } else {
-                fetchTabsFromGvizCsv(resolvedSheetId)
+                val gvizTabs = runCatching { fetchTabsFromGvizCsv(resolvedSheetId) }.getOrNull()
+                if (gvizTabs == null) {
+                    return@withLock CloudSyncOutcome(
+                        ok = false,
+                        message = "ดึงข้อมูลจาก Google Sheet ไม่สำเร็จ (ตรวจสอบสิทธิ์การแชร์ชีตหรืออินเทอร์เน็ต)",
+                        spreadsheetId = resolvedSheetId,
+                    )
+                }
+                gvizTabs
             }
 
-            if (remoteTabs != null) {
-                mergeRemoteTabsIntoRoom(dao, year, remoteTabs)
-            } else if (cleanGasUrl.isBlank()) {
-                return@withLock CloudSyncOutcome(
-                    ok = false,
-                    message = "ดึงข้อมูลจาก Google Sheet ไม่สำเร็จ (ตรวจสอบสิทธิ์การแชร์ชีตหรืออินเทอร์เน็ต)",
-                    spreadsheetId = resolvedSheetId,
-                )
-            }
+            mergeRemoteTabsIntoRoom(dao, year, remoteTabs)
 
             // Step 2: Push merged 12-tab state to GAS if configured
             if (cleanGasUrl.isNotBlank()) {
@@ -507,18 +516,10 @@ object CarHubCloudSyncClient {
         val gasUrl = CarHubAutomationPrefs.getGasUrl(context)
         if (!isValidGasUrl(gasUrl)) return
         withContext(Dispatchers.IO) {
+            // Always pull & merge before pushing so background auto-sync never clobbers newer
+            // remote data with a push-only overwrite.
             runCatching {
-                syncMutex.withLock {
-                    val sheetId = extractSpreadsheetId(CarHubAutomationPrefs.getSpreadsheetId(context))
-                    val res = pushToGasInternal(gasUrl, dao, year, sheetId)
-                    if (res.ok) {
-                        if (res.spreadsheetId.isNotBlank()) {
-                            CarHubAutomationPrefs.setSpreadsheetId(context, res.spreadsheetId)
-                        }
-                        val timeStr = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"))
-                        CarHubAutomationPrefs.setLastCloudSyncTime(context, "${LocalDate.now()} $timeStr")
-                    }
-                }
+                syncBidirectional(context = context, dao = dao, year = year)
             }
         }
     }
@@ -711,7 +712,15 @@ object CarHubCloudSyncClient {
             val id = m["vehicleid"]?.ifBlank { null } ?: m["id"]?.ifBlank { null } ?: return@mapNotNull null
             val existing = localVehiclesById[id]
             val remoteUpdated = m["updatedat"].orEmpty()
-            if (existing != null && remoteUpdated.isNotBlank() && existing.updatedAt > remoteUpdated) {
+            val remoteOdo = m["currentodokm"]?.toDoubleOrNull() ?: 0.0
+            val remoteConfirmedOdo = m["lastconfirmedodokm"]?.toDoubleOrNull() ?: 0.0
+            // Monotonic progress exception: even with no remote updatedAt, accept a vehicle row
+            // when it carries a strictly higher odometer than what we already have locally.
+            val hasMonotonicProgress = existing != null && (
+                remoteOdo > existing.currentOdoKm + 0.001 ||
+                    remoteConfirmedOdo > existing.lastConfirmedOdoKm + 0.001
+                )
+            if (shouldKeepLocal(existing?.updatedAt, remoteUpdated, hasMonotonicProgress)) {
                 return@mapNotNull null
             }
             val modeRaw = (m["powertrain"] ?: m["fuelmode"]).orEmpty().uppercase()
@@ -726,8 +735,8 @@ object CarHubCloudSyncClient {
                 id = id,
                 year = m["year"]?.toIntOrNull()?.takeIf { it >= 2020 } ?: year,
                 name = m["name"]?.ifBlank { existing?.name ?: "รถยนต์" } ?: "รถยนต์",
-                plateNumber = m["platenumber"] ?: existing?.plateNumber.orEmpty(),
-                makeModel = m["makemodel"] ?: existing?.makeModel.orEmpty(),
+                plateNumber = m["platenumber"]?.ifBlank { existing?.plateNumber.orEmpty() } ?: existing?.plateNumber.orEmpty(),
+                makeModel = m["makemodel"]?.ifBlank { existing?.makeModel.orEmpty() } ?: existing?.makeModel.orEmpty(),
                 fuelMode = fuelMode,
                 currentOdoKm = roundMoney(maxOf(currentOdo, existing?.currentOdoKm ?: 0.0)),
                 lastConfirmedOdoKm = roundMoney(maxOf(confirmedOdo, existing?.lastConfirmedOdoKm ?: 0.0)),
@@ -751,7 +760,7 @@ object CarHubCloudSyncClient {
             val id = m["fuellogid"]?.ifBlank { null } ?: m["id"]?.ifBlank { null } ?: return@mapNotNull null
             val existing = localFuelById[id]
             val remoteUpdated = m["updatedat"].orEmpty()
-            if (existing != null && remoteUpdated.isNotBlank() && existing.updatedAt > remoteUpdated) return@mapNotNull null
+            if (shouldKeepLocal(existing?.updatedAt, remoteUpdated)) return@mapNotNull null
             val liters = m["liters"]?.toDoubleOrNull() ?: 0.0
             val kwh = m["energykwh"]?.toDoubleOrNull() ?: 0.0
             val units = if (kwh > 0.0) kwh else (if (liters > 0.0) liters else (m["litersorkwh"]?.toDoubleOrNull() ?: 0.0))
@@ -783,7 +792,13 @@ object CarHubCloudSyncClient {
             val id = m["tripid"]?.ifBlank { null } ?: m["id"]?.ifBlank { null } ?: return@mapNotNull null
             val existing = localTripsById[id]
             val remoteUpdated = m["updatedat"].orEmpty()
-            if (existing != null && remoteUpdated.isNotBlank() && existing.updatedAt > remoteUpdated) return@mapNotNull null
+            val remoteReconciled = parseBool(m["reconciled"] ?: m["isreconciled"], false)
+            // Monotonic progress exception: a remote trip reconciled by another device should win
+            // even when the remote row has no updatedAt timestamp.
+            val hasMonotonicProgress = existing != null && remoteReconciled && !existing.isReconciled
+            if (shouldKeepLocal(existing?.updatedAt, remoteUpdated, hasMonotonicProgress)) {
+                return@mapNotNull null
+            }
             val trigStr = m["triggersource"].orEmpty().lowercase()
             val trig = when (trigStr) {
                 "bt_stereo" -> TriggerSource.BT_STEREO
@@ -805,7 +820,7 @@ object CarHubCloudSyncClient {
                 checkpointStart = roundMoney((m["checkpointstartodo"] ?: m["checkpointstart"])?.toDoubleOrNull() ?: 0.0),
                 checkpointEnd = roundMoney((m["checkpointendodo"] ?: m["checkpointend"])?.toDoubleOrNull() ?: 0.0),
                 triggerSource = trig,
-                isReconciled = parseBool(m["reconciled"] ?: m["isreconciled"], false),
+                isReconciled = remoteReconciled,
                 isUnloggedBucket = trig == TriggerSource.UNLOGGED_BUCKET,
                 note = m["notes"] ?: m["note"].orEmpty(),
                 updatedAt = remoteUpdated.ifBlank { existing?.updatedAt ?: nowIso },
@@ -819,14 +834,12 @@ object CarHubCloudSyncClient {
             val id = m["scheduleid"]?.ifBlank { null } ?: m["id"]?.ifBlank { null } ?: return@mapNotNull null
             val existing = localSchedById[id]
             val remoteUpdated = m["updatedat"].orEmpty()
-            if (existing != null && remoteUpdated.isNotBlank() && existing.updatedAt > remoteUpdated) return@mapNotNull null
-            val itemKey = m["category"]?.ifBlank { existing?.itemKey ?: "engine_oil" } ?: "engine_oil"
-            val cat = existing?.category ?: when {
-                itemKey in setOf("insurance", "prb", "road_tax", "tro_inspection", "drivers_license", "car_loan") -> MaintenanceCategory.RENEWAL
-                itemKey in setOf("tire_pressure", "car_wash") -> MaintenanceCategory.CARE
-                itemKey.contains("oil") || itemKey.contains("fluid") || itemKey.contains("coolant") -> MaintenanceCategory.FLUID
-                else -> MaintenanceCategory.CONSUMABLE
-            }
+            if (shouldKeepLocal(existing?.updatedAt, remoteUpdated)) return@mapNotNull null
+            val (itemKey, cat) = resolveMaintenanceIdentity(
+                rawCategory = m["category"],
+                existingItemKey = existing?.itemKey,
+                existingCategory = existing?.category,
+            )
             val title = m["title"].orEmpty().ifBlank { existing?.title ?: itemKey }
             MaintenanceScheduleEntity(
                 id = id,
@@ -855,14 +868,18 @@ object CarHubCloudSyncClient {
             val id = m["maintlogid"]?.ifBlank { null } ?: m["id"]?.ifBlank { null } ?: return@mapNotNull null
             val existing = localMaintById[id]
             val remoteUpdated = m["updatedat"].orEmpty()
-            if (existing != null && remoteUpdated.isNotBlank() && existing.updatedAt > remoteUpdated) return@mapNotNull null
-            val itemKey = m["category"].orEmpty()
+            if (shouldKeepLocal(existing?.updatedAt, remoteUpdated)) return@mapNotNull null
+            val (itemKey, resolvedCategory) = resolveMaintenanceIdentity(
+                rawCategory = m["category"],
+                existingItemKey = existing?.itemKey,
+                existingCategory = existing?.category,
+            )
             MaintenanceLogEntity(
                 id = id,
                 vehicleId = m["vehicleid"].orEmpty(),
                 scheduleId = m["scheduleid"]?.ifBlank { null },
                 year = year,
-                category = existing?.category ?: MaintenanceCategory.CONSUMABLE,
+                category = resolvedCategory,
                 itemKey = itemKey,
                 title = m["title"].orEmpty(),
                 date = m["date"].orEmpty(),
@@ -886,7 +903,7 @@ object CarHubCloudSyncClient {
             val id = m["parkingid"]?.ifBlank { null } ?: m["id"]?.ifBlank { null } ?: return@forEach
             val existing = localParkingById[id]
             val remoteUpdated = m["updatedat"].orEmpty()
-            if (existing != null && remoteUpdated.isNotBlank() && existing.updatedAt > remoteUpdated) return@forEach
+            if (shouldKeepLocal(existing?.updatedAt, remoteUpdated)) return@forEach
             dao.upsertParkingLog(
                 ParkingLogEntity(
                     id = id,
@@ -912,7 +929,7 @@ object CarHubCloudSyncClient {
             val id = m["tollid"]?.ifBlank { null } ?: m["id"]?.ifBlank { null } ?: return@mapNotNull null
             val existing = localTollsById[id]
             val remoteUpdated = m["updatedat"].orEmpty()
-            if (existing != null && remoteUpdated.isNotBlank() && existing.updatedAt > remoteUpdated) return@mapNotNull null
+            if (shouldKeepLocal(existing?.updatedAt, remoteUpdated)) return@mapNotNull null
             val catRaw = m["category"].orEmpty().uppercase()
             val cat = TollOtherCategory.entries.firstOrNull { it.name == catRaw } ?: TollOtherCategory.OTHER
             TollsOtherEntity(
@@ -936,7 +953,7 @@ object CarHubCloudSyncClient {
             val id = m["docid"]?.ifBlank { null } ?: m["id"]?.ifBlank { null } ?: return@mapNotNull null
             val existing = localDocsById[id]
             val remoteUpdated = m["updatedat"].orEmpty()
-            if (existing != null && remoteUpdated.isNotBlank() && existing.updatedAt > remoteUpdated) return@mapNotNull null
+            if (shouldKeepLocal(existing?.updatedAt, remoteUpdated)) return@mapNotNull null
             val dtRaw = m["doctype"].orEmpty().uppercase()
             val docType = EmergencyDocType.entries.firstOrNull { it.name == dtRaw } ?: EmergencyDocType.OTHER
             EmergencyDocEntity(
@@ -961,7 +978,7 @@ object CarHubCloudSyncClient {
             val id = m["geofenceid"]?.ifBlank { null } ?: m["id"]?.ifBlank { null } ?: return@mapNotNull null
             val existing = localGeoById[id]
             val remoteUpdated = m["updatedat"].orEmpty()
-            if (existing != null && remoteUpdated.isNotBlank() && existing.updatedAt > remoteUpdated) return@mapNotNull null
+            if (shouldKeepLocal(existing?.updatedAt, remoteUpdated)) return@mapNotNull null
             val kindRaw = (m["kind"] ?: m["labeltype"]).orEmpty().uppercase()
             val labelType = GeofenceLabelType.entries.firstOrNull { it.name == kindRaw } ?: GeofenceLabelType.CUSTOM
             GeofenceEntity(
@@ -1071,5 +1088,69 @@ object CarHubCloudSyncClient {
             "false", "0", "no" -> false
             else -> fallback
         }
+    }
+
+    /**
+     * Decides whether an existing local row should be kept (skip the remote row).
+     * - No local row -> never skip (merge remote in).
+     * - Remote has an updatedAt -> skip when local is strictly newer.
+     * - Remote has NO updatedAt -> keep local, unless the remote carries a monotonic-progress
+     *   signal (e.g. higher vehicle ODO or a newly reconciled trip).
+     */
+    private fun shouldKeepLocal(
+        existingUpdatedAt: String?,
+        remoteUpdated: String,
+        remoteHasProgress: Boolean = false,
+    ): Boolean {
+        if (existingUpdatedAt == null) return false
+        if (remoteUpdated.isBlank()) return !remoteHasProgress
+        return existingUpdatedAt > remoteUpdated
+    }
+
+    private fun maintenanceCategoryFromName(raw: String): MaintenanceCategory? {
+        val key = raw.trim().lowercase()
+        return when (key) {
+            "fluid" -> MaintenanceCategory.FLUID
+            "consumable" -> MaintenanceCategory.CONSUMABLE
+            "care", "tire_psi", "tire_pressure", "car_wash" -> MaintenanceCategory.CARE
+            "renewal" -> MaintenanceCategory.RENEWAL
+            else -> MaintenanceCategory.entries.firstOrNull { it.name.equals(raw.trim(), ignoreCase = true) }
+        }
+    }
+
+    private fun inferMaintenanceCategory(itemKey: String): MaintenanceCategory {
+        val key = itemKey.trim().lowercase()
+        return when {
+            key in setOf(
+                "insurance", "prb", "road_tax", "tro_inspection", "drivers_license", "car_loan", "renewal",
+            ) -> MaintenanceCategory.RENEWAL
+            key in setOf("tire_pressure", "tire_psi", "car_wash", "care") -> MaintenanceCategory.CARE
+            key.contains("oil") || key.contains("fluid") || key.contains("coolant") -> MaintenanceCategory.FLUID
+            else -> MaintenanceCategory.CONSUMABLE
+        }
+    }
+
+    /**
+     * Safely restores (itemKey, category) for MaintenanceSchedule/MaintenanceLog rows.
+     * When the remote "category" column holds a valid enum name / mapped category we preserve
+     * the real itemKey and apply the category; otherwise it is treated as an itemKey and the
+     * category is inferred from the key mapping.
+     */
+    private fun resolveMaintenanceIdentity(
+        rawCategory: String?,
+        existingItemKey: String?,
+        existingCategory: MaintenanceCategory?,
+    ): Pair<String, MaintenanceCategory> {
+        val raw = rawCategory?.trim().orEmpty()
+        if (raw.isBlank()) {
+            val key = existingItemKey?.trim().orEmpty().ifBlank { "engine_oil" }
+            return key to (existingCategory ?: inferMaintenanceCategory(key))
+        }
+        val mappedCategory = maintenanceCategoryFromName(raw)
+        if (mappedCategory != null) {
+            val key = existingItemKey?.trim().orEmpty().ifBlank { raw.lowercase() }
+            return key to mappedCategory
+        }
+        return raw to (existingCategory ?: inferMaintenanceCategory(raw))
     }
 }
