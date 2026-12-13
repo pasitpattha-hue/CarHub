@@ -1,7 +1,8 @@
-const { app, BrowserWindow, Menu, Tray, nativeImage, shell } = require('electron');
+const { app, BrowserWindow, Menu, Tray, ipcMain, nativeImage, shell } = require('electron');
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
+const crypto = require('node:crypto');
 
 const STATIC_PORT = 4185;
 const MASTER_SHEET_URL = 'https://docs.google.com/spreadsheets/d/YOUR_CARHUB_SPREADSHEET_ID/edit';
@@ -27,7 +28,9 @@ const MIME_TYPES = {
 let mainWindow = null;
 let tray = null;
 let staticServer = null;
+let activeServerPort = STATIC_PORT;
 let isQuitting = false;
+const pendingOAuthFlows = new Map();
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
@@ -69,6 +72,7 @@ function loadLocalRuntimeConfig() {
             spreadsheetId: typeof raw.spreadsheetId === 'string' ? raw.spreadsheetId.trim() : '',
             gasUrl: typeof raw.gasUrl === 'string' ? raw.gasUrl.trim() : '',
             geminiApiKey: typeof raw.geminiApiKey === 'string' ? raw.geminiApiKey.trim() : '',
+            googleClientId: typeof raw.googleClientId === 'string' ? raw.googleClientId.trim() : '',
             activeYear: typeof raw.activeYear === 'number' ? raw.activeYear : undefined,
           };
         }
@@ -88,18 +92,65 @@ function getMasterSheetUrl() {
   return MASTER_SHEET_URL;
 }
 
+function renderOAuthCallbackHtml() {
+  return `<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <title>CarHub Google Sign-In</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; background: #0b1120; color: #e2e8f0; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; }
+    .card { background: #1e293b; border: 1px solid #334155; border-radius: 16px; padding: 28px 32px; max-width: 440px; text-align: center; box-shadow: 0 20px 50px rgba(0,0,0,.4); }
+    h1 { font-size: 18px; margin: 0 0 10px; color: #38bdf8; }
+    p { font-size: 14px; line-height: 1.5; color: #cbd5e1; margin: 0; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1 id="title">กำลังยืนยันตัวตนกับ CarHub...</h1>
+    <p id="msg">โปรดรอสักครู่ ระบบกำลังส่งสิทธิ์กลับไปยังโปรแกรม CarHub</p>
+  </div>
+  <script>
+    (function () {
+      var hashParams = new URLSearchParams(window.location.hash ? window.location.hash.slice(1) : '');
+      var queryParams = new URLSearchParams(window.location.search || '');
+      var payload = {
+        accessToken: hashParams.get('access_token') || '',
+        expiresIn: Number(hashParams.get('expires_in') || 3600),
+        state: hashParams.get('state') || queryParams.get('state') || '',
+        error: hashParams.get('error') || queryParams.get('error') || '',
+        errorDescription: hashParams.get('error_description') || queryParams.get('error_description') || ''
+      };
+      fetch('/oauth2callback-finish', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      }).then(function () {
+        var titleEl = document.getElementById('title');
+        var msgEl = document.getElementById('msg');
+        if (payload.error) {
+          titleEl.textContent = 'การเข้าสู่ระบบไม่สำเร็จ';
+          msgEl.textContent = payload.errorDescription || payload.error;
+        } else {
+          titleEl.textContent = 'เข้าสู่ระบบ Gmail สำเร็จแล้ว!';
+          msgEl.textContent = 'สามารถปิดแท็บเบราว์เซอร์นี้ แล้วกลับไปใช้งานโปรแกรม CarHub ได้ทันทีครับ';
+        }
+      }).catch(function () {
+        document.getElementById('title').textContent = 'เกิดข้อผิดพลาดในการเชื่อมต่อ CarHub';
+        document.getElementById('msg').textContent = 'กรุณาปิดหน้านี้แล้วลองเข้าสู่ระบบใหม่อีกครั้งในโปรแกรม CarHub';
+      });
+    })();
+  </script>
+</body>
+</html>`;
+}
+
 function startStaticServer(distDir) {
   return new Promise((resolve, reject) => {
     const resolvedDistDir = path.resolve(distDir);
     const indexHtmlPath = path.join(resolvedDistDir, 'index.html');
 
     const server = http.createServer((req, res) => {
-      if (req.method !== 'GET' && req.method !== 'HEAD') {
-        res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
-        res.end('Method Not Allowed');
-        return;
-      }
-
       let pathname = '/';
       try {
         const reqUrl = new URL(req.url || '/', 'http://127.0.0.1');
@@ -107,6 +158,61 @@ function startStaticServer(distDir) {
       } catch {
         res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
         res.end('Bad Request');
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/oauth2callback-finish') {
+        let rawBody = '';
+        let aborted = false;
+        req.on('data', (chunk) => {
+          rawBody += chunk;
+          if (rawBody.length > 16384) {
+            aborted = true;
+            res.writeHead(413, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false }));
+            req.destroy();
+          }
+        });
+        req.on('end', () => {
+          if (aborted) return;
+          try {
+            const parsed = JSON.parse(rawBody || '{}');
+            const state = typeof parsed.state === 'string' ? parsed.state : '';
+            const pending = pendingOAuthFlows.get(state);
+            if (pending) {
+              clearTimeout(pending.timer);
+              pendingOAuthFlows.delete(state);
+              if (parsed.error) {
+                pending.reject(new Error(parsed.errorDescription || parsed.error));
+              } else if (typeof parsed.accessToken === 'string' && parsed.accessToken) {
+                pending.resolve({
+                  accessToken: parsed.accessToken,
+                  expiresIn: typeof parsed.expiresIn === 'number' && parsed.expiresIn > 0 ? parsed.expiresIn : 3600,
+                });
+              } else {
+                pending.reject(new Error('Google did not return an access token'));
+              }
+              showMainWindow();
+            }
+          } catch {
+            // ignore malformed payload
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+          res.end(JSON.stringify({ ok: true }));
+        });
+        return;
+      }
+
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Method Not Allowed');
+        return;
+      }
+
+      if (pathname === '/oauth2callback') {
+        const html = renderOAuthCallbackHtml();
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(req.method === 'HEAD' ? undefined : html);
         return;
       }
 
@@ -312,6 +418,38 @@ if (gotSingleInstanceLock) {
     const distDir = getAssetPath('dist');
     const { server: startedStatic, port } = await startStaticServer(distDir);
     staticServer = startedStatic;
+    activeServerPort = port;
+
+    ipcMain.handle('carhub:google-oauth', async (_event, payload) => {
+      const clientId = payload && typeof payload.clientId === 'string' ? payload.clientId.trim() : '';
+      const scopes = payload && typeof payload.scopes === 'string' ? payload.scopes.trim() : '';
+      if (!clientId || !scopes) {
+        throw new Error('กรุณาระบุ Google OAuth Client ID ก่อนเข้าสู่ระบบ');
+      }
+      const state = crypto.randomBytes(16).toString('hex');
+      const redirectUri = `http://127.0.0.1:${activeServerPort}/oauth2callback`;
+      const authUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+      authUrl.searchParams.set('client_id', clientId);
+      authUrl.searchParams.set('redirect_uri', redirectUri);
+      authUrl.searchParams.set('response_type', 'token');
+      authUrl.searchParams.set('scope', scopes);
+      authUrl.searchParams.set('include_granted_scopes', 'true');
+      authUrl.searchParams.set('prompt', 'select_account');
+      authUrl.searchParams.set('state', state);
+
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          pendingOAuthFlows.delete(state);
+          reject(new Error('หมดเวลาการเข้าสู่ระบบ Gmail (180 วินาที) กรุณาลองใหม่'));
+        }, 180000);
+        pendingOAuthFlows.set(state, { resolve, reject, timer });
+        shell.openExternal(authUrl.toString()).catch((err) => {
+          clearTimeout(timer);
+          pendingOAuthFlows.delete(state);
+          reject(err);
+        });
+      });
+    });
 
     createTray();
     createWindow(`http://127.0.0.1:${port}`);

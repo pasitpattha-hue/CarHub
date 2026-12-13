@@ -41,6 +41,15 @@ import {
   syncCarHubCloud,
 } from './services/carhubCloudSync';
 import { setCarHubGeminiApiKey } from './services/carhubGeminiService';
+import {
+  getActiveGoogleAccessToken,
+  getStoredGoogleAuthState,
+  getStoredGoogleClientId,
+  setStoredGoogleClientId,
+  signInWithGoogleDrive,
+  signOutGoogleDrive,
+  type GoogleDriveAuthState,
+} from './services/googleDriveAuth';
 import type {
   CarHubDataset,
   CarHubYearData,
@@ -84,6 +93,8 @@ export function App() {
   const [lastSyncLabel, setLastSyncLabel] = useState<string>(
     () => localStorage.getItem(STORAGE_KEYS.lastSync) || 'พร้อมซิงค์ข้อมูล'
   );
+  const [googleAuth, setGoogleAuth] = useState<GoogleDriveAuthState>(() => getStoredGoogleAuthState());
+  const [isGoogleAuthBusy, setIsGoogleAuthBusy] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     return localStorage.getItem('money-expense-theme') === 'dark' ? 'dark' : 'light';
@@ -136,13 +147,19 @@ export function App() {
           spreadsheetId?: string;
           gasUrl?: string;
           geminiApiKey?: string;
+          googleClientId?: string;
         };
         if (cancelled) return;
         const localId = typeof cfg.spreadsheetId === 'string' ? cfg.spreadsheetId.trim() : '';
         const localGas = typeof cfg.gasUrl === 'string' ? cfg.gasUrl.trim() : '';
         const localGemini = typeof cfg.geminiApiKey === 'string' ? cfg.geminiApiKey.trim() : '';
+        const localClientId = typeof cfg.googleClientId === 'string' ? cfg.googleClientId.trim() : '';
         if (localGemini) {
           setCarHubGeminiApiKey(localGemini);
+        }
+        if (localClientId && !getStoredGoogleClientId()) {
+          setStoredGoogleClientId(localClientId);
+          setGoogleAuth(getStoredGoogleAuthState());
         }
         if (localId && isValidSpreadsheetId(localId)) {
           setSpreadsheetId(localId);
@@ -155,8 +172,9 @@ export function App() {
           setGasUrl(localGas);
           localStorage.setItem(STORAGE_KEYS.gasUrl, localGas);
         }
-        if ((localId && localId !== DEFAULT_SPREADSHEET_ID) || isValidGasUrl(localGas)) {
-          void handleSync(localId || undefined, localGas || undefined);
+        const activeToken = getActiveGoogleAccessToken();
+        if (activeToken || (localId && localId !== DEFAULT_SPREADSHEET_ID) || isValidGasUrl(localGas)) {
+          void handleSync(localId || undefined, localGas || undefined, false, undefined, activeToken || undefined);
         }
       } catch {
         // ignore when running Vite dev without Electron local config endpoint
@@ -217,13 +235,15 @@ export function App() {
       overrideSheetId?: string,
       overrideGasUrl?: string,
       pushOnly = false,
-      overrideYearData?: CarHubYearData
+      overrideYearData?: CarHubYearData,
+      overrideAccessToken?: string
     ) => {
       const targetSheet = overrideSheetId ?? spreadsheetId;
       const targetGas = overrideGasUrl ?? gasUrl;
-      if (!isValidSpreadsheetId(targetSheet) && !isValidGasUrl(targetGas)) {
+      const targetToken = overrideAccessToken ?? getActiveGoogleAccessToken() ?? undefined;
+      if (!targetToken && !isValidSpreadsheetId(targetSheet) && !isValidGasUrl(targetGas)) {
         if (!pushOnly) {
-          showToast('กรุณาวาง Apps Script URL หรือ Spreadsheet ID ในตั้งค่าเพื่อซิงค์กับมือถือ', 'info');
+          showToast('กรุณาเข้าสู่ระบบ Gmail หรือวาง Apps Script URL / Spreadsheet ID ในตั้งค่าเพื่อซิงค์กับมือถือ', 'info');
           setIsSettingsOpen(true);
         }
         return;
@@ -236,11 +256,16 @@ export function App() {
           spreadsheetId: targetSheet,
           gasUrl: targetGas,
           pushOnly,
+          accessToken: targetToken,
         });
         if (res.ok) {
           if (res.spreadsheetId && res.spreadsheetId !== targetSheet) {
             setSpreadsheetId(res.spreadsheetId);
             localStorage.setItem(STORAGE_KEYS.sheetId, res.spreadsheetId);
+          }
+          if (res.discoveredGasUrl && isValidGasUrl(res.discoveredGasUrl) && !isValidGasUrl(targetGas)) {
+            setGasUrl(res.discoveredGasUrl);
+            localStorage.setItem(STORAGE_KEYS.gasUrl, res.discoveredGasUrl);
           }
           if (!pushOnly) {
             setDataset((prev) => ({
@@ -264,6 +289,7 @@ export function App() {
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
+        setGoogleAuth(getStoredGoogleAuthState());
         if (!pushOnly) {
           showToast(`ซิงค์ไม่สำเร็จ (${msg}) — ใช้ข้อมูลในเครื่องต่อได้`, 'error');
         }
@@ -273,6 +299,36 @@ export function App() {
     },
     [spreadsheetId, gasUrl, currentYearData, showToast]
   );
+
+  const handleGoogleSignIn = useCallback(
+    async (clientIdInput?: string) => {
+      setIsGoogleAuthBusy(true);
+      try {
+        const nextAuth = await signInWithGoogleDrive(clientIdInput);
+        setGoogleAuth(nextAuth);
+        if (nextAuth.accessToken) {
+          await handleSync(undefined, undefined, false, undefined, nextAuth.accessToken);
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        showToast(msg, 'error');
+      } finally {
+        setIsGoogleAuthBusy(false);
+      }
+    },
+    [handleSync, showToast]
+  );
+
+  const handleGoogleSignOut = useCallback(async () => {
+    setIsGoogleAuthBusy(true);
+    try {
+      const nextAuth = await signOutGoogleDrive();
+      setGoogleAuth(nextAuth);
+      showToast('ออกจากระบบบัญชี Gmail แล้ว (ยังใช้ Apps Script URL แบบเดิมได้)', 'info');
+    } finally {
+      setIsGoogleAuthBusy(false);
+    }
+  }, [showToast]);
 
   const handleAddFuelLog = (log: FuelLog) => {
     mutateActiveYear((yr) => ({
@@ -561,7 +617,9 @@ export function App() {
     (d) => d.vehicleId === activeVehicle.vehicleId && d.status === 'active'
   ).length;
 
-  const isCloudConfigured = isValidGasUrl(gasUrl) || isValidSpreadsheetId(spreadsheetId);
+  const isCloudConfigured = Boolean(
+    googleAuth.isSignedIn || isValidGasUrl(gasUrl) || isValidSpreadsheetId(spreadsheetId)
+  );
   const navItems: Array<{
     id: WorkspaceView;
     label: string;
@@ -949,6 +1007,9 @@ export function App() {
         dataset={dataset}
         yearData={currentYearData}
         availableYears={availableYears}
+        googleAuth={googleAuth}
+        isGoogleAuthBusy={isGoogleAuthBusy}
+        isSyncing={isSyncing}
         onClose={() => setIsSettingsOpen(false)}
         onSave={(newId, newGas) => {
           setSpreadsheetId(newId);
@@ -958,6 +1019,9 @@ export function App() {
           setIsSettingsOpen(false);
           void handleSync(newId, newGas);
         }}
+        onGoogleSignIn={(clientIdInput) => void handleGoogleSignIn(clientIdInput)}
+        onGoogleSyncNow={() => void handleSync()}
+        onGoogleSignOut={() => void handleGoogleSignOut()}
         onSwitchYear={(yr) => setDataset((prev) => switchActiveYear(prev, yr))}
         onTriggerRollover={handleRollover}
         onResetDemoData={() => {

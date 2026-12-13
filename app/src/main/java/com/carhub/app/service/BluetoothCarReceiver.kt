@@ -11,8 +11,8 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.content.IntentCompat
 import com.carhub.app.data.local.CarHubDatabase
-import com.carhub.app.data.local.SeedFixtures
 import com.carhub.app.data.local.VehicleEntity
+import com.carhub.app.data.model.ObdConnectionType
 import com.carhub.app.data.model.TriggerSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -22,32 +22,63 @@ import java.time.LocalDate
 class BluetoothCarReceiver : BroadcastReceiver() {
 
     companion object {
+        private val PLACEHOLDER_MACS = setOf(
+            "00:11:22:33:44:55",
+            "00:1D:A5:00:00:01",
+            "00:1D:A5:00:00:02",
+        )
+        private val PLACEHOLDER_BT_NAMES = setOf(
+            "car-stereo-demo",
+            "ev-infotainment-demo",
+            "honda hft (demo)",
+        )
+
+        fun isRealBoundBluetooth(btMac: String, btName: String): Boolean {
+            val cleanMac = btMac.trim().uppercase()
+            val cleanName = btName.trim().lowercase()
+            val hasRealMac = cleanMac.isNotBlank() && cleanMac !in PLACEHOLDER_MACS
+            val hasRealName = cleanName.isNotBlank() && cleanName !in PLACEHOLDER_BT_NAMES
+            return hasRealMac || hasRealName
+        }
+
         internal fun matchVehicleForBluetoothDevice(
             vehicles: List<VehicleEntity>,
             deviceAddress: String,
             deviceName: String,
-            isCarAudioClass: Boolean,
+            @Suppress("UNUSED_PARAMETER") isCarAudioClass: Boolean = false,
         ): Pair<VehicleEntity, TriggerSource>? {
             if (vehicles.isEmpty()) return null
+            val cleanAddress = deviceAddress.trim()
+            val cleanName = deviceName.trim()
 
-            val explicitMatch = vehicles.firstOrNull { v ->
-                (v.btStereoMac.isNotBlank() && v.btStereoMac.equals(deviceAddress, ignoreCase = true)) ||
-                    (v.btStereoName.isNotBlank() && deviceName.isNotBlank() && deviceName.contains(v.btStereoName, ignoreCase = true)) ||
-                    (v.obdAddress.isNotBlank() && v.obdAddress.equals(deviceAddress, ignoreCase = true))
-            }
-            if (explicitMatch != null) {
-                val trigger = if (explicitMatch.obdAddress.isNotBlank() && explicitMatch.obdAddress.equals(deviceAddress, ignoreCase = true)) {
-                    TriggerSource.OBD_AUTO
-                } else {
-                    TriggerSource.BT_STEREO
+            // Strict whitelist matching ONLY: never auto-start for unselected earbuds, speakers, or other cars.
+            for (v in vehicles) {
+                val boundMac = v.btStereoMac.trim()
+                val boundName = v.btStereoName.trim()
+                val hasRealMac = boundMac.isNotBlank() && boundMac.uppercase() !in PLACEHOLDER_MACS
+                val hasRealName = boundName.isNotBlank() && boundName.lowercase() !in PLACEHOLDER_BT_NAMES
+
+                if (hasRealMac) {
+                    if (cleanAddress.isNotBlank() && boundMac.equals(cleanAddress, ignoreCase = true)) {
+                        return v to TriggerSource.BT_STEREO
+                    }
+                } else if (hasRealName) {
+                    if (cleanName.isNotBlank() && cleanName.equals(boundName, ignoreCase = true)) {
+                        return v to TriggerSource.BT_STEREO
+                    }
                 }
-                return explicitMatch to trigger
-            }
 
-            val primary = vehicles.firstOrNull { it.isPrimary } ?: vehicles.firstOrNull() ?: return null
-            val hasUnboundOrDemoBt = primary.btStereoMac.isBlank() || SeedFixtures.isDemoId(primary.id) || primary.btStereoMac == "00:11:22:33:44:55"
-            if (isCarAudioClass && hasUnboundOrDemoBt) {
-                return primary to TriggerSource.BT_STEREO
+                val boundObd = v.obdAddress.trim()
+                val isBluetoothObd = v.obdConnectionType != ObdConnectionType.MOCK &&
+                    v.obdConnectionType != ObdConnectionType.WIFI_TCP
+                if (isBluetoothObd &&
+                    boundObd.isNotBlank() &&
+                    boundObd.uppercase() !in PLACEHOLDER_MACS &&
+                    cleanAddress.isNotBlank() &&
+                    boundObd.equals(cleanAddress, ignoreCase = true)
+                ) {
+                    return v to TriggerSource.OBD_AUTO
+                }
             }
             return null
         }

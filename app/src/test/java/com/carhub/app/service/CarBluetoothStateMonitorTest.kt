@@ -49,6 +49,15 @@ class CarBluetoothStateMonitorTest {
             vehicles = listOf(sampleVehicle),
         )
         assertNull(disconnected)
+
+        val unboundVehicle = sampleVehicle.copy(btStereoName = "", btStereoMac = "")
+        val randomAudioWhenUnbound = CarBluetoothStateMonitor.findConnectedVehicle(
+            snapshots = listOf(
+                BondedBluetoothSnapshot("AA:BB:CC:11:22:33", "JBL Flip 6", isConnected = true, isCarAudioClass = true),
+            ),
+            vehicles = listOf(unboundVehicle),
+        )
+        assertNull(randomAudioWhenUnbound)
     }
 
     @Test

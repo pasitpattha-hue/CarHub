@@ -177,6 +177,13 @@ object CarHubAutomationPrefs {
     const val KEY_DELETED_ENTITY_IDS = "deleted_entity_ids"
     const val KEY_LAST_SYNCED_ENTITY_IDS = "last_synced_entity_ids"
 
+    // Google Sign-In (Gmail OAuth + Google Drive/Sheets direct sync)
+    const val KEY_GOOGLE_SIGNED_IN = "google_auth_signed_in"
+    const val KEY_GOOGLE_ACCOUNT_EMAIL = "google_auth_email"
+    const val KEY_GOOGLE_ACCOUNT_NAME = "google_auth_name"
+    const val KEY_GOOGLE_ACCESS_TOKEN = "google_auth_access_token"
+    const val KEY_GOOGLE_TOKEN_EXPIRES_AT = "google_auth_token_expires_at"
+
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
@@ -337,6 +344,47 @@ object CarHubAutomationPrefs {
         } else {
             prefs(context).edit().putString(KEY_ACTIVE_TRIP_CHECKPOINT_JSON, checkpoint.toJsonString()).apply()
         }
+    }
+
+    fun isGoogleSignedIn(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_GOOGLE_SIGNED_IN, false)
+
+    fun getGoogleAccountEmail(context: Context): String =
+        prefs(context).getString(KEY_GOOGLE_ACCOUNT_EMAIL, "").orEmpty()
+
+    fun getGoogleAccountName(context: Context): String =
+        prefs(context).getString(KEY_GOOGLE_ACCOUNT_NAME, "").orEmpty()
+
+    fun getGoogleAccessToken(context: Context): String =
+        prefs(context).getString(KEY_GOOGLE_ACCESS_TOKEN, "").orEmpty()
+
+    fun getGoogleTokenExpiresAt(context: Context): Long =
+        prefs(context).getLong(KEY_GOOGLE_TOKEN_EXPIRES_AT, 0L)
+
+    fun saveGoogleAuth(
+        context: Context,
+        email: String,
+        name: String,
+        accessToken: String,
+        expiresAtEpochMs: Long,
+    ) {
+        prefs(context).edit()
+            .putBoolean(KEY_GOOGLE_SIGNED_IN, true)
+            .putString(KEY_GOOGLE_ACCOUNT_EMAIL, email.trim())
+            .putString(KEY_GOOGLE_ACCOUNT_NAME, name.trim())
+            .putString(KEY_GOOGLE_ACCESS_TOKEN, accessToken.trim())
+            .putLong(KEY_GOOGLE_TOKEN_EXPIRES_AT, expiresAtEpochMs)
+            .apply()
+    }
+
+    fun clearGoogleAuth(context: Context) {
+        prefs(context).edit()
+            .remove(KEY_GOOGLE_SIGNED_IN)
+            .remove(KEY_GOOGLE_ACCOUNT_EMAIL)
+            .remove(KEY_GOOGLE_ACCOUNT_NAME)
+            .remove(KEY_GOOGLE_ACCESS_TOKEN)
+            .remove(KEY_GOOGLE_TOKEN_EXPIRES_AT)
+            .apply()
     }
 }
 

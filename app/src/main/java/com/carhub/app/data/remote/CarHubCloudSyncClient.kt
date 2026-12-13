@@ -11,6 +11,7 @@ import com.carhub.app.data.local.MaintenanceLogEntity
 import com.carhub.app.data.local.MaintenanceScheduleEntity
 import com.carhub.app.data.local.ObdTelemetryEntity
 import com.carhub.app.data.local.ParkingLogEntity
+import com.carhub.app.data.local.SeedFixtures
 import com.carhub.app.data.local.TollsOtherEntity
 import com.carhub.app.data.local.TripLogEntity
 import com.carhub.app.data.local.VehicleEntity
@@ -436,9 +437,49 @@ object CarHubCloudSyncClient {
     }
 
     /**
+     * Restores cloud configuration (`carhub-config.json` from Google Drive appDataFolder)
+     * and runs a full 2-way sync using the freshly obtained Google OAuth [accessToken].
+     */
+    suspend fun restoreAndSyncWithGoogleToken(
+        context: Context,
+        dao: CarHubDao,
+        year: Int,
+        accessToken: String,
+    ): CloudSyncOutcome = withContext(Dispatchers.IO) {
+        val driveConfig = runCatching { CarHubGoogleDriveClient.readAppDataConfig(accessToken)?.second }.getOrNull()
+        val adoptedSheetId = driveConfig?.spreadsheetId
+            ?.let(::extractSpreadsheetId)
+            ?.takeIf { it.isNotBlank() }
+            ?: CarHubAutomationPrefs.getSpreadsheetId(context)
+        val localGas = CarHubAutomationPrefs.getGasUrl(context)
+        val adoptedGas = if (localGas.isBlank() && driveConfig != null && isValidGasUrl(driveConfig.gasUrl)) {
+            driveConfig.gasUrl.trim()
+        } else {
+            localGas
+        }
+        if (adoptedSheetId.isNotBlank()) {
+            CarHubAutomationPrefs.setSpreadsheetId(context, adoptedSheetId)
+        }
+        if (adoptedGas.isNotBlank() && localGas.isBlank()) {
+            CarHubAutomationPrefs.setGasUrl(context, adoptedGas)
+        }
+        if (driveConfig != null) {
+            CarHubAutomationPrefs.setAutoCloudSyncEnabled(context, driveConfig.autoCloudSync)
+        }
+        syncBidirectional(
+            context = context,
+            dao = dao,
+            year = year,
+            spreadsheetIdInput = adoptedSheetId,
+            gasUrlInput = adoptedGas,
+            explicitAccessToken = accessToken,
+        )
+    }
+
+    /**
      * Full 2-way Sync:
-     * 1) Pulls any remote tabs from GAS Web App (or gviz CSV if only Spreadsheet ID is set) and merges into Room.
-     * 2) If GAS Web App URL is configured, pushes the merged 12-tab workbook back to Google Sheets.
+     * Priority 1: Direct Google Drive + Google Sheets API v4 when signed in with Gmail OAuth.
+     * Priority 2: Apps Script Web App (`gasUrl`) -> read-only GVIZ CSV fallback.
      */
     suspend fun syncBidirectional(
         context: Context,
@@ -446,15 +487,50 @@ object CarHubCloudSyncClient {
         year: Int,
         spreadsheetIdInput: String = CarHubAutomationPrefs.getSpreadsheetId(context),
         gasUrlInput: String = CarHubAutomationPrefs.getGasUrl(context),
+        explicitAccessToken: String? = null,
     ): CloudSyncOutcome = withContext(Dispatchers.IO) {
         syncMutex.withLock {
             val cleanSheetId = extractSpreadsheetId(spreadsheetIdInput)
             val cleanGasUrl = gasUrlInput.trim().takeIf { isValidGasUrl(it) }.orEmpty()
+            val googleToken = explicitAccessToken?.trim()?.takeIf { it.isNotBlank() }
+                ?: CarHubGoogleAuthManager.getValidAccessTokenSilently(context)
+
+            if (googleToken != null) {
+                val directResult = runCatching {
+                    syncViaGoogleDriveAndSheetsApi(
+                        context = context,
+                        dao = dao,
+                        year = year,
+                        accessToken = googleToken,
+                        initialSheetId = cleanSheetId,
+                        gasUrl = cleanGasUrl,
+                    )
+                }
+                val directOutcome = directResult.getOrNull()
+                if (directOutcome != null) {
+                    return@withLock directOutcome
+                }
+                val directErr = directResult.exceptionOrNull()
+                if (directErr is GoogleAuthExpiredException) {
+                    CarHubAutomationPrefs.clearGoogleAuth(context)
+                    if (cleanGasUrl.isBlank() && cleanSheetId.isBlank()) {
+                        return@withLock CloudSyncOutcome(
+                            ok = false,
+                            message = directErr.message ?: "สิทธิ์เข้าถึง Gmail หมดอายุ กรุณาเข้าสู่ระบบใหม่อีกครั้ง",
+                        )
+                    }
+                } else if (cleanGasUrl.isBlank() && cleanSheetId.isBlank()) {
+                    return@withLock CloudSyncOutcome(
+                        ok = false,
+                        message = "ซิงค์ผ่าน Google Drive / Sheets ไม่สำเร็จ: ${directErr?.message ?: "Unknown error"}",
+                    )
+                }
+            }
 
             if (cleanSheetId.isBlank() && cleanGasUrl.isBlank()) {
                 return@withLock CloudSyncOutcome(
                     ok = false,
-                    message = "กรุณาวาง Google Apps Script URL หรือ Spreadsheet ID ในหน้าตั้งค่าก่อนซิงค์",
+                    message = "กรุณาเข้าสู่ระบบ Gmail หรือวาง Apps Script URL / Spreadsheet ID ในหน้าตั้งค่าก่อนซิงค์",
                 )
             }
 
@@ -499,6 +575,7 @@ object CarHubCloudSyncClient {
                 gvizTabs
             }
 
+            clearDemoDataIfRemoteHasRealVehicles(context, dao, year, remoteTabs)
             mergeRemoteTabsIntoRoom(context, dao, year, remoteTabs)
 
             // Step 2: Push merged 12-tab state to GAS if configured and Step 1 GAS pull succeeded
@@ -547,10 +624,125 @@ object CarHubCloudSyncClient {
         }
     }
 
+    private suspend fun syncViaGoogleDriveAndSheetsApi(
+        context: Context,
+        dao: CarHubDao,
+        year: Int,
+        accessToken: String,
+        initialSheetId: String,
+        gasUrl: String,
+    ): CloudSyncOutcome {
+        var resolvedId = initialSheetId
+        var driveGasUrl = gasUrl
+
+        if (resolvedId.isBlank()) {
+            val driveCfg = runCatching { CarHubGoogleDriveClient.readAppDataConfig(accessToken)?.second }.getOrNull()
+            val cfgSheet = driveCfg?.spreadsheetId?.let(::extractSpreadsheetId).orEmpty()
+            if (cfgSheet.isNotBlank()) {
+                resolvedId = cfgSheet
+            }
+            if (driveGasUrl.isBlank() && driveCfg != null && isValidGasUrl(driveCfg.gasUrl)) {
+                driveGasUrl = driveCfg.gasUrl.trim()
+                CarHubAutomationPrefs.setGasUrl(context, driveGasUrl)
+            }
+        }
+        if (resolvedId.isBlank()) {
+            resolvedId = CarHubGoogleDriveClient.findWorkbookSpreadsheetId(accessToken, year).orEmpty()
+        }
+        if (resolvedId.isBlank()) {
+            resolvedId = CarHubGoogleDriveClient.createWorkbookSpreadsheet(accessToken, year)
+                ?: throw IllegalStateException("ไม่สามารถสร้างไฟล์ ${year}_CarHub ใน Google Drive ได้")
+        }
+
+        var pulled = CarHubGoogleDriveClient.pullTwelveTabsViaSheetsApi(accessToken, resolvedId)
+        if (pulled == null) {
+            // Existing ID was deleted or inaccessible — rediscover or create fresh workbook
+            val fallbackId = CarHubGoogleDriveClient.findWorkbookSpreadsheetId(accessToken, year)
+                ?: CarHubGoogleDriveClient.createWorkbookSpreadsheet(accessToken, year)
+                ?: throw IllegalStateException("ไม่พบไฟล์ ${year}_CarHub บน Google Drive")
+            resolvedId = fallbackId
+            pulled = CarHubGoogleDriveClient.pullTwelveTabsViaSheetsApi(accessToken, resolvedId)
+                ?: (emptySet<String>() to emptyMap())
+        }
+
+        val (existingSheetTitles, remoteTabs) = pulled
+        clearDemoDataIfRemoteHasRealVehicles(context, dao, year, remoteTabs)
+        mergeRemoteTabsIntoRoom(context, dao, year, remoteTabs)
+
+        val mergedTabs = buildTwelveTabRows(dao, year)
+        CarHubGoogleDriveClient.pushTwelveTabsViaSheetsApi(
+            accessToken = accessToken,
+            spreadsheetId = resolvedId,
+            existingSheetTitles = existingSheetTitles,
+            tabs = mergedTabs,
+        )
+
+        val currentSyncedIds = buildSet {
+            addAll(dao.getSchedulesByYear(year).map { it.id })
+            addAll(dao.getMaintenanceLogsByYear(year).map { it.id })
+            addAll(dao.getEmergencyDocs().map { it.id })
+            addAll(dao.getAllGeofences().map { it.id })
+        }
+        CarHubAutomationPrefs.setLastSyncedEntityIds(context, currentSyncedIds)
+        CarHubAutomationPrefs.setSpreadsheetId(context, resolvedId)
+
+        val timeStr = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"))
+        val syncLabel = "${LocalDate.now()} $timeStr"
+        CarHubAutomationPrefs.setLastCloudSyncTime(context, syncLabel)
+
+        runCatching {
+            CarHubGoogleDriveClient.saveAppDataConfig(
+                accessToken = accessToken,
+                config = CarHubDriveAppConfig(
+                    schemaVersion = 1,
+                    spreadsheetId = resolvedId,
+                    gasUrl = driveGasUrl,
+                    activeYear = year,
+                    autoCloudSync = CarHubAutomationPrefs.isAutoCloudSyncEnabled(context),
+                    updatedAt = Instant.now().toString(),
+                    updatedBy = "android",
+                ),
+            )
+        }
+
+        val vehiclesCount = dao.getVehiclesByYear(year).size
+        val fuelsCount = dao.getFuelLogsByYear(year).size
+        val tripsCount = dao.getTripsByYear(year).size
+        return CloudSyncOutcome(
+            ok = true,
+            message = "ซิงค์ Google Drive / Sheets สำเร็จ (Gmail OAuth • ${year}_CarHub: รถ $vehiclesCount คัน • น้ำมัน $fuelsCount • ทริป $tripsCount)",
+            spreadsheetId = resolvedId,
+            syncedVehicles = vehiclesCount,
+            syncedFuelLogs = fuelsCount,
+            syncedTrips = tripsCount,
+        )
+    }
+
+    private suspend fun clearDemoDataIfRemoteHasRealVehicles(
+        context: Context,
+        dao: CarHubDao,
+        year: Int,
+        remoteTabs: Map<String, List<List<String>>>,
+    ) {
+        val remoteVehicles = parseTableMaps(remoteTabs["VEHICLES"])
+        val hasRealRemoteVehicle = remoteVehicles.any { row ->
+            val id = row["vehicleid"].orEmpty().trim()
+            id.isNotBlank() && !SeedFixtures.isDemoId(id)
+        }
+        if (!hasRealRemoteVehicle) return
+
+        val localVehicles = dao.getVehiclesByYear(year)
+        if (localVehicles.any { SeedFixtures.isDemoId(it.id) }) {
+            CarHubAutomationPrefs.markDemoSeeded(context)
+            dao.clearAllDemoData()
+        }
+    }
+
     suspend fun autoPushIfConfigured(context: Context, dao: CarHubDao, year: Int) {
         if (!CarHubAutomationPrefs.isAutoCloudSyncEnabled(context)) return
         val gasUrl = CarHubAutomationPrefs.getGasUrl(context)
-        if (!isValidGasUrl(gasUrl)) return
+        val googleSignedIn = CarHubAutomationPrefs.isGoogleSignedIn(context)
+        if (!googleSignedIn && !isValidGasUrl(gasUrl)) return
         withContext(Dispatchers.IO) {
             // Always pull & merge before pushing so background auto-sync never clobbers newer
             // remote data with a push-only overwrite.

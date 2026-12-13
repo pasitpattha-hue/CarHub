@@ -36,6 +36,7 @@ import com.carhub.app.data.model.formatMoney2Dec
 import com.carhub.app.data.model.roundMoney
 import com.carhub.app.data.remote.CarHubCloudSyncClient
 import com.carhub.app.data.remote.CarHubDriveSyncSerializer
+import com.carhub.app.data.remote.CarHubGoogleAuthManager
 import com.carhub.app.data.remote.ScannedInsurancePolicy
 import com.carhub.app.data.remote.ScannedMaintenanceItem
 import com.carhub.app.domain.DtcClearToken
@@ -129,6 +130,10 @@ data class CarHubUiState(
     val autoCloudSyncEnabled: Boolean = true,
     val lastCloudSyncTime: String = "",
     val isCloudSyncing: Boolean = false,
+    val googleSignedIn: Boolean = false,
+    val googleAccountEmail: String = "",
+    val googleAccountName: String = "",
+    val isGoogleAuthBusy: Boolean = false,
     val themeMode: String = "system",
     val headUnitDisplayMode: HeadUnitDisplayMode = HeadUnitDisplayMode.AUTO,
     val headUnitRailSide: HeadUnitRailSide = HeadUnitRailSide.RIGHT,
@@ -164,6 +169,10 @@ private data class TransientState(
     val autoCloudSyncEnabled: Boolean = true,
     val lastCloudSyncTime: String = "",
     val isCloudSyncing: Boolean = false,
+    val googleSignedIn: Boolean = false,
+    val googleAccountEmail: String = "",
+    val googleAccountName: String = "",
+    val isGoogleAuthBusy: Boolean = false,
     val themeMode: String = "system",
     val headUnitDisplayMode: HeadUnitDisplayMode = HeadUnitDisplayMode.AUTO,
     val headUnitRailSide: HeadUnitRailSide = HeadUnitRailSide.RIGHT,
@@ -194,6 +203,9 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
             cloudGasUrl = CarHubAutomationPrefs.getGasUrl(application),
             autoCloudSyncEnabled = CarHubAutomationPrefs.isAutoCloudSyncEnabled(application),
             lastCloudSyncTime = CarHubAutomationPrefs.getLastCloudSyncTime(application),
+            googleSignedIn = CarHubAutomationPrefs.isGoogleSignedIn(application),
+            googleAccountEmail = CarHubAutomationPrefs.getGoogleAccountEmail(application),
+            googleAccountName = CarHubAutomationPrefs.getGoogleAccountName(application),
             themeMode = CarHubAutomationPrefs.getThemeMode(application),
             headUnitDisplayMode = CarHubAutomationPrefs.getHeadUnitDisplayMode(application),
             headUnitRailSide = CarHubAutomationPrefs.getHeadUnitRailSide(application),
@@ -253,13 +265,24 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
             }
             val appCtx = getApplication<Application>()
             if (CarHubAutomationPrefs.isAutoCloudSyncEnabled(appCtx) &&
-                (CarHubAutomationPrefs.getGasUrl(appCtx).isNotBlank() || CarHubAutomationPrefs.getSpreadsheetId(appCtx).isNotBlank())
+                (CarHubAutomationPrefs.isGoogleSignedIn(appCtx) ||
+                    CarHubAutomationPrefs.getGasUrl(appCtx).isNotBlank() ||
+                    CarHubAutomationPrefs.getSpreadsheetId(appCtx).isNotBlank())
             ) {
                 val res = CarHubCloudSyncClient.syncBidirectional(appCtx, dao, activeYearFlow.value)
                 if (res.ok) {
+                    val vehicles = dao.getVehiclesByYear(activeYearFlow.value)
+                    val preferredId = vehicles.firstOrNull { it.isPrimary }?.id ?: vehicles.firstOrNull()?.id.orEmpty()
                     transientFlow.value = transientFlow.value.copy(
+                        selectedVehicleId = if (SeedFixtures.isDemoId(transientFlow.value.selectedVehicleId) && preferredId.isNotBlank()) {
+                            preferredId
+                        } else {
+                            transientFlow.value.selectedVehicleId
+                        },
                         cloudSpreadsheetId = CarHubAutomationPrefs.getSpreadsheetId(appCtx),
+                        cloudGasUrl = CarHubAutomationPrefs.getGasUrl(appCtx),
                         lastCloudSyncTime = CarHubAutomationPrefs.getLastCloudSyncTime(appCtx),
+                        googleSignedIn = CarHubAutomationPrefs.isGoogleSignedIn(appCtx),
                     )
                 }
             }
@@ -430,6 +453,10 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
             autoCloudSyncEnabled = tr.autoCloudSyncEnabled,
             lastCloudSyncTime = tr.lastCloudSyncTime,
             isCloudSyncing = tr.isCloudSyncing,
+            googleSignedIn = tr.googleSignedIn,
+            googleAccountEmail = tr.googleAccountEmail,
+            googleAccountName = tr.googleAccountName,
+            isGoogleAuthBusy = tr.isGoogleAuthBusy,
             themeMode = tr.themeMode,
             headUnitDisplayMode = tr.headUnitDisplayMode,
             headUnitRailSide = tr.headUnitRailSide,
@@ -1529,12 +1556,126 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
                 dao = dao,
                 year = activeYearFlow.value,
             )
+            val vehicles = dao.getVehiclesByYear(activeYearFlow.value)
+            val preferredId = vehicles.firstOrNull { it.isPrimary }?.id ?: vehicles.firstOrNull()?.id.orEmpty()
             transientFlow.value = transientFlow.value.copy(
                 isCloudSyncing = false,
+                selectedVehicleId = if (SeedFixtures.isDemoId(transientFlow.value.selectedVehicleId) && preferredId.isNotBlank()) {
+                    preferredId
+                } else {
+                    transientFlow.value.selectedVehicleId
+                },
                 cloudSpreadsheetId = CarHubAutomationPrefs.getSpreadsheetId(appCtx),
+                cloudGasUrl = CarHubAutomationPrefs.getGasUrl(appCtx),
+                lastCloudSyncTime = CarHubAutomationPrefs.getLastCloudSyncTime(appCtx),
+                googleSignedIn = CarHubAutomationPrefs.isGoogleSignedIn(appCtx),
+                googleAccountEmail = CarHubAutomationPrefs.getGoogleAccountEmail(appCtx),
+                googleAccountName = CarHubAutomationPrefs.getGoogleAccountName(appCtx),
+                statusBanner = outcome.message,
+            )
+        }
+    }
+
+    fun setGoogleAuthBusy(busy: Boolean) {
+        transientFlow.value = transientFlow.value.copy(isGoogleAuthBusy = busy)
+    }
+
+    fun reportGoogleAuthError(message: String) {
+        transientFlow.value = transientFlow.value.copy(
+            isGoogleAuthBusy = false,
+            statusBanner = message,
+        )
+    }
+
+    fun completeGoogleSignIn(accessToken: String) {
+        val cleanToken = accessToken.trim()
+        if (cleanToken.isBlank()) {
+            reportGoogleAuthError("ไม่พบ Access Token จากบัญชี Google")
+            return
+        }
+        transientFlow.value = transientFlow.value.copy(isGoogleAuthBusy = true, isCloudSyncing = true)
+        viewModelScope.launch(Dispatchers.IO) {
+            val appCtx = getApplication<Application>()
+            val profile = CarHubGoogleAuthManager.fetchUserProfile(cleanToken)
+            val email = profile?.email?.ifBlank { CarHubAutomationPrefs.getGoogleAccountEmail(appCtx) }.orEmpty()
+            val name = profile?.name?.ifBlank { email }.orEmpty()
+            CarHubAutomationPrefs.saveGoogleAuth(
+                context = appCtx,
+                email = email,
+                name = name,
+                accessToken = cleanToken,
+                expiresAtEpochMs = CarHubGoogleAuthManager.defaultTokenExpiryEpochMs(),
+            )
+            val outcome = CarHubCloudSyncClient.restoreAndSyncWithGoogleToken(
+                context = appCtx,
+                dao = dao,
+                year = activeYearFlow.value,
+                accessToken = cleanToken,
+            )
+            val vehicles = dao.getVehiclesByYear(activeYearFlow.value)
+            val preferredId = vehicles.firstOrNull { it.isPrimary }?.id ?: vehicles.firstOrNull()?.id.orEmpty()
+            transientFlow.value = transientFlow.value.copy(
+                isGoogleAuthBusy = false,
+                isCloudSyncing = false,
+                googleSignedIn = CarHubAutomationPrefs.isGoogleSignedIn(appCtx),
+                googleAccountEmail = CarHubAutomationPrefs.getGoogleAccountEmail(appCtx),
+                googleAccountName = CarHubAutomationPrefs.getGoogleAccountName(appCtx),
+                selectedVehicleId = if (preferredId.isNotBlank() &&
+                    (transientFlow.value.selectedVehicleId.isBlank() || SeedFixtures.isDemoId(transientFlow.value.selectedVehicleId))
+                ) {
+                    preferredId
+                } else {
+                    transientFlow.value.selectedVehicleId
+                },
+                cloudSpreadsheetId = CarHubAutomationPrefs.getSpreadsheetId(appCtx),
+                cloudGasUrl = CarHubAutomationPrefs.getGasUrl(appCtx),
+                autoCloudSyncEnabled = CarHubAutomationPrefs.isAutoCloudSyncEnabled(appCtx),
                 lastCloudSyncTime = CarHubAutomationPrefs.getLastCloudSyncTime(appCtx),
                 statusBanner = outcome.message,
             )
+        }
+    }
+
+    fun signOutGoogle() {
+        transientFlow.value = transientFlow.value.copy(isGoogleAuthBusy = true)
+        viewModelScope.launch(Dispatchers.IO) {
+            val appCtx = getApplication<Application>()
+            CarHubGoogleAuthManager.signOut(appCtx)
+            transientFlow.value = transientFlow.value.copy(
+                isGoogleAuthBusy = false,
+                googleSignedIn = false,
+                googleAccountEmail = "",
+                googleAccountName = "",
+                statusBanner = "ออกจากระบบบัญชี Google แล้ว (ยังใช้ Apps Script URL แบบเดิมได้)",
+            )
+        }
+    }
+
+    fun updateVehicleCarBluetooth(
+        vehicleId: String,
+        btName: String,
+        btMac: String,
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val year = activeYearFlow.value
+            val target = dao.getVehiclesByYear(year).firstOrNull { it.id == vehicleId } ?: return@launch
+            val cleanName = btName.trim()
+            val cleanMac = btMac.trim()
+            dao.upsertVehicle(
+                target.copy(
+                    btStereoName = cleanName,
+                    btStereoMac = cleanMac,
+                    updatedAt = Instant.now().toString(),
+                )
+            )
+            val banner = if (cleanName.isNotBlank() || cleanMac.isNotBlank()) {
+                val label = cleanName.ifBlank { cleanMac }
+                "ตั้งค่า Bluetooth รถ \"${target.name}\" เป็น $label (${cleanMac.ifBlank { "-" }}) สำหรับ Auto-Start แล้ว"
+            } else {
+                "ล้างการผูก Bluetooth ของ \"${target.name}\" แล้ว — Bluetooth อื่นจะไม่เริ่มจับระยะ"
+            }
+            transientFlow.value = transientFlow.value.copy(statusBanner = banner)
+            triggerBackgroundAutoPush(year)
         }
     }
 

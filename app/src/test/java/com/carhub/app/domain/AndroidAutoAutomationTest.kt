@@ -110,26 +110,82 @@ class AndroidAutoAutomationTest {
     }
 
     @Test
-    fun `BluetoothCarReceiver matches explicit stereo MAC, stereo name, and car audio fallback`() {
-        val vehicles = com.carhub.app.data.local.SeedFixtures.demoVehicles()
+    fun `BluetoothCarReceiver enforces strict whitelist and ignores unselected audio devices`() {
+        val realCar = com.carhub.app.data.local.VehicleEntity(
+            id = "veh_march_real",
+            year = 2026,
+            name = "Primary Car",
+            plateNumber = "9895",
+            makeModel = "Nissan March",
+            fuelMode = com.carhub.app.data.model.VehicleFuelMode.GASOLINE,
+            currentOdoKm = 240000.0,
+            lastConfirmedOdoKm = 240000.0,
+            tankCapacityLiters = 41.0,
+            gaugeTotalTicks = 10,
+            btStereoName = "ALPHA FINNIX",
+            btStereoMac = "B4:62:2E:AD:C3:B9",
+            isPrimary = true,
+            updatedAt = "2026-12-13T00:00:00Z",
+        )
 
+        // Exact bound MAC -> starts BT_STEREO trip
         val exactMac = com.carhub.app.service.BluetoothCarReceiver.matchVehicleForBluetoothDevice(
-            vehicles = vehicles,
-            deviceAddress = "00:11:22:33:44:55",
+            vehicles = listOf(realCar),
+            deviceAddress = "B4:62:2E:AD:C3:B9",
             deviceName = "Unknown",
             isCarAudioClass = false,
         )
-        assertEquals(vehicles.first().id, exactMac?.first?.id)
+        assertEquals(realCar.id, exactMac?.first?.id)
         assertEquals(TriggerSource.BT_STEREO, exactMac?.second)
 
-        val carAudioFallback = com.carhub.app.service.BluetoothCarReceiver.matchVehicleForBluetoothDevice(
-            vehicles = vehicles,
+        // Unselected earbuds / JBL speaker even with isCarAudioClass = true -> ignored
+        val earbuds = com.carhub.app.service.BluetoothCarReceiver.matchVehicleForBluetoothDevice(
+            vehicles = listOf(realCar),
             deviceAddress = "99:88:77:66:55:44",
-            deviceName = "Honda HFT",
+            deviceName = "Galaxy Buds3 Pro",
             isCarAudioClass = true,
         )
-        assertEquals(vehicles.first().id, carAudioFallback?.first?.id)
-        assertEquals(TriggerSource.BT_STEREO, carAudioFallback?.second)
+        assertEquals(null, earbuds)
+
+        // Same name substring with WRONG MAC when MAC is already bound -> ignored
+        val wrongMacSameName = com.carhub.app.service.BluetoothCarReceiver.matchVehicleForBluetoothDevice(
+            vehicles = listOf(realCar),
+            deviceAddress = "11:22:33:44:55:66",
+            deviceName = "ALPHA FINNIX Clone",
+            isCarAudioClass = true,
+        )
+        assertEquals(null, wrongMacSameName)
+
+        // Demo/placeholder MAC or completely unbound vehicle -> ignored
+        val demoVehicles = com.carhub.app.data.local.SeedFixtures.demoVehicles()
+        val placeholderHit = com.carhub.app.service.BluetoothCarReceiver.matchVehicleForBluetoothDevice(
+            vehicles = demoVehicles,
+            deviceAddress = "00:11:22:33:44:55",
+            deviceName = "Honda HFT (Demo)",
+            isCarAudioClass = true,
+        )
+        assertEquals(null, placeholderHit)
+
+        // Name-only exact match when btStereoMac is blank
+        val nameBoundOnly = realCar.copy(btStereoMac = "", btStereoName = "My Car BT")
+        assertEquals(
+            realCar.id,
+            com.carhub.app.service.BluetoothCarReceiver.matchVehicleForBluetoothDevice(
+                vehicles = listOf(nameBoundOnly),
+                deviceAddress = "AA:BB:CC:DD:EE:FF",
+                deviceName = "my car bt",
+                isCarAudioClass = true,
+            )?.first?.id,
+        )
+        assertEquals(
+            null,
+            com.carhub.app.service.BluetoothCarReceiver.matchVehicleForBluetoothDevice(
+                vehicles = listOf(nameBoundOnly),
+                deviceAddress = "AA:BB:CC:DD:EE:FF",
+                deviceName = "My Car BT 2",
+                isCarAudioClass = true,
+            ),
+        )
     }
 
     @Test

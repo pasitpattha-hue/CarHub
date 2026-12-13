@@ -11,6 +11,7 @@ import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -31,7 +32,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Bluetooth
+import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
@@ -87,9 +90,13 @@ import com.carhub.app.data.model.VehicleFuelMode
 import com.carhub.app.data.model.roundMoney
 import com.carhub.app.data.remote.CarHubAppsScriptTemplate
 import com.carhub.app.data.remote.CarHubGeminiService
+import com.carhub.app.data.remote.CarHubGoogleAuthManager
 import com.carhub.app.data.remote.CarHubOtaUpdater
+import com.carhub.app.data.remote.GoogleAuthRequestResult
 import com.carhub.app.data.remote.OtaReleaseInfo
 import com.carhub.app.service.AndroidAutoStatus
+import com.carhub.app.service.BluetoothCarReceiver
+import com.carhub.app.service.CarBluetoothStateMonitor
 import com.carhub.app.service.CarHubTollNotificationListener
 import com.carhub.app.service.HeadUnitDisplayMode
 import com.carhub.app.service.HeadUnitRailSide
@@ -113,8 +120,13 @@ fun SettingsScreen(
     onSetAutoParkingOnAndroidAuto: (Boolean) -> Unit,
     onSetHomeOdoPromptEnabled: (Boolean) -> Unit,
     onTriggerHomeOdoPrompt: () -> Unit,
+    onUpdateVehicleCarBluetooth: (String, String, String) -> Unit,
     onSaveCloudSyncSettings: (String, String, Boolean) -> Unit,
     onSyncCloudNow: () -> Unit,
+    onSetGoogleAuthBusy: (Boolean) -> Unit,
+    onCompleteGoogleSignIn: (String) -> Unit,
+    onReportGoogleAuthError: (String) -> Unit,
+    onSignOutGoogle: () -> Unit,
     onAddVehicle: (String, String, String, VehicleFuelMode, Double, Double, Int, String, String, ObdConnectionType, String) -> Unit,
     onUpdateVehicle: (VehicleEntity, String, String, String, VehicleFuelMode, Double, Double, Int, String, String, ObdConnectionType, String) -> Unit,
     onSetPrimaryVehicle: (String) -> Unit,
@@ -160,6 +172,34 @@ fun SettingsScreen(
         permissionRefreshNonce++
     }
 
+    val googleAuthConsentLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { activityResult ->
+        val parsed = CarHubGoogleAuthManager.parseAuthorizationResult(context, activityResult.data)
+        parsed
+            .onSuccess { token -> onCompleteGoogleSignIn(token) }
+            .onFailure { err -> onReportGoogleAuthError(err.message ?: "ยกเลิกการเข้าสู่ระบบ Gmail") }
+    }
+
+    fun launchGoogleDriveSignIn() {
+        onSetGoogleAuthBusy(true)
+        scope.launch {
+            when (val res = CarHubGoogleAuthManager.requestAuthorization(context)) {
+                is GoogleAuthRequestResult.Authorized -> onCompleteGoogleSignIn(res.accessToken)
+                is GoogleAuthRequestResult.NeedsConsent -> {
+                    runCatching {
+                        googleAuthConsentLauncher.launch(
+                            IntentSenderRequest.Builder(res.intentSender).build()
+                        )
+                    }.onFailure { err ->
+                        onReportGoogleAuthError("เปิดหน้ายืนยันบัญชี Google ไม่ได้: ${err.message}")
+                    }
+                }
+                is GoogleAuthRequestResult.Failed -> onReportGoogleAuthError(res.message)
+            }
+        }
+    }
+
     val hasLocationPerm = remember(permissionRefreshNonce) {
         ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
@@ -186,6 +226,7 @@ fun SettingsScreen(
     var showGeofenceDialog by remember { mutableStateOf(false) }
     var editingGeofence by remember { mutableStateOf<GeofenceEntity?>(null) }
     var deletingGeofence by remember { mutableStateOf<GeofenceEntity?>(null) }
+    var showAutoStartBtPicker by remember { mutableStateOf(false) }
 
     var showClearDemoConfirm by remember { mutableStateOf(false) }
 
@@ -585,6 +626,416 @@ fun SettingsScreen(
         }
     }
 
+    @Composable
+    fun GoogleAccountDriveCard() {
+        Card(
+            colors = CardDefaults.cardColors(
+                containerColor = if (state.googleSignedIn) {
+                    MaterialTheme.colorScheme.secondaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant
+                },
+            ),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Icon(
+                            imageVector = if (state.googleSignedIn) Icons.Default.CloudDone else Icons.Default.AccountCircle,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "บัญชี Google & ซิงค์อัตโนมัติ (Gmail / Drive)",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+
+                if (state.googleSignedIn) {
+                    val displayLabel = buildString {
+                        if (state.googleAccountName.isNotBlank()) append(state.googleAccountName)
+                        if (state.googleAccountEmail.isNotBlank()) {
+                            if (isNotEmpty()) append(" • ")
+                            append(state.googleAccountEmail)
+                        }
+                    }.ifBlank { "เชื่อมต่อบัญชี Gmail แล้ว" }
+
+                    Text(
+                        text = displayLabel,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                    Text(
+                        text = "ซิงค์ตรงผ่าน Google Drive & Sheets API v4 (ค้นหา ${state.activeYear}_CarHub + สำรองค่าตั้งอัตโนมัติ ไม่ต้องวาง Apps Script URL)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(
+                            enabled = !state.isGoogleAuthBusy && !state.isCloudSyncing,
+                            onClick = { launchGoogleDriveSignIn() },
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        ) {
+                            if (state.isGoogleAuthBusy || state.isCloudSyncing) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                Spacer(modifier = Modifier.width(6.dp))
+                            }
+                            Text("ซิงค์ & กู้คืนจาก Drive ทันที")
+                        }
+                        OutlinedButton(
+                            enabled = !state.isGoogleAuthBusy && !state.isCloudSyncing,
+                            onClick = onSignOutGoogle,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
+                            Text("ออกจากระบบ")
+                        }
+                    }
+                } else {
+                    Text(
+                        text = "เข้าสู่ระบบด้วย Gmail ครั้งเดียว เพื่อดึงไฟล์ ${state.activeYear}_CarHub และค่าตั้งเดิมจาก drive.google.com กลับมาทันที (ลบ Demo อัตโนมัติ และซิงค์ตรงผ่าน Google Sheets API โดยไม่ต้องวาง Apps Script URL)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Button(
+                        enabled = !state.isGoogleAuthBusy && !state.isCloudSyncing,
+                        onClick = { launchGoogleDriveSignIn() },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
+                    ) {
+                        if (state.isGoogleAuthBusy || state.isCloudSyncing) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("กำลังเชื่อมต่อบัญชี Google & Drive...")
+                        } else {
+                            Icon(Icons.Default.AccountCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("เข้าสู่ระบบด้วย Gmail (Google Drive)", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    fun BluetoothAndAutoDriveCard() {
+        val activeVeh = state.activeVehicle
+        val hasBoundBt = activeVeh != null &&
+            BluetoothCarReceiver.isRealBoundBluetooth(activeVeh.btStereoMac, activeVeh.btStereoName)
+        val isBtConnectedNow = remember(
+            activeVeh?.id,
+            activeVeh?.btStereoMac,
+            activeVeh?.btStereoName,
+            hasBtPerm,
+            state.activeDrive.isRecording,
+        ) {
+            activeVeh != null &&
+                hasBoundBt &&
+                hasBtPerm &&
+                CarBluetoothStateMonitor.isVehicleBluetoothConnected(context, activeVeh)
+        }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Default.DirectionsCar, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Bluetooth, Android Auto & เขตบ้าน",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+
+                val statusLabel = when {
+                    state.activeDrive.isRecording -> "สถานะ: กำลังจับระยะอยู่ (${roundMoney(state.activeDrive.estimatedOdoKmDelta)} km)"
+                    isBtConnectedNow && activeVeh != null ->
+                        "สถานะ: เชื่อมต่อ BT รถ (${activeVeh.btStereoName.ifBlank { activeVeh.btStereoMac }}) อยู่"
+                    state.androidAutoStatus != AndroidAutoStatus.NOT_CONNECTED -> "สถานะ: Android Auto เชื่อมต่ออยู่"
+                    else -> "สถานะ: พร้อมทำงานอัตโนมัติ"
+                }
+                Text(
+                    text = statusLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = if (state.activeDrive.isRecording || isBtConnectedNow || state.androidAutoStatus != AndroidAutoStatus.NOT_CONNECTED) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (hasBoundBt) {
+                            MaterialTheme.colorScheme.secondaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant
+                        },
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = if (activeVeh != null) {
+                                "อุปกรณ์ Bluetooth รถสำหรับ Auto-Start (${activeVeh.name})"
+                            } else {
+                                "อุปกรณ์ Bluetooth รถสำหรับ Auto-Start"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        if (activeVeh == null) {
+                            Text(
+                                text = "กรุณาเพิ่มรถยนต์ในระบบก่อนเลือก Bluetooth",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else if (hasBoundBt) {
+                            val btTitle = activeVeh.btStereoName.ifBlank { "อุปกรณ์ที่เลือก" }
+                            val btMac = activeVeh.btStereoMac.ifBlank { "ไม่ระบุ MAC" }
+                            Text(
+                                text = "$btTitle ($btMac) • ${if (isBtConnectedNow) "เชื่อมต่ออยู่ตอนนี้" else "รอเชื่อมต่อ"}",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = "เริ่มจับระยะเฉพาะ Bluetooth นี้เท่านั้น (หูฟัง/ลำโพงอื่นจะไม่เริ่มแทร็ก)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                        } else {
+                            Text(
+                                text = "ยังไม่ได้เลือก Bluetooth รถ — ระบบจะไม่เริ่มจับระยะจาก Bluetooth อื่น (หูฟัง/ลำโพง/นาฬิกา)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            Button(
+                                enabled = activeVeh != null,
+                                onClick = { showAutoStartBtPicker = true },
+                                modifier = Modifier.weight(1f).heightIn(min = 46.dp),
+                            ) {
+                                Icon(Icons.Default.Bluetooth, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(if (hasBoundBt) "เปลี่ยน Bluetooth รถ" else "เลือก Bluetooth รถ")
+                            }
+                            if (hasBoundBt && activeVeh != null) {
+                                OutlinedButton(
+                                    onClick = { onUpdateVehicleCarBluetooth(activeVeh.id, "", "") },
+                                    modifier = Modifier.heightIn(min = 46.dp),
+                                ) {
+                                    Text("ไม่ใช้ BT")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "เชื่อม Bluetooth รถที่เลือกเสร็จให้เริ่มจับระยะ GPS ทันที",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                    )
+                    Switch(
+                        checked = state.autoTripOnBluetooth,
+                        onCheckedChange = onSetAutoTripOnBluetooth,
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "เริ่มบันทึกทริปอัตโนมัติเมื่อต่อ Android Auto",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                    )
+                    Switch(
+                        checked = state.autoTripOnAndroidAuto,
+                        onCheckedChange = onSetAutoTripOnAndroidAuto,
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "บันทึกที่จอดอัตโนมัติเมื่อถอด Bluetooth / Android Auto",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                    )
+                    Switch(
+                        checked = state.autoParkingOnAndroidAuto,
+                        onCheckedChange = onSetAutoParkingOnAndroidAuto,
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "เข้าเขตบ้าน (HOME) ให้เตือนใส่เลขไมล์ ODO & ปรับ Ratio อัตโนมัติ",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                    )
+                    Switch(
+                        checked = state.homeOdoPromptEnabled,
+                        onCheckedChange = onSetHomeOdoPromptEnabled,
+                    )
+                }
+
+                FilledTonalButton(
+                    onClick = onTriggerHomeOdoPrompt,
+                    enabled = activeVeh != null,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) {
+                    Text("กรอกเลขไมล์ ODO ถึงบ้าน & ปรับ Ratio ตอนนี้ (×${"%.4f".format(activeVeh?.odoScaleRatio ?: 1.0)})")
+                }
+
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    val allPermOk = hasLocationPerm && hasBtPerm && hasNotifPerm
+                    FilterChip(
+                        selected = hasLocationPerm,
+                        onClick = {
+                            missingPermissionsLauncher.launch(
+                                arrayOf(
+                                    Manifest.permission.ACCESS_FINE_LOCATION,
+                                    Manifest.permission.ACCESS_COARSE_LOCATION,
+                                )
+                            )
+                        },
+                        label = { Text(if (hasLocationPerm) "✓ Location" else "⚠ ขอ Location") },
+                    )
+                    FilterChip(
+                        selected = hasBtPerm,
+                        onClick = {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                missingPermissionsLauncher.launch(
+                                    arrayOf(
+                                        Manifest.permission.BLUETOOTH_CONNECT,
+                                        Manifest.permission.BLUETOOTH_SCAN,
+                                    )
+                                )
+                            }
+                        },
+                        label = { Text(if (hasBtPerm) "✓ Bluetooth" else "⚠ ขอ Bluetooth") },
+                    )
+                    FilterChip(
+                        selected = hasNotifPerm,
+                        onClick = {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                missingPermissionsLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+                            }
+                        },
+                        label = { Text(if (hasNotifPerm) "✓ แจ้งเตือน" else "⚠ ขอแจ้งเตือน") },
+                    )
+                    if (!allPermOk) {
+                        FilterChip(
+                            selected = false,
+                            onClick = {
+                                val req = buildList {
+                                    add(Manifest.permission.ACCESS_FINE_LOCATION)
+                                    add(Manifest.permission.ACCESS_COARSE_LOCATION)
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                        add(Manifest.permission.BLUETOOTH_CONNECT)
+                                        add(Manifest.permission.BLUETOOTH_SCAN)
+                                    }
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                        add(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
+                                }.toTypedArray()
+                                missingPermissionsLauncher.launch(req)
+                            },
+                            label = { Text("ขอสิทธิ์ทั้งหมด") },
+                        )
+                    }
+                }
+
+                Text(
+                    text = "หมายเหตุ Android Auto: หากใช้จอรถ Android 15 (เช่น ALPHA FINNIX) แนะนำติดตั้ง CarHub ลงจอรถโดยตรง หรือเชื่อม Bluetooth รถเพื่อจับระยะต่อเนื่องอัตโนมัติ (แอปกลุ่ม CarAppService นอก Play Store อาจถูก Android Auto ซ่อนบนหน้าจอรถจริง)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                OutlinedButton(
+                    onClick = {
+                        val openedSettings = runCatching {
+                            context.startActivity(
+                                Intent("com.google.android.projection.gearhead.SETTINGS")
+                                    .setPackage("com.google.android.projection.gearhead")
+                            )
+                            true
+                        }.getOrDefault(false)
+                        val openedLauncher = if (!openedSettings) {
+                            runCatching {
+                                context.packageManager
+                                    .getLaunchIntentForPackage("com.google.android.projection.gearhead")
+                                    ?.let {
+                                        context.startActivity(it)
+                                        true
+                                    } ?: false
+                            }.getOrDefault(false)
+                        } else {
+                            true
+                        }
+                        if (!openedLauncher) {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(
+                                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                        Uri.parse("package:com.google.android.projection.gearhead"),
+                                    )
+                                )
+                            }.onFailure {
+                                runCatching {
+                                    context.startActivity(Intent(Settings.ACTION_SETTINGS))
+                                }
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
+                ) {
+                    Text("เปิดตั้งค่า Android Auto")
+                }
+            }
+        }
+    }
+
     if (windowSpec.isTwoPane) {
         Row(
             modifier = Modifier.fillMaxSize().padding(14.dp),
@@ -596,6 +1047,7 @@ fun SettingsScreen(
             ) {
                 item { HeadUnitSettingsCard() }
                 item { OtaUpdateCard() }
+                item { GoogleAccountDriveCard() }
                 if (state.hasDemoData) {
                     item {
                         Card(
@@ -708,52 +1160,7 @@ fun SettingsScreen(
                 modifier = Modifier.weight(1f).fillMaxHeight(),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                item {
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("Bluetooth, Android Auto & เขตบ้าน", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text("เชื่อม Bluetooth รถเสร็จให้เริ่มจับระยะ GPS ทันที", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                                Switch(checked = state.autoTripOnBluetooth, onCheckedChange = onSetAutoTripOnBluetooth)
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text("เริ่มบันทึกทริปอัตโนมัติเมื่อต่อ Android Auto", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                                Switch(checked = state.autoTripOnAndroidAuto, onCheckedChange = onSetAutoTripOnAndroidAuto)
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text("บันทึกที่จอดอัตโนมัติเมื่อถอด Bluetooth / AA", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                                Switch(checked = state.autoParkingOnAndroidAuto, onCheckedChange = onSetAutoParkingOnAndroidAuto)
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text("เข้าเขตบ้าน (HOME) ให้เตือนใส่เลขไมล์ ODO", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                                Switch(checked = state.homeOdoPromptEnabled, onCheckedChange = onSetHomeOdoPromptEnabled)
-                            }
-                            FilledTonalButton(
-                                onClick = onTriggerHomeOdoPrompt,
-                                enabled = state.activeVehicle != null,
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                            ) {
-                                Text("กรอกเลขไมล์ ODO ถึงบ้านตอนนี้ (×${"%.4f".format(state.activeVehicle?.odoScaleRatio ?: 1.0)})")
-                            }
-                        }
-                    }
-                }
+                item { BluetoothAndAutoDriveCard() }
                 item {
                     Card(modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -852,6 +1259,7 @@ fun SettingsScreen(
     ) {
         item { HeadUnitSettingsCard() }
         item { OtaUpdateCard() }
+        item { GoogleAccountDriveCard() }
         if (state.hasDemoData) {
             item {
                 Card(
@@ -1005,220 +1413,7 @@ fun SettingsScreen(
             }
         }
 
-        item {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.DirectionsCar, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Bluetooth, Android Auto & เขตบ้าน", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        }
-                        Text(
-                            text = when {
-                                state.activeDrive.isRecording -> "จับระยะอยู่ (${roundMoney(state.activeDrive.estimatedOdoKmDelta)} km)"
-                                state.androidAutoStatus != AndroidAutoStatus.NOT_CONNECTED -> "AA เชื่อมต่ออยู่"
-                                else -> "พร้อมทำงานอัตโนมัติ"
-                            },
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = if (state.activeDrive.isRecording || state.androidAutoStatus != AndroidAutoStatus.NOT_CONNECTED) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "เชื่อม Bluetooth รถเสร็จให้เริ่มจับระยะ GPS ทันที",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.weight(1f).padding(end = 8.dp),
-                        )
-                        Switch(
-                            checked = state.autoTripOnBluetooth,
-                            onCheckedChange = onSetAutoTripOnBluetooth,
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "เริ่มบันทึกทริปอัตโนมัติเมื่อต่อ Android Auto",
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.weight(1f).padding(end = 8.dp),
-                        )
-                        Switch(
-                            checked = state.autoTripOnAndroidAuto,
-                            onCheckedChange = onSetAutoTripOnAndroidAuto,
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "บันทึกที่จอดอัตโนมัติเมื่อถอด Bluetooth / Android Auto",
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.weight(1f).padding(end = 8.dp),
-                        )
-                        Switch(
-                            checked = state.autoParkingOnAndroidAuto,
-                            onCheckedChange = onSetAutoParkingOnAndroidAuto,
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "เข้าเขตบ้าน (HOME) ให้เตือนใส่เลขไมล์ ODO & ปรับ Ratio อัตโนมัติ",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.weight(1f).padding(end = 8.dp),
-                        )
-                        Switch(
-                            checked = state.homeOdoPromptEnabled,
-                            onCheckedChange = onSetHomeOdoPromptEnabled,
-                        )
-                    }
-
-                    FilledTonalButton(
-                        onClick = onTriggerHomeOdoPrompt,
-                        enabled = state.activeVehicle != null,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("กรอกเลขไมล์ ODO ถึงบ้าน & ปรับ Ratio ตอนนี้ (×${"%.4f".format(state.activeVehicle?.odoScaleRatio ?: 1.0)})")
-                    }
-
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        val allPermOk = hasLocationPerm && hasBtPerm && hasNotifPerm
-                        FilterChip(
-                            selected = hasLocationPerm,
-                            onClick = {
-                                missingPermissionsLauncher.launch(
-                                    arrayOf(
-                                        Manifest.permission.ACCESS_FINE_LOCATION,
-                                        Manifest.permission.ACCESS_COARSE_LOCATION,
-                                    )
-                                )
-                            },
-                            label = { Text(if (hasLocationPerm) "✓ Location" else "⚠ ขอ Location") },
-                        )
-                        FilterChip(
-                            selected = hasBtPerm,
-                            onClick = {
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                    missingPermissionsLauncher.launch(
-                                        arrayOf(
-                                            Manifest.permission.BLUETOOTH_CONNECT,
-                                            Manifest.permission.BLUETOOTH_SCAN,
-                                        )
-                                    )
-                                }
-                            },
-                            label = { Text(if (hasBtPerm) "✓ Bluetooth" else "⚠ ขอ Bluetooth") },
-                        )
-                        FilterChip(
-                            selected = hasNotifPerm,
-                            onClick = {
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                    missingPermissionsLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
-                                }
-                            },
-                            label = { Text(if (hasNotifPerm) "✓ แจ้งเตือน" else "⚠ ขอแจ้งเตือน") },
-                        )
-                        if (!allPermOk) {
-                            FilterChip(
-                                selected = false,
-                                onClick = {
-                                    val req = buildList {
-                                        add(Manifest.permission.ACCESS_FINE_LOCATION)
-                                        add(Manifest.permission.ACCESS_COARSE_LOCATION)
-                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                            add(Manifest.permission.BLUETOOTH_CONNECT)
-                                            add(Manifest.permission.BLUETOOTH_SCAN)
-                                        }
-                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                            add(Manifest.permission.POST_NOTIFICATIONS)
-                                        }
-                                    }.toTypedArray()
-                                    missingPermissionsLauncher.launch(req)
-                                },
-                                label = { Text("ขอสิทธิ์ทั้งหมด") },
-                            )
-                        }
-                    }
-
-                    Text(
-                        text = "หากไอคอน CarHub ไม่ขึ้นบนจอรถ: เปิดตั้งค่า Android Auto -> แตะเวอร์ชัน 10 ครั้ง -> เปิด Unknown sources",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-
-                    OutlinedButton(
-                        onClick = {
-                            val openedSettings = runCatching {
-                                context.startActivity(
-                                    Intent("com.google.android.projection.gearhead.SETTINGS")
-                                        .setPackage("com.google.android.projection.gearhead")
-                                )
-                                true
-                            }.getOrDefault(false)
-                            val openedLauncher = if (!openedSettings) {
-                                runCatching {
-                                    context.packageManager
-                                        .getLaunchIntentForPackage("com.google.android.projection.gearhead")
-                                        ?.let {
-                                            context.startActivity(it)
-                                            true
-                                        } ?: false
-                                }.getOrDefault(false)
-                            } else {
-                                true
-                            }
-                            if (!openedLauncher) {
-                                runCatching {
-                                    context.startActivity(
-                                        Intent(
-                                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                            Uri.parse("package:com.google.android.projection.gearhead"),
-                                        )
-                                    )
-                                }.onFailure {
-                                    runCatching {
-                                        context.startActivity(Intent(Settings.ACTION_SETTINGS))
-                                    }
-                                }
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("เปิดตั้งค่า Android Auto")
-                    }
-                }
-            }
-        }
+        item { BluetoothAndAutoDriveCard() }
 
         item {
             Card(modifier = Modifier.fillMaxWidth()) {
@@ -1485,6 +1680,26 @@ fun SettingsScreen(
             confirmButton = { Button(onClick = onApplyFuelioImport) { Text("Apply Import") } },
             dismissButton = { TextButton(onClick = onCancelFuelioImport) { Text("Cancel") } },
         )
+    }
+
+    if (showAutoStartBtPicker) {
+        val targetVehicle = state.activeVehicle
+        if (targetVehicle == null) {
+            showAutoStartBtPicker = false
+        } else {
+            BluetoothDevicePickerDialog(
+                mode = BluetoothPickerMode.CAR_STEREO,
+                selectedMac = targetVehicle.btStereoMac,
+                onDismiss = { showAutoStartBtPicker = false },
+                onSelectDevice = { pickedName, pickedMac ->
+                    onUpdateVehicleCarBluetooth(targetVehicle.id, pickedName, pickedMac)
+                    showAutoStartBtPicker = false
+                },
+                onClearSelection = {
+                    onUpdateVehicleCarBluetooth(targetVehicle.id, "", "")
+                },
+            )
+        }
     }
 
     if (showClearDemoConfirm) {

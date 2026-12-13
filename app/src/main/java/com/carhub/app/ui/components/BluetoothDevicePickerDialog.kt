@@ -73,7 +73,7 @@ sealed interface BluetoothLoadResult {
 }
 
 private val CAR_STEREO_KEYWORDS = listOf(
-    "car", "audio", "honda", "toyota", "byd", "mazda", "nissan", "bmw", "benz",
+    "finnix", "alpha", "xlink", "car", "audio", "honda", "toyota", "byd", "mazda", "nissan", "bmw", "benz",
     "ford", "isuzu", "mitsubishi", "suzuki", "mg", "ora", "haval", "atto", "dolphin",
     "seal", "handsfree", "hft", "multimedia", "sync", "mylink", "pioneer", "kenwood",
     "alpine", "jvc", "sony", "clarion", "android auto", "carplay", "bt",

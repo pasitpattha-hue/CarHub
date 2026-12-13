@@ -36,8 +36,8 @@ android {
     applicationId = "com.carhub.app"
     minSdk = 26
     targetSdk = 36
-    versionCode = ciVersionCode ?: 101
-    versionName = ciVersionName ?: "1.1.0"
+    versionCode = ciVersionCode ?: 102
+    versionName = ciVersionName ?: "1.2.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     buildConfigField("String", "GEMINI_API_KEY", "\"$escapedGeminiKey\"")
@@ -122,6 +122,7 @@ dependencies {
   implementation(libs.androidx.work.runtime.ktx)
   implementation(libs.androidx.car.app)
   implementation(libs.androidx.car.app.projected)
+  implementation(libs.play.services.auth)
   implementation(libs.play.services.location)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)

@@ -148,3 +148,25 @@ CarHub includes an automated OTA workflow ([`.github/workflows/release-ota.yml`]
 4. **Install OTA on Devices**:
    - **Android Head Unit (`ALPHA FINNIX`)**: **Settings → อัปเดตแอป OTA → เช็กอัปเดตล่าสุด → ดาวน์โหลด → ติดตั้งทับปกติ**
    - **Phone + Android Auto / Xlink**: Download the APK via **Settings → อัปเดตแอป OTA**, then tap **เปิดด้วย UnknownAuto / KingInstaller (คงสิทธิ์ Android Auto)** to keep `com.android.vending` Play Store attribution.
+
+---
+
+## 9. Google Sign-In (Gmail OAuth) & Drive Auto-Restore Setup (Personal / Testing Mode)
+
+CarHub supports **Sign in with Gmail (Google OAuth 2.0)** on both Android and Desktop so fresh installs automatically restore `carhub-config.json` from Google Drive (`appDataFolder`), locate or create `YYYY_CarHub`, and sync all 12 tabs directly via **Google Sheets API v4** (keeping Apps Script URL as an optional fallback).
+
+1. Open Google Cloud Console and create/select a project.
+2. Enable **Google Drive API** and **Google Sheets API** under **APIs & Services → Library**.
+3. Configure **Google Auth Platform / OAuth consent screen**:
+   - Audience: **External**, Publishing status: **Testing** (free for personal use — no Google verification required).
+   - Add your Gmail address under **Test users**.
+   - Scopes: `drive.appdata`, `drive.file`, `drive.readonly`, `spreadsheets`, `userinfo.email`, `userinfo.profile`.
+4. **Android OAuth Client (`com.carhub.app`):**
+   - Go to **Clients → Create Client → Android**.
+   - Package name: `com.carhub.app`
+   - SHA-1 certificate fingerprint: use the SHA-1 from your release keystore (`keytool -list -v -keystore my-upload-key.jks` or `apksigner verify --print-certs ...`). No Client ID or Secret needs to be embedded in the APK.
+5. **Desktop OAuth Client (`CarHub.exe`):**
+   - Go to **Clients → Create Client → Web application**.
+   - Authorized JavaScript origins: `http://127.0.0.1:4185`
+   - Authorized redirect URIs: `http://127.0.0.1:4185/oauth2callback`
+   - Paste the generated **Client ID** into **Settings → เข้าสู่ระบบด้วย Gmail** in `CarHub.exe` (or store it privately in gitignored `desktop/carhub-local.json` under `"googleClientId"`).

@@ -17,6 +17,16 @@ import type {
 } from '../types/carhub';
 import { CARHUB_SHEET_TABS, DEFAULT_GAS_URL, DEFAULT_SPREADSHEET_ID } from '../utils/constants';
 import { extractSpreadsheetId, roundMoney } from '../utils/formatters';
+import { clearStoredGoogleAuth } from './googleDriveAuth';
+import {
+  createCarHubWorkbookInDrive,
+  findCarHubWorkbookInDrive,
+  GoogleAuthExpiredError,
+  pullTwelveTabsViaSheetsApi,
+  pushTwelveTabsViaSheetsApi,
+  readDriveAppConfig,
+  saveDriveAppConfig,
+} from './googleSheetsDirectSync';
 
 export const CARHUB_APPS_SCRIPT_TEMPLATE = `// === CarHub Unified 12-Tab Sync Hub (Mobile Android + Desktop PC + Money Expense Bridge) ===
 // วิธีติดตั้ง (ครั้งเดียว ใช้ได้ทั้งมือถือและคอม):
@@ -840,6 +850,7 @@ export interface CarHubCloudSyncResult {
   message: string;
   spreadsheetId: string;
   mergedYearData: CarHubYearData;
+  discoveredGasUrl?: string;
 }
 
 async function pullSheetsViaGviz(resolvedSheetId: string): Promise<Record<string, string[][]>> {
@@ -885,19 +896,20 @@ export async function syncCarHubCloud(params: {
   spreadsheetId: string;
   gasUrl: string;
   pushOnly?: boolean;
+  accessToken?: string;
+  autoSaveDriveConfig?: boolean;
 }): Promise<CarHubCloudSyncResult> {
-  const { yearData, spreadsheetId, gasUrl, pushOnly = false } = params;
+  const {
+    yearData,
+    spreadsheetId,
+    gasUrl,
+    pushOnly = false,
+    accessToken,
+    autoSaveDriveConfig = true,
+  } = params;
   let resolvedSheetId = isValidSpreadsheetId(spreadsheetId) ? extractSpreadsheetId(spreadsheetId) : '';
-  const validGas = isValidGasUrl(gasUrl) ? gasUrl.trim() : '';
-
-  if (!resolvedSheetId && !validGas) {
-    return {
-      ok: false,
-      message: 'บันทึกข้อมูลในเครื่องแล้ว (วาง Apps Script URL ในตั้งค่าเพื่อซิงค์กับมือถือ)',
-      spreadsheetId: '',
-      mergedYearData: yearData,
-    };
-  }
+  let validGas = isValidGasUrl(gasUrl) ? gasUrl.trim() : '';
+  let discoveredGasUrl: string | undefined;
 
   let workingYearData = yearData;
   let gasWarning = '';
@@ -905,6 +917,109 @@ export async function syncCarHubCloud(params: {
     deletedIds: getDeletedSyncIds(),
     lastSyncedIds: getLastSyncedIds(),
   };
+
+  if (accessToken && accessToken.trim()) {
+    const cleanToken = accessToken.trim();
+    try {
+      if (!resolvedSheetId || !validGas) {
+        try {
+          const appCfg = await readDriveAppConfig(cleanToken);
+          if (appCfg?.config) {
+            if (!resolvedSheetId && isValidSpreadsheetId(appCfg.config.spreadsheetId)) {
+              resolvedSheetId = extractSpreadsheetId(appCfg.config.spreadsheetId);
+            }
+            if (!validGas && isValidGasUrl(appCfg.config.gasUrl)) {
+              validGas = appCfg.config.gasUrl.trim();
+              discoveredGasUrl = validGas;
+            }
+          }
+        } catch (err) {
+          if (err instanceof GoogleAuthExpiredError) throw err;
+        }
+      }
+
+      if (!resolvedSheetId) {
+        resolvedSheetId = (await findCarHubWorkbookInDrive(cleanToken, workingYearData.year)) || '';
+      }
+      if (!resolvedSheetId) {
+        resolvedSheetId = (await createCarHubWorkbookInDrive(cleanToken, workingYearData.year)) || '';
+      }
+      if (!resolvedSheetId) {
+        throw new Error(`ไม่สามารถสร้างหรือค้นหาไฟล์ ${workingYearData.year}_CarHub บน Google Drive ได้`);
+      }
+
+      let pulled = await pullTwelveTabsViaSheetsApi(cleanToken, resolvedSheetId);
+      if (!pulled) {
+        const rediscovered =
+          (await findCarHubWorkbookInDrive(cleanToken, workingYearData.year)) ||
+          (await createCarHubWorkbookInDrive(cleanToken, workingYearData.year));
+        if (!rediscovered) {
+          throw new Error(`ไม่พบไฟล์ ${workingYearData.year}_CarHub บน Google Drive`);
+        }
+        resolvedSheetId = rediscovered;
+        pulled = (await pullTwelveTabsViaSheetsApi(cleanToken, resolvedSheetId)) ?? {
+          existingTitles: new Set<string>(),
+          sheets: {},
+        };
+      }
+
+      if (!pushOnly) {
+        workingYearData = mergeRemoteSheetsIntoYearData(workingYearData, pulled.sheets, syncMeta);
+      }
+
+      const sheetsPayload = buildTwelveTabPayload(workingYearData);
+      await pushTwelveTabsViaSheetsApi(cleanToken, resolvedSheetId, pulled.existingTitles, sheetsPayload);
+
+      setLastSyncedIds([
+        ...workingYearData.maintenanceSchedules.map((s) => s.scheduleId),
+        ...workingYearData.maintenanceLogs.map((m) => m.maintenanceId),
+        ...workingYearData.emergencyDocs.map((d) => d.docId),
+        ...workingYearData.geofences.map((g) => g.geofenceId),
+      ]);
+
+      if (autoSaveDriveConfig) {
+        try {
+          await saveDriveAppConfig(cleanToken, {
+            schemaVersion: 1,
+            spreadsheetId: resolvedSheetId,
+            gasUrl: validGas,
+            activeYear: workingYearData.year,
+            autoCloudSync: true,
+            updatedAt: new Date().toISOString(),
+            updatedBy: 'desktop',
+          });
+        } catch (err) {
+          if (err instanceof GoogleAuthExpiredError) throw err;
+        }
+      }
+
+      return {
+        ok: true,
+        spreadsheetId: resolvedSheetId,
+        mergedYearData: workingYearData,
+        discoveredGasUrl,
+        message: `ซิงค์ Google Drive / Sheets สำเร็จ (Gmail OAuth • ${workingYearData.year}_CarHub • รถ ${workingYearData.vehicles.length} คัน • ทริป ${workingYearData.tripLogs.length})`,
+      };
+    } catch (err) {
+      if (err instanceof GoogleAuthExpiredError) {
+        clearStoredGoogleAuth();
+        if (!validGas && !resolvedSheetId) {
+          throw err;
+        }
+      } else if (!validGas && !resolvedSheetId) {
+        throw err;
+      }
+    }
+  }
+
+  if (!resolvedSheetId && !validGas) {
+    return {
+      ok: false,
+      message: 'บันทึกข้อมูลในเครื่องแล้ว (เข้าสู่ระบบ Gmail หรือวาง Apps Script URL ในตั้งค่าเพื่อซิงค์กับมือถือ)',
+      spreadsheetId: '',
+      mergedYearData: yearData,
+    };
+  }
 
   // Step 1: Pull & Merge
   if (!pushOnly) {
