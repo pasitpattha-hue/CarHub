@@ -150,7 +150,11 @@ object MaintenanceForecastEngine {
                 confidence = forecast.confidence.wireValue,
                 remainingKm = forecast.remainingKm,
                 remainingDays = forecast.remainingDays,
-                categoryHint = "รถยนต์",
+                categoryHint = if (forecast.schedule.category == com.carhub.app.data.model.MaintenanceCategory.TAX_INSURANCE) {
+                    "ต่อภาษี/ประกันรถ"
+                } else {
+                    "บำรุงรักษารถยนต์"
+                },
                 updatedAt = updatedAt,
             )
         }
@@ -211,6 +215,11 @@ object MaintenanceForecastEngine {
         )
 
         val events = mutableListOf<HubOutboxEntity>()
+        val outboxSubCategory = if (category == com.carhub.app.data.model.MaintenanceCategory.TAX_INSURANCE) {
+            "ต่อภาษี/พ.ร.บ./ประกันรถ"
+        } else {
+            "บำรุงรักษารถยนต์"
+        }
         // Only emit parts outbox event when parts were NOT pre-bought (prevents double counting!)
         if (cleanParts > 0.0 && !partsPreBought) {
             events.add(
@@ -219,10 +228,10 @@ object MaintenanceForecastEngine {
                     sourceApp = "car_hub",
                     sourceYear = year,
                     type = "expense",
-                    subCategory = "รถยนต์",
+                    subCategory = outboxSubCategory,
                     amount = cleanParts,
                     date = date,
-                    title = "$title (Parts)",
+                    title = "$title (อะไหล่/บิล)",
                     note = workshopName.ifBlank { note },
                     linkedEntityId = logId,
                     status = "pending_review",
@@ -237,10 +246,10 @@ object MaintenanceForecastEngine {
                     sourceApp = "car_hub",
                     sourceYear = year,
                     type = "expense",
-                    subCategory = "รถยนต์",
+                    subCategory = outboxSubCategory,
                     amount = cleanLabor,
                     date = date,
-                    title = "$title (Labor)",
+                    title = "$title (ค่าแรง)",
                     note = workshopName.ifBlank { note },
                     linkedEntityId = logId,
                     status = "pending_review",

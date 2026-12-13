@@ -69,7 +69,7 @@ export function Header({
   }> = [
     { id: 'overview', label: 'ภาพรวม & TCO', icon: LayoutDashboard },
     { id: 'fuel', label: 'เติมน้ำมัน / ชาร์จไฟ', icon: Fuel, badge: counts.fuel },
-    { id: 'trips', label: 'ทริป & ODO', icon: Route, badge: counts.trips },
+    { id: 'trips', label: 'เดินทาง & ค่าทางด่วน', icon: Route, badge: counts.trips },
     { id: 'maintenance', label: 'ซ่อมบำรุง & ลมยาง', icon: Wrench, badge: counts.maintenance },
     { id: 'obd', label: 'OBD-II & DTC', icon: Activity, badge: counts.dtcActive || undefined },
     { id: 'parking', label: 'จอดรถ & เอกสารฉุกเฉิน', icon: MapPin, badge: counts.parking },

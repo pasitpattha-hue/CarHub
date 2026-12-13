@@ -36,6 +36,8 @@ import com.carhub.app.data.model.formatMoney2Dec
 import com.carhub.app.data.model.roundMoney
 import com.carhub.app.data.remote.CarHubCloudSyncClient
 import com.carhub.app.data.remote.CarHubDriveSyncSerializer
+import com.carhub.app.data.remote.ScannedInsurancePolicy
+import com.carhub.app.data.remote.ScannedMaintenanceItem
 import com.carhub.app.domain.DtcClearToken
 import com.carhub.app.domain.DrivingAnalyticsEngine
 import com.carhub.app.domain.DrivingSummaryStats
@@ -44,7 +46,6 @@ import com.carhub.app.domain.FuelConsumptionEngine
 import com.carhub.app.domain.FuelioImportResult
 import com.carhub.app.domain.FuelioImporter
 import com.carhub.app.domain.MaintenanceForecastEngine
-import com.carhub.app.domain.MaintenancePresetCatalog
 import com.carhub.app.domain.MockObdAdapter
 import com.carhub.app.domain.ObdConnectionProfile
 import com.carhub.app.domain.ObdLiveSnapshot
@@ -63,6 +64,7 @@ import com.carhub.app.service.HeadUnitDisplayMode
 import com.carhub.app.service.HeadUnitRailSide
 import com.carhub.app.service.HomeArrivalOdoPrompter
 import com.carhub.app.service.LiveDriveBus
+import com.carhub.app.service.MaintenanceAlertNotifier
 import com.carhub.app.service.PendingHomeOdoPrompt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -133,6 +135,7 @@ data class CarHubUiState(
     val avoidRightEdgeOverlays: Boolean = true,
     val keepScreenOnInCar: Boolean = true,
     val autoTripOnHeadUnitBoot: Boolean = false,
+    val autoCaptureTollNotifications: Boolean = false,
     val drivingSummary: DrivingSummaryStats = DrivingSummaryStats(),
 ) {
     val activeVehicle: VehicleEntity?
@@ -167,6 +170,7 @@ private data class TransientState(
     val avoidRightEdgeOverlays: Boolean = true,
     val keepScreenOnInCar: Boolean = true,
     val autoTripOnHeadUnitBoot: Boolean = false,
+    val autoCaptureTollNotifications: Boolean = false,
 )
 
 private data class AutomationBundle(
@@ -196,6 +200,7 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
             avoidRightEdgeOverlays = CarHubAutomationPrefs.isAvoidRightEdgeOverlays(application),
             keepScreenOnInCar = CarHubAutomationPrefs.isKeepScreenOnInCar(application),
             autoTripOnHeadUnitBoot = CarHubAutomationPrefs.isAutoTripOnHeadUnitBoot(application),
+            autoCaptureTollNotifications = CarHubAutomationPrefs.isAutoCaptureTollNotificationsEnabled(application),
         )
     )
     private val mockObdAdapter = MockObdAdapter()
@@ -258,7 +263,22 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 }
             }
+            triggerPmAlertCheckForYear(activeYearFlow.value)
         }
+    }
+
+    private suspend fun triggerPmAlertCheckForYear(year: Int) {
+        val appCtx = getApplication<Application>()
+        val vehicles = dao.getVehiclesByYear(year)
+        val primary = vehicles.firstOrNull { it.isPrimary } ?: vehicles.firstOrNull() ?: return
+        val schedules = dao.getSchedulesByYear(year).filter { it.vehicleId == primary.id && it.isActive }
+        if (schedules.isEmpty()) return
+        val trips = dao.getTripsByYear(year).filter { it.vehicleId == primary.id }
+        val pendingKm = trips.filter { !it.isReconciled }.sumOf { it.adjustedOdoKm }
+        val liveOdo = MaintenanceForecastEngine.computeLiveEstimatedOdo(primary.lastConfirmedOdoKm, pendingKm)
+        val logs = dao.getMaintenanceLogsByYear(year).filter { it.vehicleId == primary.id }
+        val forecasts = MaintenanceForecastEngine.evaluateSchedules(schedules, logs, liveOdo, LocalDate.now().toString())
+        MaintenanceAlertNotifier.checkAndNotify(appCtx, forecasts, primary.name)
     }
 
     override fun onCleared() {
@@ -416,6 +436,7 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
             avoidRightEdgeOverlays = tr.avoidRightEdgeOverlays,
             keepScreenOnInCar = tr.keepScreenOnInCar,
             autoTripOnHeadUnitBoot = tr.autoTripOnHeadUnitBoot,
+            autoCaptureTollNotifications = tr.autoCaptureTollNotifications,
             drivingSummary = drivingSummary,
         )
     }.stateIn(
@@ -602,6 +623,7 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
                 lastSanityIssues = rec.sanityIssues,
                 statusBanner = "เทียบเลขไมล์ ${rec.reconciledTrips.size} ทริป • ปรับ GPS Ratio เป็น ×${"%.4f".format(updatedRatio)}",
             )
+            triggerPmAlertCheckForYear(state.activeYear)
             triggerBackgroundAutoPush(state.activeYear)
         }
     }
@@ -661,7 +683,278 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
             transientFlow.value = transientFlow.value.copy(
                 statusBanner = "Saved '$title' (Outbox events: ${submission.outboxEvents.size})",
             )
+            triggerPmAlertCheckForYear(state.activeYear)
+            triggerBackgroundAutoPush(state.activeYear)
         }
+    }
+
+    fun addCustomMaintenanceEntry(
+        title: String,
+        category: MaintenanceCategory,
+        date: String,
+        odometerKm: Double,
+        enableRecurrence: Boolean,
+        intervalKm: Double?,
+        intervalMonths: Int?,
+        partsCost: Double,
+        laborCost: Double,
+        workshopName: String,
+        note: String,
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val state = uiState.value
+            val vehicle = state.activeVehicle ?: return@launch
+            val cleanTitle = title.trim()
+            if (cleanTitle.isBlank()) return@launch
+            val nowIso = Instant.now().toString()
+            val itemKey = cleanTitle.lowercase().replace(Regex("[^a-z0-9ก-ฮ]+"), "_").trim('_').ifBlank { "custom_pm" }
+
+            var createdScheduleId: String? = null
+            val cleanKm = intervalKm?.takeIf { it > 0.0 }
+            val cleanDays = intervalMonths?.takeIf { it > 0 }?.let { it * 30 }
+            if (enableRecurrence && (cleanKm != null || cleanDays != null)) {
+                val schedId = "sched_${UUID.randomUUID().toString().take(8)}"
+                createdScheduleId = schedId
+                dao.upsertSchedule(
+                    MaintenanceScheduleEntity(
+                        id = schedId,
+                        vehicleId = vehicle.id,
+                        year = state.activeYear,
+                        category = category,
+                        itemKey = itemKey,
+                        title = cleanTitle,
+                        titleTh = cleanTitle,
+                        intervalKm = cleanKm,
+                        intervalDays = cleanDays,
+                        lastDoneOdoKm = roundMoney(odometerKm),
+                        lastDoneDate = date,
+                        baselineCost = roundMoney((partsCost + laborCost).coerceAtLeast(0.0)),
+                        isActive = true,
+                        notes = note,
+                        updatedAt = nowIso,
+                    )
+                )
+            }
+
+            val logId = "maint_${UUID.randomUUID().toString().take(8)}"
+            val submission = MaintenanceForecastEngine.buildSplitMaintenanceSubmission(
+                logId = logId,
+                vehicleId = vehicle.id,
+                scheduleId = createdScheduleId,
+                year = state.activeYear,
+                category = category,
+                itemKey = itemKey,
+                title = cleanTitle,
+                date = date,
+                odometerKm = odometerKm,
+                partsCost = partsCost,
+                laborCost = laborCost,
+                partsPreBought = false,
+                workshopName = workshopName,
+                note = note,
+                updatedAt = nowIso,
+            )
+            dao.upsertMaintenanceLog(submission.maintenanceLog)
+            if (submission.outboxEvents.isNotEmpty()) {
+                dao.upsertHubOutboxBatch(submission.outboxEvents)
+            }
+            transientFlow.value = transientFlow.value.copy(
+                statusBanner = if (createdScheduleId != null) {
+                    "บันทึก \"$cleanTitle\" พร้อมรอบแจ้งเตือนแล้ว"
+                } else {
+                    "บันทึกประวัติ \"$cleanTitle\" แล้ว"
+                }
+            )
+            triggerPmAlertCheckForYear(state.activeYear)
+            triggerBackgroundAutoPush(state.activeYear)
+        }
+    }
+
+    fun saveReceiptMaintenanceItems(
+        date: String,
+        odoKm: Double,
+        workshop: String,
+        items: List<ScannedMaintenanceItem>,
+        enableRecurrencePerItem: List<Boolean>,
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val state = uiState.value
+            val vehicle = state.activeVehicle ?: return@launch
+            if (items.isEmpty()) return@launch
+            val nowIso = Instant.now().toString()
+            var savedCount = 0
+            var outboxCount = 0
+
+            items.forEachIndexed { idx, item ->
+                val cleanTitle = item.title.trim()
+                if (cleanTitle.isBlank()) return@forEachIndexed
+                val itemKey = cleanTitle.lowercase().replace(Regex("[^a-z0-9ก-ฮ]+"), "_").trim('_').ifBlank { "receipt_item" }
+                val wantRecurrence = enableRecurrencePerItem.getOrElse(idx) {
+                    item.suggestedIntervalKm != null || item.suggestedIntervalMonths != null
+                }
+                val cleanKm = item.suggestedIntervalKm?.takeIf { it > 0.0 }
+                val cleanDays = item.suggestedIntervalMonths?.takeIf { it > 0 }?.let { it * 30 }
+                var schedId: String? = null
+                if (wantRecurrence && (cleanKm != null || cleanDays != null)) {
+                    schedId = "sched_${UUID.randomUUID().toString().take(8)}"
+                    dao.upsertSchedule(
+                        MaintenanceScheduleEntity(
+                            id = schedId,
+                            vehicleId = vehicle.id,
+                            year = state.activeYear,
+                            category = item.category,
+                            itemKey = itemKey,
+                            title = cleanTitle,
+                            titleTh = cleanTitle,
+                            intervalKm = cleanKm,
+                            intervalDays = cleanDays,
+                            lastDoneOdoKm = roundMoney(odoKm),
+                            lastDoneDate = date,
+                            baselineCost = roundMoney(item.partsCost + item.laborCost),
+                            isActive = true,
+                            notes = item.note,
+                            updatedAt = nowIso,
+                        )
+                    )
+                }
+
+                val logId = "maint_${UUID.randomUUID().toString().take(8)}"
+                val submission = MaintenanceForecastEngine.buildSplitMaintenanceSubmission(
+                    logId = logId,
+                    vehicleId = vehicle.id,
+                    scheduleId = schedId,
+                    year = state.activeYear,
+                    category = item.category,
+                    itemKey = itemKey,
+                    title = cleanTitle,
+                    date = date,
+                    odometerKm = odoKm,
+                    partsCost = item.partsCost,
+                    laborCost = item.laborCost,
+                    partsPreBought = false,
+                    workshopName = workshop,
+                    note = item.note,
+                    updatedAt = nowIso,
+                )
+                dao.upsertMaintenanceLog(submission.maintenanceLog)
+                if (submission.outboxEvents.isNotEmpty()) {
+                    dao.upsertHubOutboxBatch(submission.outboxEvents)
+                    outboxCount += submission.outboxEvents.size
+                }
+                savedCount++
+            }
+
+            transientFlow.value = transientFlow.value.copy(
+                statusBanner = "บันทึก $savedCount รายการจากใบเสร็จ AI (ส่งเข้า Money Expense Hub: $outboxCount รายการ)"
+            )
+            triggerPmAlertCheckForYear(state.activeYear)
+            triggerBackgroundAutoPush(state.activeYear)
+        }
+    }
+
+    fun saveScannedInsurancePolicy(
+        policy: ScannedInsurancePolicy,
+        createRenewalReminder: Boolean,
+        logPremiumExpense: Boolean,
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val state = uiState.value
+            val vehicle = state.activeVehicle ?: return@launch
+            val nowIso = Instant.now().toString()
+            val docId = "doc_${UUID.randomUUID().toString().take(8)}"
+            dao.upsertEmergencyDoc(
+                EmergencyDocEntity(
+                    id = docId,
+                    vehicleId = vehicle.id,
+                    docType = policy.docType,
+                    title = policy.title,
+                    documentNumber = policy.policyNumber,
+                    provider = policy.provider,
+                    hotlinePhone = policy.hotlinePhone,
+                    expiryDate = policy.expiryDate,
+                    note = policy.coverageSummary,
+                    isPinnedOffline = true,
+                    updatedAt = nowIso,
+                )
+            )
+
+            if (createRenewalReminder && policy.expiryDate.length >= 10) {
+                val schedId = "sched_ins_${UUID.randomUUID().toString().take(8)}"
+                dao.upsertSchedule(
+                    MaintenanceScheduleEntity(
+                        id = schedId,
+                        vehicleId = vehicle.id,
+                        year = state.activeYear,
+                        category = MaintenanceCategory.TAX_INSURANCE,
+                        itemKey = if (policy.docType == EmergencyDocType.PRB) "prb" else "insurance",
+                        title = policy.title,
+                        titleTh = policy.title,
+                        intervalKm = null,
+                        intervalDays = 365,
+                        lastDoneOdoKm = roundMoney(vehicle.currentOdoKm),
+                        lastDoneDate = policy.startDate.take(10),
+                        baselineCost = roundMoney(policy.premiumAmount),
+                        isActive = true,
+                        notes = "หมดอายุ: ${policy.expiryDate} • ${policy.provider}",
+                        updatedAt = nowIso,
+                    )
+                )
+            }
+
+            if (logPremiumExpense && policy.premiumAmount > 0.0) {
+                val logId = "maint_ins_${UUID.randomUUID().toString().take(8)}"
+                val submission = MaintenanceForecastEngine.buildSplitMaintenanceSubmission(
+                    logId = logId,
+                    vehicleId = vehicle.id,
+                    scheduleId = null,
+                    year = state.activeYear,
+                    category = MaintenanceCategory.TAX_INSURANCE,
+                    itemKey = if (policy.docType == EmergencyDocType.PRB) "prb" else "insurance",
+                    title = "${policy.title} (${policy.provider})",
+                    date = policy.startDate.take(10),
+                    odometerKm = vehicle.currentOdoKm,
+                    partsCost = policy.premiumAmount,
+                    laborCost = 0.0,
+                    partsPreBought = false,
+                    workshopName = policy.provider,
+                    note = "เลขที่กรมธรรม์: ${policy.policyNumber}",
+                    updatedAt = nowIso,
+                )
+                dao.upsertMaintenanceLog(submission.maintenanceLog)
+                if (submission.outboxEvents.isNotEmpty()) {
+                    dao.upsertHubOutboxBatch(submission.outboxEvents)
+                }
+            }
+
+            transientFlow.value = transientFlow.value.copy(
+                statusBanner = "บันทึกกรมธรรม์ \"${policy.title}\" พร้อมเงื่อนไขความคุ้มครองลงเครื่องแล้ว"
+            )
+            triggerPmAlertCheckForYear(state.activeYear)
+            triggerBackgroundAutoPush(state.activeYear)
+        }
+    }
+
+    fun clearAllMaintenanceSchedules() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val state = uiState.value
+            dao.deleteAllMaintenanceSchedules()
+            transientFlow.value = transientFlow.value.copy(
+                statusBanner = "ล้างรายการซ่อมบำรุงเดิมทั้งหมดแล้ว (เริ่มเพิ่มเองได้เลย)"
+            )
+            triggerBackgroundAutoPush(state.activeYear)
+        }
+    }
+
+    fun setAutoCaptureTollNotifications(enabled: Boolean) {
+        CarHubAutomationPrefs.setAutoCaptureTollNotificationsEnabled(getApplication(), enabled)
+        transientFlow.value = transientFlow.value.copy(
+            autoCaptureTollNotifications = enabled,
+            statusBanner = if (enabled) {
+                "เปิดดักจับแจ้งเตือน M-Pass / Easy Pass / M-Flow อัตโนมัติแล้ว"
+            } else {
+                "ปิดดักจับแจ้งเตือน M-Pass อัตโนมัติแล้ว"
+            },
+        )
     }
 
     fun logTollOrOther(
@@ -694,23 +987,25 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
                     updatedAt = nowIso,
                 )
             )
+            val subCatLabel = if (category == TollOtherCategory.CAR_WASH) "ดูแลรถ/ล้างรถ" else "ค่าเดินทาง"
             dao.upsertHubOutbox(
                 HubOutboxEntity(
                     externalRefId = refId,
                     sourceApp = "car_hub",
                     sourceYear = state.activeYear,
                     type = "expense",
-                    subCategory = "รถยนต์",
+                    subCategory = subCatLabel,
                     amount = cleanAmount,
                     date = date,
                     title = title,
-                    note = "${category.name}: $note",
+                    note = "${category.labelTh}: $note",
                     linkedEntityId = id,
                     status = "pending_review",
                     updatedAt = nowIso,
                 )
             )
-            transientFlow.value = transientFlow.value.copy(statusBanner = "Logged $title (฿$cleanAmount)")
+            transientFlow.value = transientFlow.value.copy(statusBanner = "บันทึก $title (฿$cleanAmount) แล้ว")
+            triggerBackgroundAutoPush(state.activeYear)
         }
     }
 
@@ -1057,19 +1352,11 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
                 updatedAt = nowIso,
             )
             dao.upsertVehicle(vehicle)
-            dao.upsertSchedules(
-                MaintenancePresetCatalog.buildScheduleEntities(
-                    vehicleId = id,
-                    fuelMode = fuelMode,
-                    year = year,
-                    currentOdoKm = roundMoney(odoKm),
-                    seedDate = LocalDate.now().toString(),
-                )
-            )
             transientFlow.value = transientFlow.value.copy(
                 selectedVehicleId = id,
-                statusBanner = "Added vehicle $name with ${fuelMode.name} preset schedules",
+                statusBanner = "เพิ่มรถ $name แล้ว (สามารถเพิ่มรายการซ่อมบำรุงเองได้เลย)",
             )
+            triggerBackgroundAutoPush(year)
         }
     }
 
@@ -1440,6 +1727,7 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch(Dispatchers.IO) {
             dao.deleteEmergencyDocById(docId)
             transientFlow.value = transientFlow.value.copy(statusBanner = "ลบเอกสารฉุกเฉินแล้ว")
+            triggerBackgroundAutoPush(activeYearFlow.value)
         }
     }
 
@@ -1448,6 +1736,7 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
             dao.deleteScheduleById(scheduleId)
             val label = title.ifBlank { "รายการ" }
             transientFlow.value = transientFlow.value.copy(statusBanner = "ลบ \"$label\" ออกจากการแจ้งเตือนแล้ว")
+            triggerBackgroundAutoPush(activeYearFlow.value)
         }
     }
 
@@ -1471,6 +1760,7 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
         provider: String,
         hotlinePhone: String,
         expiryDate: String,
+        note: String = "",
     ) {
         viewModelScope.launch(Dispatchers.IO) {
             val vehicleId = uiState.value.activeVehicle?.id ?: ""
@@ -1484,11 +1774,13 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
                     provider = provider,
                     hotlinePhone = hotlinePhone,
                     expiryDate = expiryDate,
+                    note = note,
                     isPinnedOffline = true,
                     updatedAt = Instant.now().toString(),
                 )
             )
-            transientFlow.value = transientFlow.value.copy(statusBanner = "Saved offline doc: $title")
+            transientFlow.value = transientFlow.value.copy(statusBanner = "บันทึกเอกสารฉุกเฉิน: $title แล้ว")
+            triggerBackgroundAutoPush(activeYearFlow.value)
         }
     }
 

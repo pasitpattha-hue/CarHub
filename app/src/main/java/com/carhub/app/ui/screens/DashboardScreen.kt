@@ -1150,7 +1150,7 @@ private fun QuickTollPresetDialog(
     onDismiss: () -> Unit,
     onSubmit: (TollOtherCategory, String, Double) -> Unit,
 ) {
-    var selectedCategory by remember { mutableStateOf(TollOtherCategory.EASY_PASS) }
+    var selectedCategory by remember { mutableStateOf(TollOtherCategory.M_PASS) }
     var selectedAmount by remember { mutableStateOf("50") }
     var showNumpad by remember { mutableStateOf(false) }
 
@@ -1164,6 +1164,7 @@ private fun QuickTollPresetDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     listOf(
+                        TollOtherCategory.M_PASS to "M-Pass",
                         TollOtherCategory.EASY_PASS to "Easy Pass",
                         TollOtherCategory.M_FLOW to "M-Flow",
                         TollOtherCategory.PARKING to "ค่าจอดรถ",
@@ -1203,6 +1204,7 @@ private fun QuickTollPresetDialog(
                 onClick = {
                     val amt = selectedAmount.toDoubleOrNull() ?: 50.0
                     val title = when (selectedCategory) {
+                        TollOtherCategory.M_PASS -> "M-Pass Toll"
                         TollOtherCategory.M_FLOW -> "M-Flow Toll"
                         TollOtherCategory.PARKING -> "Parking Fee"
                         else -> "Easy Pass Toll"

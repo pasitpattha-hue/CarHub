@@ -173,6 +173,7 @@ object CarHubAutomationPrefs {
     const val KEY_KEEP_SCREEN_ON_IN_CAR = "head_unit_keep_screen_on"
     const val KEY_AUTO_TRIP_ON_HEAD_UNIT_BOOT = "head_unit_auto_trip_boot"
     const val KEY_ACTIVE_TRIP_CHECKPOINT_JSON = "active_trip_checkpoint_json"
+    const val KEY_AUTO_CAPTURE_TOLL_NOTIFICATIONS = "auto_capture_toll_notifications"
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -292,6 +293,13 @@ object CarHubAutomationPrefs {
 
     fun setAutoTripOnHeadUnitBoot(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_AUTO_TRIP_ON_HEAD_UNIT_BOOT, enabled).apply()
+    }
+
+    fun isAutoCaptureTollNotificationsEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_AUTO_CAPTURE_TOLL_NOTIFICATIONS, false)
+
+    fun setAutoCaptureTollNotificationsEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_AUTO_CAPTURE_TOLL_NOTIFICATIONS, enabled).apply()
     }
 
     fun getActiveTripCheckpoint(context: Context): ActiveTripCheckpoint? =

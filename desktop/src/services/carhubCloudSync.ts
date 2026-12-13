@@ -281,33 +281,38 @@ function mergeById<T>(local: T[], remote: T[], getId: (item: T) => string, merge
 function mapMaintenanceCategory(raw: string): MaintenanceCategory | null {
   const v = (raw || '').toLowerCase().trim();
   if (!v) return null;
-  if (v === 'fluid' || v.includes('oil') || v.includes('fluid') || v.includes('coolant')) return 'fluid';
-  if (v === 'tire_psi' || v === 'tire_pressure' || v.includes('tire') || v.includes('tyre') || v.includes('psi')) {
-    return 'tire_psi';
+  if (v === 'pm_scheduled' || v === 'pm' || v === 'fluid' || v.includes('oil') || v.includes('coolant')) {
+    return 'pm_scheduled';
   }
-  if (v === 'car_wash' || v.includes('wash') || v.includes('clean')) return 'car_wash';
+  if (v === 'care_cleaning' || v === 'care' || v === 'tire_psi' || v === 'tire_pressure' || v === 'car_wash' || v.includes('wash') || v.includes('clean')) {
+    return 'care_cleaning';
+  }
   if (
+    v === 'tax_insurance' ||
     v === 'renewal' ||
-    ['insurance', 'prb', 'road_tax', 'tro_inspection', 'drivers_license', 'car_loan'].includes(v) ||
+    ['insurance', 'prb', 'road_tax', 'annual_tax', 'tro_inspection', 'drivers_license', 'car_loan'].includes(v) ||
     v.includes('renew') ||
     v.includes('tax') ||
-    v.includes('insurance')
+    v.includes('insurance') ||
+    v.includes('ตรอ') ||
+    v.includes('พ.ร.บ')
   ) {
-    return 'renewal';
+    return 'tax_insurance';
   }
-  if (v === 'consumable' || v === 'care') return 'consumable';
+  if (v === 'parts_repair' || v === 'consumable' || v === 'parts' || v === 'repair') {
+    return 'parts_repair';
+  }
   return null;
 }
 
 function inferMaintenanceCategoryFromText(text: string): MaintenanceCategory {
   const t = (text || '').toLowerCase();
-  if (/oil|fluid|coolant|brake|transmission|น้ำมัน|ของเหลว|หล่อลื่น/.test(t)) return 'fluid';
-  if (/tire|tyre|psi|ยาง|ลมยาง/.test(t)) return 'tire_psi';
-  if (/wash|clean|ล้าง/.test(t)) return 'car_wash';
-  if (/insurance|renew|tax|license|registration|inspection|ประกัน|ภาษี|ทะเบียน|ตรวจสภาพ/.test(t)) {
-    return 'renewal';
+  if (/oil|fluid|coolant|brake fluid|transmission|น้ำมัน|ของเหลว|หล่อลื่น/.test(t)) return 'pm_scheduled';
+  if (/wash|clean|tire|tyre|psi|ล้าง|ทำความสะอาด|ลมยาง/.test(t)) return 'care_cleaning';
+  if (/insurance|renew|tax|license|registration|inspection|prb|ตรอ|พ\.ร\.บ|ประกัน|ภาษี|ทะเบียน/.test(t)) {
+    return 'tax_insurance';
   }
-  return 'consumable';
+  return 'parts_repair';
 }
 
 function inferMaintenanceLogCategory(
@@ -432,25 +437,16 @@ export function mergeRemoteSheetsIntoYearData(
     .map((m): MaintenanceSchedule | null => {
       const scheduleId = m.scheduleid || m.id;
       if (!scheduleId) return null;
-      const rawCat = (m.category || 'consumable').toLowerCase();
       const category: MaintenanceCategory =
-        rawCat === 'fluid' || rawCat.includes('oil') || rawCat.includes('coolant')
-          ? 'fluid'
-          : rawCat === 'tire_psi' || rawCat === 'tire_pressure'
-            ? 'tire_psi'
-            : rawCat === 'car_wash'
-              ? 'car_wash'
-              : rawCat === 'renewal' || ['insurance', 'prb', 'road_tax', 'tro_inspection', 'drivers_license'].includes(rawCat)
-                ? 'renewal'
-                : 'consumable';
+        mapMaintenanceCategory(m.category || '') || inferMaintenanceCategoryFromText(m.title || '');
       const months = toNum(m.intervalmonths, 0);
       return {
         scheduleId,
         vehicleId: m.vehicleid || '',
         title: m.title || scheduleId,
         category,
-        intervalKm: toNum(m.intervalkm, 10000),
-        intervalDays: months > 0 ? months * 30 : toNum(m.intervaldays, 180),
+        intervalKm: toNum(m.intervalkm, 0),
+        intervalDays: months > 0 ? months * 30 : toNum(m.intervaldays, 0),
         lastDoneOdo: roundMoney(toNum(m.lastdoneodo, 0)),
         lastDoneDate: m.lastdonedate || `${current.year}-01-01`,
         baselineCost: roundMoney(toNum(m.estimatedcost || m.baselinecost, 0)),
@@ -523,7 +519,12 @@ export function mergeRemoteSheetsIntoYearData(
       if (!tollId) return null;
       const rawCat = (m.category || 'other').toLowerCase();
       const category: TollOtherLog['category'] =
-        rawCat === 'easy_pass' || rawCat === 'm_flow' || rawCat === 'parking_fee' || rawCat === 'car_wash' || rawCat === 'fine'
+        rawCat === 'm_pass' ||
+        rawCat === 'easy_pass' ||
+        rawCat === 'm_flow' ||
+        rawCat === 'parking_fee' ||
+        rawCat === 'car_wash' ||
+        rawCat === 'fine'
           ? rawCat
           : rawCat === 'parking'
             ? 'parking_fee'

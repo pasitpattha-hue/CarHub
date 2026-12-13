@@ -544,6 +544,20 @@ class CarTripForegroundService : Service() {
             }
 
             if (vehicle != null) {
+                val vSchedules = dao.getSchedulesByYear(vehicle.year).filter { it.vehicleId == vehicle.id && it.isActive }
+                if (vSchedules.isNotEmpty()) {
+                    val vTrips = dao.getTripsByYear(vehicle.year).filter { it.vehicleId == vehicle.id }
+                    val pendingKm = vTrips.filter { !it.isReconciled }.sumOf { it.adjustedOdoKm }
+                    val liveOdo = com.carhub.app.domain.MaintenanceForecastEngine.computeLiveEstimatedOdo(vehicle.lastConfirmedOdoKm, pendingKm)
+                    val vLogs = dao.getMaintenanceLogsByYear(vehicle.year).filter { it.vehicleId == vehicle.id }
+                    val forecasts = com.carhub.app.domain.MaintenanceForecastEngine.evaluateSchedules(
+                        schedules = vSchedules,
+                        historyLogs = vLogs,
+                        liveEstimatedOdoKm = liveOdo,
+                        todayIso = LocalDate.now().toString(),
+                    )
+                    MaintenanceAlertNotifier.checkAndNotify(this@CarTripForegroundService, forecasts, vehicle.name)
+                }
                 CarHubCloudSyncClient.autoPushIfConfigured(this@CarTripForegroundService, dao, vehicle.year)
             }
 

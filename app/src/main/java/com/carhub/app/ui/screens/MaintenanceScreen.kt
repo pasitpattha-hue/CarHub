@@ -1,5 +1,7 @@
 package com.carhub.app.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -11,44 +13,71 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Dialpad
+import androidx.compose.material.icons.filled.DocumentScanner
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.carhub.app.data.local.MaintenanceLogEntity
 import com.carhub.app.data.local.MaintenanceScheduleEntity
 import com.carhub.app.data.model.MaintenanceCategory
-import com.carhub.app.data.model.TollOtherCategory
 import com.carhub.app.data.model.formatCurrencyComma
 import com.carhub.app.data.model.formatMoney2Dec
+import com.carhub.app.data.remote.CarHubGeminiService
+import com.carhub.app.data.remote.ScannedInsurancePolicy
+import com.carhub.app.data.remote.ScannedMaintenanceItem
+import com.carhub.app.data.remote.ScannedMaintenanceReceipt
 import com.carhub.app.domain.ScheduleForecast
 import com.carhub.app.ui.adaptive.CarHubWindowSpec
+import com.carhub.app.ui.components.CarTouchNumpadDialog
+import com.carhub.app.ui.components.NumpadPreset
+import com.carhub.app.ui.components.ScannedPolicyReviewDialog
+import com.carhub.app.ui.components.readMediaBytesForGemini
 import com.carhub.app.ui.viewmodel.CarHubUiState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
 @Composable
@@ -69,18 +98,187 @@ fun MaintenanceScreen(
         workshop: String,
         note: String,
     ) -> Unit,
-    onLogTollOrWash: (TollOtherCategory, String, Double, String, String) -> Unit,
+    onAddCustomMaintenance: (
+        title: String,
+        category: MaintenanceCategory,
+        date: String,
+        odoKm: Double,
+        enableRecurrence: Boolean,
+        intervalKm: Double?,
+        intervalMonths: Int?,
+        partsCost: Double,
+        laborCost: Double,
+        workshop: String,
+        note: String,
+    ) -> Unit,
+    onSaveReceiptItems: (
+        date: String,
+        odoKm: Double,
+        workshop: String,
+        items: List<ScannedMaintenanceItem>,
+        enableRecurrencePerItem: List<Boolean>,
+    ) -> Unit,
+    onSaveScannedPolicy: (ScannedInsurancePolicy, Boolean, Boolean) -> Unit,
     onDeleteSchedule: (scheduleId: String, title: String) -> Unit,
+    onClearAllSchedules: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
     var selectedCategory by remember { mutableStateOf<MaintenanceCategory?>(null) }
     var activeModalForecast by remember { mutableStateOf<ScheduleForecast?>(null) }
     var deletingForecast by remember { mutableStateOf<ScheduleForecast?>(null) }
-    var showTollModal by remember { mutableStateOf(false) }
+    var showAddDialog by remember { mutableStateOf(false) }
+    var showClearConfirm by remember { mutableStateOf(false) }
 
-    val filtered = if (selectedCategory == null) {
+    var isScanningAi by remember { mutableStateOf(false) }
+    var scanError by remember { mutableStateOf<String?>(null) }
+    var scannedReceipt by remember { mutableStateOf<ScannedMaintenanceReceipt?>(null) }
+    var scannedPolicy by remember { mutableStateOf<ScannedInsurancePolicy?>(null) }
+
+    val vehicleLabel = state.activeVehicle?.let { "${it.name} (${it.plateNumber})" } ?: "รถยนต์"
+
+    val receiptPickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        isScanningAi = true
+        scanError = null
+        scope.launch {
+            val media = withContext(Dispatchers.IO) { readMediaBytesForGemini(context, uri) }
+            if (media == null) {
+                isScanningAi = false
+                scanError = "อ่านไฟล์รูปใบเสร็จไม่สำเร็จ"
+                return@launch
+            }
+            val result = CarHubGeminiService.analyzeMaintenanceReceipt(
+                context = context,
+                imageBytes = media.first,
+                mimeType = media.second,
+                vehicleLabel = vehicleLabel,
+                currentOdoKm = state.liveEstimatedOdoKm,
+            )
+            isScanningAi = false
+            result.onSuccess { receipt ->
+                if (receipt.items.isEmpty()) {
+                    scanError = "ไม่พบรายการซ่อมบำรุงในรูปนี้ ลองถ่ายให้ชัดขึ้นหรือเพิ่มเองได้เลย"
+                } else {
+                    scannedReceipt = receipt
+                }
+            }.onFailure { err ->
+                scanError = err.message ?: "สแกนใบเสร็จด้วย AI ไม่สำเร็จ"
+            }
+        }
+    }
+
+    val policyPickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        isScanningAi = true
+        scanError = null
+        scope.launch {
+            val media = withContext(Dispatchers.IO) { readMediaBytesForGemini(context, uri) }
+            if (media == null) {
+                isScanningAi = false
+                scanError = "รองรับเฉพาะไฟล์รูปภาพ หรือ PDF ขนาดไม่เกิน 12 MB"
+                return@launch
+            }
+            val result = CarHubGeminiService.analyzeInsurancePolicy(
+                context = context,
+                fileBytes = media.first,
+                mimeType = media.second,
+                vehicleLabel = vehicleLabel,
+            )
+            isScanningAi = false
+            result.onSuccess { scannedPolicy = it }
+                .onFailure { scanError = it.message ?: "สแกนกรมธรรม์ด้วย AI ไม่สำเร็จ" }
+        }
+    }
+
+    val filteredSchedules = if (selectedCategory == null) {
         state.forecasts
     } else {
         state.forecasts.filter { it.schedule.category == selectedCategory }
+    }
+    val filteredLogs = if (selectedCategory == null) {
+        state.maintenanceLogs
+    } else {
+        state.maintenanceLogs.filter { it.category == selectedCategory }
+    }
+
+    @Composable
+    fun ActionStripCard() {
+        Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "ซ่อมบำรุง & ภาษี/ประกัน (ตั้งรอบเองทั้งหมด)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = "แจ้งเตือนตามระยะ ODO หรือ เวลา (อย่างใดถึงก่อน) • ส่งยอดที่มีราคาเข้า Money Expense",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (state.schedules.isNotEmpty()) {
+                        IconButton(onClick = { showClearConfirm = true }) {
+                            Icon(
+                                imageVector = Icons.Default.DeleteSweep,
+                                contentDescription = "ล้างรายการแจ้งเตือนทั้งหมด",
+                                tint = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Button(
+                        onClick = { showAddDialog = true },
+                        modifier = Modifier.heightIn(min = windowSpec.minTouchHeightDp.dp),
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("เพิ่มรายการเอง", fontWeight = FontWeight.Bold)
+                    }
+                    FilledTonalButton(
+                        enabled = !isScanningAi,
+                        onClick = { receiptPickerLauncher.launch("image/*") },
+                        modifier = Modifier.heightIn(min = windowSpec.minTouchHeightDp.dp),
+                    ) {
+                        if (isScanningAi) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Default.DocumentScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("สแกนใบเสร็จ AI", fontWeight = FontWeight.SemiBold)
+                    }
+                    OutlinedButton(
+                        enabled = !isScanningAi,
+                        onClick = { policyPickerLauncher.launch(arrayOf("image/*", "application/pdf")) },
+                        modifier = Modifier.heightIn(min = windowSpec.minTouchHeightDp.dp),
+                    ) {
+                        Icon(Icons.Default.Shield, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("สแกนกรมธรรม์ AI", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+
+                scanError?.let { err ->
+                    Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+            }
+        }
     }
 
     @Composable
@@ -92,13 +290,14 @@ fun MaintenanceScreen(
             FilterChip(
                 selected = selectedCategory == null,
                 onClick = { selectedCategory = null },
-                label = { Text("All (${state.forecasts.size})") },
+                label = { Text("ทั้งหมด (${state.forecasts.size})") },
             )
             MaintenanceCategory.entries.forEach { cat ->
+                val count = state.forecasts.count { it.schedule.category == cat }
                 FilterChip(
                     selected = selectedCategory == cat,
                     onClick = { selectedCategory = cat },
-                    label = { Text(cat.name) },
+                    label = { Text("${cat.labelTh} ($count)") },
                 )
             }
         }
@@ -120,9 +319,9 @@ fun MaintenanceScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("${sch.title} (${sch.titleTh})", fontWeight = FontWeight.Bold)
+                        Text(sch.titleTh.ifBlank { sch.title }, fontWeight = FontWeight.Bold)
                         Text(
-                            text = "Trigger: ${forecast.triggerReason} • Est. ฿${formatCurrencyComma(forecast.estimatedCost)} (${forecast.confidence.wireValue})",
+                            text = "${sch.category.labelTh} • แจ้งเตือนจาก ${forecast.triggerReason} • งบ ~฿${formatCurrencyComma(forecast.estimatedCost)}",
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
@@ -145,23 +344,36 @@ fun MaintenanceScreen(
 
                 val kmLabel = if (sch.intervalKm != null && sch.intervalKm > 0.0) {
                     forecast.remainingKm?.let { rem ->
-                        if (rem < 0) "Overdue ${-rem.toInt()} km" else "${rem.toInt()} km left"
+                        if (rem <= 0) "เลยกำหนด ${-rem.toInt()} กม." else "เหลือ ${rem.toInt()} กม."
                     } ?: ""
                 } else {
                     ""
                 }
                 val daysLabel = forecast.remainingDays?.let { d ->
-                    if (d < 0) "Overdue ${-d}d" else "${d}d left"
+                    if (d <= 0) "เลยกำหนด ${-d} วัน" else "เหลือ $d วัน"
                 } ?: ""
-                val psiLabel = if (sch.frontPsiTarget != null) " • PSI ${sch.frontPsiTarget.toInt()}/${sch.rearPsiTarget?.toInt()}" else ""
                 Text(
-                    text = listOf(kmLabel, daysLabel).filter { it.isNotBlank() }.joinToString(" • ") + psiLabel,
+                    text = listOf(kmLabel, daysLabel).filter { it.isNotBlank() }.joinToString(" • ").ifBlank { "ตั้งรอบแจ้งเตือนแล้ว" },
                     style = MaterialTheme.typography.labelMedium,
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 LinearProgressIndicator(
                     progress = { forecast.urgencyScore.toFloat().coerceIn(0f, 1f) },
                     modifier = Modifier.fillMaxWidth().height(if (windowSpec.isAutomotiveSizing) 8.dp else 4.dp),
+                )
+            }
+        }
+    }
+
+    @Composable
+    fun EmptySchedulesCard() {
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("ยังไม่มีรายการรอบซ่อมบำรุง", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Text(
+                    text = "กด \"+ เพิ่มรายการเอง\" เพื่อกรอกชิ้นส่วน 5 ขั้นตอน (เช่น Engine Coolant) หรือกด \"สแกนใบเสร็จ AI\" / \"สแกนกรมธรรม์ AI\" ได้เลย",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
@@ -176,9 +388,14 @@ fun MaintenanceScreen(
                 modifier = Modifier.weight(1.15f).fillMaxHeight(),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                item { ActionStripCard() }
                 item { CategoryChipsRow() }
-                items(filtered, key = { it.schedule.id }) { forecast ->
-                    ScheduleForecastCard(forecast = forecast)
+                if (filteredSchedules.isEmpty()) {
+                    item { EmptySchedulesCard() }
+                } else {
+                    items(filteredSchedules, key = { it.schedule.id }) { forecast ->
+                        ScheduleForecastCard(forecast = forecast)
+                    }
                 }
             }
             LazyColumn(
@@ -186,25 +403,14 @@ fun MaintenanceScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 item {
-                    Button(
-                        onClick = { showTollModal = true },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = windowSpec.minTouchHeightDp.dp),
-                    ) {
-                        Text("+ ทางด่วน / ล้างรถ / ค่าปรับ / ที่จอด", fontWeight = FontWeight.Bold)
-                    }
-                }
-                item {
                     Text(
-                        text = "Recent Maintenance & Tolls (${state.maintenanceLogs.size + state.tollsOther.size})",
+                        text = "ประวัติซ่อมบำรุง & ค่าดูแลรถ (${filteredLogs.size})",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                     )
                 }
-                items(state.maintenanceLogs.take(10)) { log ->
+                items(filteredLogs.take(20), key = { it.id }) { log ->
                     MaintenanceHistoryCard(log = log)
-                }
-                items(state.tollsOther.take(10)) { toll ->
-                    TollOtherHistoryCard(toll = toll)
                 }
             }
         }
@@ -213,27 +419,60 @@ fun MaintenanceScreen(
             modifier = Modifier.fillMaxSize().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            item { ActionStripCard() }
             item { CategoryChipsRow() }
-            item {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = { showTollModal = true },
-                        modifier = Modifier.weight(1f).heightIn(min = windowSpec.minTouchHeightDp.dp),
-                    ) {
-                        Text("+ Toll / Wash / Fine")
-                    }
+            if (filteredSchedules.isEmpty()) {
+                item { EmptySchedulesCard() }
+            } else {
+                items(filteredSchedules, key = { it.schedule.id }) { forecast ->
+                    ScheduleForecastCard(forecast = forecast)
                 }
             }
-            items(filtered, key = { it.schedule.id }) { forecast ->
-                ScheduleForecastCard(forecast = forecast)
-            }
             item {
-                Text("Recent Maintenance & Tolls (${state.maintenanceLogs.size + state.tollsOther.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Text(
+                    text = "ประวัติซ่อมบำรุง & ค่าดูแลรถ (${filteredLogs.size})",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                )
             }
-            items(state.maintenanceLogs.take(10)) { log ->
+            items(filteredLogs.take(20), key = { it.id }) { log ->
                 MaintenanceHistoryCard(log = log)
             }
         }
+    }
+
+    if (showAddDialog) {
+        AddCustomMaintenanceDialog(
+            liveOdoKm = state.liveEstimatedOdoKm,
+            onDismiss = { showAddDialog = false },
+            onSave = { title, cat, date, odo, recur, intKm, intMonths, parts, labor, shop, note ->
+                onAddCustomMaintenance(title, cat, date, odo, recur, intKm, intMonths, parts, labor, shop, note)
+                showAddDialog = false
+            },
+        )
+    }
+
+    scannedReceipt?.let { receipt ->
+        ScannedReceiptReviewDialog(
+            receipt = receipt,
+            defaultOdoKm = state.liveEstimatedOdoKm,
+            onDismiss = { scannedReceipt = null },
+            onConfirm = { date, odo, workshop, items, recurFlags ->
+                onSaveReceiptItems(date, odo, workshop, items, recurFlags)
+                scannedReceipt = null
+            },
+        )
+    }
+
+    scannedPolicy?.let { policy ->
+        ScannedPolicyReviewDialog(
+            initial = policy,
+            onDismiss = { scannedPolicy = null },
+            onSave = { edited, reminder, logExpense ->
+                onSaveScannedPolicy(edited, reminder, logExpense)
+                scannedPolicy = null
+            },
+        )
     }
 
     activeModalForecast?.let { forecast ->
@@ -261,37 +500,16 @@ fun MaintenanceScreen(
         )
     }
 
-    if (showTollModal) {
-        TollWashDialog(
-            onDismiss = { showTollModal = false },
-            onSave = { cat, title, amt, date, note ->
-                onLogTollOrWash(cat, title, amt, date, note)
-                showTollModal = false
-            },
-        )
-    }
-
     deletingForecast?.let { target ->
         val sch = target.schedule
-        val isCarLoan = sch.itemKey == "car_loan"
         AlertDialog(
             onDismissRequest = { deletingForecast = null },
-            title = {
-                Text(if (isCarLoan) "ลบรายการค่างวดรถ?" else "ลบรายการแจ้งเตือนซ่อมบำรุง?")
-            },
-            text = {
-                Text(
-                    if (isCarLoan) {
-                        "ยืนยันลบ \"${sch.titleTh}\" (เช่น ผ่อนหมดแล้ว) ออกจากการแจ้งเตือนและคาดการณ์งบประมาณ?"
-                    } else {
-                        "ยืนยันลบ \"${sch.title} (${sch.titleTh})\" ออกจากการแจ้งเตือน?"
-                    }
-                )
-            },
+            title = { Text("ลบรายการแจ้งเตือนซ่อมบำรุง?") },
+            text = { Text("ยืนยันลบ \"${sch.titleTh.ifBlank { sch.title }}\" ออกจากการแจ้งเตือน?") },
             confirmButton = {
                 Button(
                     onClick = {
-                        onDeleteSchedule(sch.id, sch.titleTh)
+                        onDeleteSchedule(sch.id, sch.titleTh.ifBlank { sch.title })
                         deletingForecast = null
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
@@ -299,44 +517,396 @@ fun MaintenanceScreen(
                     Text("ยืนยันลบ")
                 }
             },
-            dismissButton = {
-                TextButton(onClick = { deletingForecast = null }) { Text("ยกเลิก") }
+            dismissButton = { TextButton(onClick = { deletingForecast = null }) { Text("ยกเลิก") } },
+        )
+    }
+
+    if (showClearConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirm = false },
+            title = { Text("ล้างรายการรอบซ่อมบำรุงทั้งหมด?") },
+            text = { Text("จะลบรายการแจ้งเตือน PM/ค่าดูแลที่ตั้งไว้ทั้งหมด (${state.schedules.size} รายการ) เพื่อเริ่มใส่เองใหม่ทั้งหมด ยืนยันไหมครับ?") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onClearAllSchedules()
+                        showClearConfirm = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                ) {
+                    Text("ล้างทั้งหมด")
+                }
+            },
+            dismissButton = { TextButton(onClick = { showClearConfirm = false }) { Text("ยกเลิก") } },
+        )
+    }
+}
+
+@Composable
+private fun MaintenanceHistoryCard(log: MaintenanceLogEntity) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("${log.date} • ${log.title}", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                Text("฿${formatCurrencyComma(log.totalCost)}", fontWeight = FontWeight.Bold)
+            }
+            Text(
+                text = "${log.category.labelTh} • อะไหล่ ฿${formatCurrencyComma(log.partsCost)} + ค่าแรง ฿${formatCurrencyComma(log.laborCost)} • ODO ${"%,.0f".format(log.odometerKm)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (log.workshopName.isNotBlank() || log.note.isNotBlank()) {
+                Text(
+                    text = listOf(log.workshopName, log.note).filter { it.isNotBlank() }.joinToString(" • "),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AddCustomMaintenanceDialog(
+    liveOdoKm: Double,
+    onDismiss: () -> Unit,
+    onSave: (
+        title: String,
+        category: MaintenanceCategory,
+        date: String,
+        odoKm: Double,
+        enableRecurrence: Boolean,
+        intervalKm: Double?,
+        intervalMonths: Int?,
+        partsCost: Double,
+        laborCost: Double,
+        workshop: String,
+        note: String,
+    ) -> Unit,
+) {
+    var title by remember { mutableStateOf("") }
+    var category by remember { mutableStateOf(MaintenanceCategory.PM_SCHEDULED) }
+    var odoText by remember { mutableStateOf(if (liveOdoKm > 0.0) liveOdoKm.toInt().toString() else "0") }
+    var dateText by remember { mutableStateOf(LocalDate.now().toString()) }
+    var enableRecurrence by remember { mutableStateOf(true) }
+    var intervalKmText by remember { mutableStateOf("10000") }
+    var intervalMonthsText by remember { mutableStateOf("6") }
+    var partsCostText by remember { mutableStateOf("") }
+    var laborCostText by remember { mutableStateOf("") }
+    var workshopText by remember { mutableStateOf("") }
+    var noteText by remember { mutableStateOf("") }
+    var showOdoNumpad by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("เพิ่มรายการซ่อมบำรุง (5 ขั้นตอน)", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text("1. ชิ้นส่วน / งานที่ทำ (เช่น Engine Coolant, ปีกนก, ล้างรถ)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                Text("2. อยู่ในหมวดไหน", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    MaintenanceCategory.entries.forEach { cat ->
+                        FilterChip(
+                            selected = category == cat,
+                            onClick = {
+                                category = cat
+                                when (cat) {
+                                    MaintenanceCategory.PM_SCHEDULED -> {
+                                        enableRecurrence = true
+                                        if (intervalKmText.isBlank()) intervalKmText = "10000"
+                                        if (intervalMonthsText.isBlank()) intervalMonthsText = "6"
+                                    }
+                                    MaintenanceCategory.PARTS_REPAIR -> enableRecurrence = false
+                                    MaintenanceCategory.CARE_CLEANING -> enableRecurrence = false
+                                    MaintenanceCategory.TAX_INSURANCE -> {
+                                        enableRecurrence = true
+                                        intervalKmText = ""
+                                        intervalMonthsText = "12"
+                                    }
+                                }
+                            },
+                            label = { Text(cat.labelTh) },
+                        )
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = odoText,
+                        onValueChange = { odoText = it },
+                        label = { Text("3. ODO ที่เปลี่ยน (กม.)") },
+                        trailingIcon = {
+                            IconButton(onClick = { showOdoNumpad = true }) {
+                                Icon(Icons.Default.Dialpad, contentDescription = "แป้นตัวเลข")
+                            }
+                        },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = dateText,
+                        onValueChange = { dateText = it },
+                        label = { Text("4. วันที่เปลี่ยน") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("5. ตั้งรอบแจ้งเตือน (Recurrence)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        Text("แจ้งเตือนเมื่อระยะ กม. หรือ เดือน อย่างใดถึงก่อน", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Switch(checked = enableRecurrence, onCheckedChange = { enableRecurrence = it })
+                }
+
+                if (enableRecurrence) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = intervalKmText,
+                            onValueChange = { intervalKmText = it },
+                            label = { Text("ทุกระยะ (กม.)") },
+                            placeholder = { Text("10000") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = intervalMonthsText,
+                            onValueChange = { intervalMonthsText = it },
+                            label = { Text("ทุกกี่เดือน") },
+                            placeholder = { Text("6") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+
+                Text("ค่าใช้จ่าย (ไม่บังคับ — ถ้ายอด > 0 ส่งให้ Money Expense เลือกบันทึก)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = partsCostText,
+                        onValueChange = { partsCostText = it },
+                        label = { Text("ค่าอะไหล่/บิล (฿)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = laborCostText,
+                        onValueChange = { laborCostText = it },
+                        label = { Text("ค่าแรง (฿)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = workshopText, onValueChange = { workshopText = it }, label = { Text("อู่ / ศูนย์") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = noteText, onValueChange = { noteText = it }, label = { Text("หมายเหตุ") }, singleLine = true, modifier = Modifier.weight(1f))
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = title.trim().isNotEmpty(),
+                onClick = {
+                    onSave(
+                        title.trim(),
+                        category,
+                        dateText.trim().ifBlank { LocalDate.now().toString() },
+                        odoText.toDoubleOrNull() ?: liveOdoKm,
+                        enableRecurrence,
+                        intervalKmText.toDoubleOrNull(),
+                        intervalMonthsText.toIntOrNull(),
+                        partsCostText.toDoubleOrNull() ?: 0.0,
+                        laborCostText.toDoubleOrNull() ?: 0.0,
+                        workshopText.trim(),
+                        noteText.trim(),
+                    )
+                },
+            ) {
+                Text("บันทึกรายการ")
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("ยกเลิก") } },
+    )
+
+    if (showOdoNumpad) {
+        CarTouchNumpadDialog(
+            title = "ระบุเลขไมล์ ODO",
+            initialValue = odoText,
+            unitLabel = "km",
+            isLandscapeWide = false,
+            presets = listOf(
+                NumpadPreset("-5", delta = -5.0),
+                NumpadPreset("-1", delta = -1.0),
+                NumpadPreset("+1", delta = 1.0),
+                NumpadPreset("+5", delta = 5.0),
+            ),
+            confirmLabel = "ตกลง",
+            onDismiss = { showOdoNumpad = false },
+            onConfirm = { picked ->
+                odoText = picked.toInt().toString()
+                showOdoNumpad = false
             },
         )
     }
 }
 
 @Composable
-private fun MaintenanceHistoryCard(log: com.carhub.app.data.local.MaintenanceLogEntity) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(10.dp)) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("${log.date} • ${log.title}", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                Text("฿${formatCurrencyComma(log.totalCost)}", fontWeight = FontWeight.Bold)
-            }
-            Text(
-                text = "Parts: ฿${formatCurrencyComma(log.partsCost)}${if (log.partsPreBought) " (Pre-bought)" else ""} • Labor: ฿${formatCurrencyComma(log.laborCost)} • ODO ${log.odometerKm}",
-                style = MaterialTheme.typography.bodySmall,
-            )
-        }
-    }
-}
+private fun ScannedReceiptReviewDialog(
+    receipt: ScannedMaintenanceReceipt,
+    defaultOdoKm: Double,
+    onDismiss: () -> Unit,
+    onConfirm: (
+        date: String,
+        odoKm: Double,
+        workshop: String,
+        items: List<ScannedMaintenanceItem>,
+        enableRecurrencePerItem: List<Boolean>,
+    ) -> Unit,
+) {
+    var dateText by remember(receipt) { mutableStateOf(receipt.date) }
+    var odoText by remember(receipt) { mutableStateOf((receipt.odoKm ?: defaultOdoKm).toInt().toString()) }
+    var workshopText by remember(receipt) { mutableStateOf(receipt.workshop) }
 
-@Composable
-private fun TollOtherHistoryCard(toll: com.carhub.app.data.local.TollsOtherEntity) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text("${toll.date} • ${toll.title}", fontWeight = FontWeight.SemiBold)
-                Text("${toll.category.name}${if (toll.note.isNotBlank()) " • ${toll.note}" else ""}", style = MaterialTheme.typography.bodySmall)
+    val itemStates = remember(receipt) {
+        mutableStateListOf<ScannedMaintenanceItem>().apply { addAll(receipt.items) }
+    }
+    val selectedFlags = remember(receipt) {
+        mutableStateListOf<Boolean>().apply { repeat(receipt.items.size) { add(true) } }
+    }
+    val recurFlags = remember(receipt) {
+        mutableStateListOf<Boolean>().apply {
+            receipt.items.forEach { it ->
+                add(it.suggestedIntervalKm != null || it.suggestedIntervalMonths != null || it.category == MaintenanceCategory.PM_SCHEDULED)
             }
-            Text("฿${formatCurrencyComma(toll.amount)}", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
         }
     }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("ผลแยกใบเสร็จจาก AI (${receipt.items.size} รายการ)", fontWeight = FontWeight.Bold)
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = dateText, onValueChange = { dateText = it }, label = { Text("วันที่") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = odoText, onValueChange = { odoText = it }, label = { Text("ODO (km)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+                }
+                OutlinedTextField(value = workshopText, onValueChange = { workshopText = it }, label = { Text("อู่ / ศูนย์ / ร้าน") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+
+                itemStates.forEachIndexed { idx, item ->
+                    val checked = selectedFlags.getOrElse(idx) { true }
+                    val recurOn = recurFlags.getOrElse(idx) { false }
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(checked = checked, onCheckedChange = { selectedFlags[idx] = it })
+                                OutlinedTextField(
+                                    value = item.title,
+                                    onValueChange = { itemStates[idx] = item.copy(title = it) },
+                                    label = { Text("รายการที่ ${idx + 1}") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                MaintenanceCategory.entries.forEach { cat ->
+                                    FilterChip(
+                                        selected = item.category == cat,
+                                        onClick = { itemStates[idx] = item.copy(category = cat) },
+                                        label = { Text(cat.labelTh) },
+                                    )
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedTextField(
+                                    value = item.partsCost.toString(),
+                                    onValueChange = { itemStates[idx] = item.copy(partsCost = it.toDoubleOrNull() ?: 0.0) },
+                                    label = { Text("อะไหล่ ฿") },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                OutlinedTextField(
+                                    value = item.laborCost.toString(),
+                                    onValueChange = { itemStates[idx] = item.copy(laborCost = it.toDoubleOrNull() ?: 0.0) },
+                                    label = { Text("ค่าแรง ฿") },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                                Text(
+                                    text = "แจ้งเตือนรอบถัดไป (${item.suggestedIntervalKm?.toInt() ?: "-"} กม. / ${item.suggestedIntervalMonths ?: "-"} เดือน)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Switch(checked = recurOn, onCheckedChange = { recurFlags[idx] = it })
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val chosenItems = mutableListOf<ScannedMaintenanceItem>()
+                    val chosenRecur = mutableListOf<Boolean>()
+                    itemStates.forEachIndexed { idx, it ->
+                        if (selectedFlags.getOrElse(idx) { false }) {
+                            chosenItems.add(it)
+                            chosenRecur.add(recurFlags.getOrElse(idx) { false })
+                        }
+                    }
+                    onConfirm(
+                        dateText.trim().ifBlank { LocalDate.now().toString() },
+                        odoText.toDoubleOrNull() ?: defaultOdoKm,
+                        workshopText.trim(),
+                        chosenItems,
+                        chosenRecur,
+                    )
+                },
+            ) {
+                Text("บันทึกที่เลือก (ส่งยอดให้ Money Expense)")
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("ยกเลิก") } },
+    )
 }
 
 @Composable
@@ -347,7 +917,7 @@ private fun SplitMaintenanceDialog(
     onSave: (String, Double, Double, Double, Boolean, String, String, String) -> Unit,
 ) {
     var date by remember { mutableStateOf(LocalDate.now().toString()) }
-    var odo by remember { mutableStateOf(liveOdoKm.toString()) }
+    var odo by remember { mutableStateOf(liveOdoKm.toInt().toString()) }
     var parts by remember { mutableStateOf(formatMoney2Dec(forecast.estimatedCost)) }
     var labor by remember { mutableStateOf("0.00") }
     var preBought by remember { mutableStateOf(false) }
@@ -357,24 +927,24 @@ private fun SplitMaintenanceDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Log ${forecast.schedule.title}") },
+        title = { Text("บันทึกทำแล้ว: ${forecast.schedule.titleTh.ifBlank { forecast.schedule.title }}") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = date, onValueChange = { date = it }, label = { Text("Date") }, singleLine = true)
-                OutlinedTextField(value = odo, onValueChange = { odo = it }, label = { Text("ODO (km)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
+                OutlinedTextField(value = date, onValueChange = { date = it }, label = { Text("วันที่ทำ (YYYY-MM-DD)") }, singleLine = true)
+                OutlinedTextField(value = odo, onValueChange = { odo = it }, label = { Text("เลขไมล์ ODO (km)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = parts, onValueChange = { parts = it }, label = { Text("Parts ฿") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f), singleLine = true)
-                    OutlinedTextField(value = labor, onValueChange = { labor = it }, label = { Text("Labor ฿") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f), singleLine = true)
+                    OutlinedTextField(value = parts, onValueChange = { parts = it }, label = { Text("ค่าอะไหล่/บิล ฿") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f), singleLine = true)
+                    OutlinedTextField(value = labor, onValueChange = { labor = it }, label = { Text("ค่าแรง ฿") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f), singleLine = true)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                    Text("Parts already pre-bought (avoid double-count)", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                    Text("ซื้ออะไหล่ไว้ล่วงหน้าแล้ว (ไม่ส่งยอดอะไหล่ซ้ำ)", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                     Switch(checked = preBought, onCheckedChange = { preBought = it })
                 }
                 if (preBought) {
                     OutlinedTextField(value = preBoughtRef, onValueChange = { preBoughtRef = it }, label = { Text("Existing Parts Tx Ref ID") }, singleLine = true)
                 }
-                OutlinedTextField(value = workshop, onValueChange = { workshop = it }, label = { Text("Workshop / Provider") }, singleLine = true)
-                OutlinedTextField(value = note, onValueChange = { note = it }, label = { Text("Notes") }, singleLine = true)
+                OutlinedTextField(value = workshop, onValueChange = { workshop = it }, label = { Text("อู่ / ศูนย์บริการ") }, singleLine = true)
+                OutlinedTextField(value = note, onValueChange = { note = it }, label = { Text("หมายเหตุ") }, singleLine = true)
             }
         },
         confirmButton = {
@@ -389,42 +959,8 @@ private fun SplitMaintenanceDialog(
                     workshop,
                     note,
                 )
-            }) { Text("Save") }
+            }) { Text("บันทึก & ส่งเข้า Money Expense") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
-}
-
-@Composable
-private fun TollWashDialog(
-    onDismiss: () -> Unit,
-    onSave: (TollOtherCategory, String, Double, String, String) -> Unit,
-) {
-    var category by remember { mutableStateOf(TollOtherCategory.EASY_PASS) }
-    var title by remember { mutableStateOf("Easy Pass / M-Flow") }
-    var amount by remember { mutableStateOf("300.00") }
-    var date by remember { mutableStateOf(LocalDate.now().toString()) }
-    var note by remember { mutableStateOf("") }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Log Toll / Wash / Parking") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    TollOtherCategory.entries.forEach { cat ->
-                        FilterChip(selected = category == cat, onClick = { category = cat; title = cat.name }, label = { Text(cat.name) })
-                    }
-                }
-                OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Title") }, singleLine = true)
-                OutlinedTextField(value = amount, onValueChange = { amount = it }, label = { Text("Amount (฿)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
-                OutlinedTextField(value = date, onValueChange = { date = it }, label = { Text("Date") }, singleLine = true)
-                OutlinedTextField(value = note, onValueChange = { note = it }, label = { Text("Note") }, singleLine = true)
-            }
-        },
-        confirmButton = {
-            Button(onClick = { onSave(category, title, amount.toDoubleOrNull() ?: 0.0, date, note) }) { Text("Save") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("ยกเลิก") } },
     )
 }

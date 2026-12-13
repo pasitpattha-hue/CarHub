@@ -29,8 +29,10 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import com.carhub.app.data.local.CarHubDatabase
+import com.carhub.app.data.local.MaintenanceLogEntity
 import com.carhub.app.data.local.SeedFixtures
 import com.carhub.app.data.local.TollsOtherEntity
+import com.carhub.app.data.model.MaintenanceCategory
 import com.carhub.app.data.model.TollOtherCategory
 import com.carhub.app.data.model.TriggerSource
 import com.carhub.app.data.model.formatMoney2Dec
@@ -585,14 +587,13 @@ class CarHubQuickActionsScreen(
 
         list.addItem(
             Row.Builder()
-                .setTitle("2. ปักหมุดล้างรถด่วน (Car Wash Marker)")
+                .setTitle("2. ปักหมุดล้างรถด่วน (หมวดดูแลรถ)")
                 .addText("บันทึกหมุดล้างรถไว้เติมราคาภายหลัง (ODO ${"%,.0f".format(currentOdoKm)} km)")
                 .setImage(CarIcon.Builder(IconCompat.createWithResource(carContext, android.R.drawable.ic_menu_add)).build())
                 .setOnClickListener {
-                    insertQuickMarker(
-                        category = TollOtherCategory.CAR_WASH,
-                        title = "ปักหมุดล้างรถด่วน (Android Auto)",
-                        toastMsg = "ปักหมุดล้างรถด่วนให้ $vehicleName แล้ว",
+                    insertQuickWashMarker(
+                        title = "ล้างรถ (Android Auto)",
+                        toastMsg = "ปักหมุดล้างรถให้ $vehicleName แล้ว",
                     )
                 }
                 .build()
@@ -600,14 +601,14 @@ class CarHubQuickActionsScreen(
 
         list.addItem(
             Row.Builder()
-                .setTitle("3. ปักหมุดทางด่วนด่วน (Easy Pass / M-Flow)")
-                .addText("บันทึกหมุดทางด่วนไว้ระบุยอดภายหลัง")
+                .setTitle("3. ปักหมุดค่าเดินทาง (M-Pass / Easy Pass / M-Flow)")
+                .addText("บันทึกหมุดค่าผ่านทางไว้ระบุยอดภายหลัง")
                 .setImage(CarIcon.Builder(IconCompat.createWithResource(carContext, android.R.drawable.ic_menu_directions)).build())
                 .setOnClickListener {
                     insertQuickMarker(
-                        category = TollOtherCategory.EASY_PASS,
-                        title = "ปักหมุดทางด่วนด่วน (Android Auto)",
-                        toastMsg = "ปักหมุดทางด่วนด่วนให้ $vehicleName แล้ว",
+                        category = TollOtherCategory.M_PASS,
+                        title = "[M-Pass ผ่านด่าน] ปักหมุดด่วน (Android Auto)",
+                        toastMsg = "ปักหมุดค่าผ่านทางด่วนให้ $vehicleName แล้ว",
                     )
                 }
                 .build()
@@ -633,6 +634,41 @@ class CarHubQuickActionsScreen(
             .setHeaderAction(Action.BACK)
             .setSingleList(list.build())
             .build()
+    }
+
+    private fun insertQuickWashMarker(
+        title: String,
+        toastMsg: String,
+    ) {
+        lifecycleScope.launch(Dispatchers.IO) {
+            val dao = CarHubDatabase.getInstance(carContext).carHubDao()
+            val nowIso = Instant.now().toString()
+            val today = LocalDate.now().toString()
+            val id = "maint_wash_${UUID.randomUUID().toString().take(8)}"
+            dao.upsertMaintenanceLog(
+                MaintenanceLogEntity(
+                    id = id,
+                    vehicleId = vehicleId,
+                    scheduleId = null,
+                    year = vehicleYear,
+                    category = MaintenanceCategory.CARE_CLEANING,
+                    itemKey = "care_cleaning",
+                    title = title,
+                    date = today,
+                    odometerKm = roundMoney(currentOdoKm),
+                    partsCost = 0.0,
+                    laborCost = 0.0,
+                    totalCost = 0.0,
+                    note = "Quick care marker from Android Auto ($nowIso)",
+                    updatedAt = nowIso,
+                )
+            )
+            withContext(Dispatchers.Main) {
+                CarToast.makeText(carContext, toastMsg, CarToast.LENGTH_SHORT).show()
+                onDone()
+                screenManager.pop()
+            }
+        }
     }
 
     private fun insertQuickMarker(

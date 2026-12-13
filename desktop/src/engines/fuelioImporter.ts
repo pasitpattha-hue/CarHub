@@ -96,27 +96,32 @@ function stripPlaceholderDate(raw: string): { date: string; wasStripped: boolean
 
 function inferCategoryFromTitle(title: string): MaintenanceCategory {
   const lower = title.toLowerCase();
-  if (lower.includes('wash') || lower.includes('ล้าง')) return 'car_wash';
-  if (lower.includes('psi') || lower.includes('ลมยาง')) return 'tire_psi';
+  if (lower.includes('wash') || lower.includes('ล้าง') || lower.includes('psi') || lower.includes('ลมยาง')) {
+    return 'care_cleaning';
+  }
   if (
     lower.includes('insurance') ||
     lower.includes('tax') ||
+    lower.includes('prb') ||
+    lower.includes('ตรอ') ||
     lower.includes('ประกัน') ||
     lower.includes('ภาษี') ||
     lower.includes('พ.ร.บ')
   ) {
-    return 'renewal';
+    return 'tax_insurance';
   }
   if (
     lower.includes('oil') ||
     lower.includes('fluid') ||
     lower.includes('coolant') ||
-    lower.includes('น้ำมันเครื่อง') ||
-    lower.includes('น้ำมันเกียร์')
+    lower.includes('brake') ||
+    lower.includes('filter') ||
+    lower.includes('น้ำมัน') ||
+    lower.includes('กรอง')
   ) {
-    return 'fluid';
+    return 'pm_scheduled';
   }
-  return 'consumable';
+  return 'parts_repair';
 }
 
 function toNum(val: string | undefined): number {

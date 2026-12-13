@@ -1,5 +1,4 @@
-import type { CarHubDataset } from '../types/carhub';
-import { getPresetSchedulesForPowertrain } from '../engines/maintenanceForecast';
+import type { CarHubDataset, CarHubYearData } from '../types/carhub';
 
 /**
  * 100% DUMMY fixture dataset for CarHub Desktop (public repo safe — zero PII/real plates).
@@ -8,35 +7,7 @@ export function createDummyDataset(): CarHubDataset {
   const sedanId = 'veh-demo-sedan';
   const evId = 'veh-demo-ev';
 
-  const sedanPresets = getPresetSchedulesForPowertrain('gasoline').slice(0, 7).map((tpl, idx) => ({
-    scheduleId: `sched-sedan-${idx + 1}`,
-    vehicleId: sedanId,
-    title: tpl.title,
-    category: tpl.category,
-    intervalKm: tpl.intervalKm,
-    intervalDays: tpl.intervalDays,
-    lastDoneOdo: idx === 0 ? 35200 : idx === 4 ? 41500 : 30000,
-    lastDoneDate: idx === 0 ? '2026-07-15' : idx === 4 ? '2026-11-18' : '2026-03-10',
-    baselineCost: tpl.baselineCost,
-    isExactFixedCost: tpl.isExactFixedCost,
-    frontPsiRecorded: tpl.category === 'tire_psi' ? 33 : undefined,
-    rearPsiRecorded: tpl.category === 'tire_psi' ? 32 : undefined,
-    active: true,
-  }));
-
-  const evPresets = getPresetSchedulesForPowertrain('ev').slice(0, 4).map((tpl, idx) => ({
-    scheduleId: `sched-ev-${idx + 1}`,
-    vehicleId: evId,
-    title: tpl.title,
-    category: tpl.category,
-    intervalKm: tpl.intervalKm,
-    intervalDays: tpl.intervalDays,
-    lastDoneOdo: 12000,
-    lastDoneDate: '2026-06-01',
-    baselineCost: tpl.baselineCost,
-    isExactFixedCost: tpl.isExactFixedCost,
-    active: true,
-  }));
+  const emptySchedules: CarHubYearData['maintenanceSchedules'] = [];
 
   return {
     activeYear: 2026,
@@ -250,16 +221,15 @@ export function createDummyDataset(): CarHubDataset {
             severity: 'warning',
           },
         ],
-        maintenanceSchedules: [...sedanPresets, ...evPresets],
+        maintenanceSchedules: emptySchedules,
         maintenanceLogs: [
           {
             maintenanceId: 'maint-1',
             vehicleId: sedanId,
-            scheduleId: 'sched-sedan-1',
             date: '2026-07-15',
             odoKm: 35200,
             title: 'เปลี่ยนน้ำมันเครื่อง & ไส้กรอง (Engine Oil)',
-            category: 'fluid',
+            category: 'pm_scheduled',
             partsCost: 1650.0,
             laborCost: 450.0,
             totalCost: 2100.0,
@@ -273,11 +243,10 @@ export function createDummyDataset(): CarHubDataset {
           {
             maintenanceId: 'maint-2',
             vehicleId: sedanId,
-            scheduleId: 'sched-sedan-5',
             date: '2026-11-18',
             odoKm: 41500,
-            title: 'ตรวจลมยาง PSI (หน้า/หลัง)',
-            category: 'tire_psi',
+            title: 'ล้างรถ & ตรวจลมยาง PSI',
+            category: 'care_cleaning',
             partsCost: 0,
             laborCost: 0,
             totalCost: 0,

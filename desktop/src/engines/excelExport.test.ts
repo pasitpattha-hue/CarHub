@@ -11,7 +11,25 @@ import {
 describe('excelExport (12-tab YYYY_CarHub)', () => {
   it('builds all 12 tabs including ANALYTICS_HUB_OUTBOX with HUB_OUTBOX and UPCOMING_OBLIGATIONS', () => {
     const ds = createDummyDataset();
-    const y2026 = ds.yearArchives[2026];
+    const baseY2026 = ds.yearArchives[2026];
+    const y2026 = {
+      ...baseY2026,
+      maintenanceSchedules: [
+        {
+          scheduleId: 'sched-test-upcoming',
+          vehicleId: baseY2026.vehicles[0].vehicleId,
+          title: 'ประกันภัยรถยนต์ (Test)',
+          category: 'tax_insurance' as const,
+          intervalKm: 0,
+          intervalDays: 365,
+          lastDoneOdo: 40000,
+          lastDoneDate: '2026-01-15',
+          baselineCost: 14500,
+          isExactFixedCost: true,
+          active: true,
+        },
+      ],
+    };
     const tabs = buildCarHubExportTabs(y2026, '2026-12-01');
 
     expect(tabs).toHaveLength(12);

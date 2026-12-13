@@ -24,6 +24,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -37,6 +38,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,6 +51,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.carhub.app.data.model.TollOtherCategory
+import com.carhub.app.data.model.formatCurrencyComma
 import com.carhub.app.data.model.formatMoney2Dec
 import com.carhub.app.domain.ParkingAndGeofenceEngine
 import com.carhub.app.service.AndroidAutoStatus
@@ -58,6 +62,7 @@ import com.carhub.app.ui.components.NumpadPreset
 import com.carhub.app.ui.components.resolveCurrentGpsLocation
 import com.carhub.app.ui.viewmodel.CarHubUiState
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 
 private val FLOOR_PRESETS = listOf("B2", "B1", "G", "1F", "2F", "3F", "4F", "ลานกลางแจ้ง")
 private val TIMER_PRESETS_MIN = listOf(30, 60, 120, 180, 240)
@@ -71,6 +76,7 @@ fun TripsParkingScreen(
     onReconcileTrips: (Double) -> Unit,
     onSaveParking: (Double, Double, String, Int) -> Unit,
     onUpdateParkingDetails: (String, String, String, Int) -> Unit,
+    onLogTravelExpense: (TollOtherCategory, String, Double, String, String) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -89,6 +95,10 @@ fun TripsParkingScreen(
     var isFetchingGps by remember { mutableStateOf(false) }
     var gpsStatusNote by remember { mutableStateOf<String?>(null) }
     var showOdoNumpad by remember { mutableStateOf(false) }
+    var showTravelDialog by remember { mutableStateOf(false) }
+
+    val travelLogs = state.tollsOther.filter { it.category != TollOtherCategory.CAR_WASH }
+    val travelTotal = travelLogs.sumOf { it.amount }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null && activeParking != null) {
@@ -165,10 +175,15 @@ fun TripsParkingScreen(
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("Parking Locator & Pillar Photo", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = "Parking Locator & Pillar Photo",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f),
+                    )
                     FilledTonalButton(
                         onClick = {
                             isFetchingGps = true
@@ -361,6 +376,34 @@ fun TripsParkingScreen(
         }
     }
 
+    @Composable
+    fun TravelExpensesCard() {
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("ค่าการเดินทาง (M-Pass / Easy Pass / M-Flow / ค่าจอด)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = "ยอดรวมปี ${state.activeYear}: ฿${formatCurrencyComma(travelTotal)} (${travelLogs.size} รายการ) • ส่งเข้า Money Expense Hub",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    Button(
+                        onClick = { showTravelDialog = true },
+                        modifier = Modifier.heightIn(min = windowSpec.minTouchHeightDp.dp),
+                    ) {
+                        Text("+ บันทึกค่าเดินทาง")
+                    }
+                }
+            }
+        }
+    }
+
     if (windowSpec.isTwoPane) {
         Row(
             modifier = Modifier.fillMaxSize().padding(14.dp),
@@ -371,6 +414,7 @@ fun TripsParkingScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 item { ActiveDriveCard() }
+                item { TravelExpensesCard() }
                 item { ParkingLocatorCard() }
                 item { OdoReconcileCard() }
             }
@@ -378,6 +422,16 @@ fun TripsParkingScreen(
                 modifier = Modifier.weight(0.95f).fillMaxHeight(),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                item {
+                    Text(
+                        text = "ประวัติค่าเดินทาง (${travelLogs.size})",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                items(travelLogs.take(15), key = { it.id }) { toll ->
+                    TravelExpenseItemCard(toll = toll)
+                }
                 item {
                     Text(
                         text = "Trip Logs: Raw GPS / OBD vs Adjusted ODO (${state.tripLogs.size})",
@@ -396,8 +450,21 @@ fun TripsParkingScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item { ActiveDriveCard() }
+            item { TravelExpensesCard() }
             item { ParkingLocatorCard() }
             item { OdoReconcileCard() }
+            if (travelLogs.isNotEmpty()) {
+                item {
+                    Text(
+                        text = "ประวัติค่าเดินทาง (${travelLogs.size})",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                items(travelLogs.take(15), key = { it.id }) { toll ->
+                    TravelExpenseItemCard(toll = toll)
+                }
+            }
             item {
                 Text(
                     text = "Trip Logs: Raw GPS / OBD vs Adjusted ODO (${state.tripLogs.size})",
@@ -409,6 +476,16 @@ fun TripsParkingScreen(
                 TripLogItemCard(trip = trip)
             }
         }
+    }
+
+    if (showTravelDialog) {
+        AddTravelExpenseDialog(
+            onDismiss = { showTravelDialog = false },
+            onSave = { cat, title, amount, date, note ->
+                onLogTravelExpense(cat, title, amount, date, note)
+                showTravelDialog = false
+            },
+        )
     }
 
     if (showOdoNumpad) {
@@ -466,4 +543,114 @@ private fun TripLogItemCard(trip: com.carhub.app.data.local.TripLogEntity) {
             )
         }
     }
+}
+
+@Composable
+private fun TravelExpenseItemCard(toll: com.carhub.app.data.local.TollsOtherEntity) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("${toll.date} • ${toll.title}", fontWeight = FontWeight.SemiBold)
+                Text(
+                    text = "${toll.category.labelTh}${if (toll.note.isNotBlank()) " • ${toll.note}" else ""}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Text("฿${formatCurrencyComma(toll.amount)}", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+        }
+    }
+}
+
+@Composable
+private fun AddTravelExpenseDialog(
+    onDismiss: () -> Unit,
+    onSave: (TollOtherCategory, String, Double, String, String) -> Unit,
+) {
+    val travelCategories = listOf(
+        TollOtherCategory.M_PASS,
+        TollOtherCategory.EASY_PASS,
+        TollOtherCategory.M_FLOW,
+        TollOtherCategory.PARKING,
+        TollOtherCategory.FINE,
+        TollOtherCategory.OTHER,
+    )
+    var category by remember { mutableStateOf(TollOtherCategory.M_PASS) }
+    var isTopUp by remember { mutableStateOf(false) }
+    var title by remember { mutableStateOf("[M-Pass ผ่านด่าน] ") }
+    var amount by remember { mutableStateOf("50.00") }
+    var date by remember { mutableStateOf(LocalDate.now().toString()) }
+    var note by remember { mutableStateOf("") }
+
+    fun rebuildPrefixTitle(cat: TollOtherCategory, topUp: Boolean): String = when (cat) {
+        TollOtherCategory.M_PASS -> if (topUp) "[M-Pass เติมเงิน] " else "[M-Pass ผ่านด่าน] "
+        TollOtherCategory.EASY_PASS -> if (topUp) "[Easy Pass เติมเงิน] " else "[Easy Pass ผ่านด่าน] "
+        TollOtherCategory.M_FLOW -> "[M-Flow ผ่านด่าน] "
+        else -> "${cat.labelTh} "
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("บันทึกค่าการเดินทาง (M-Pass / ทางด่วน / จอด)") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    travelCategories.forEach { cat ->
+                        FilterChip(
+                            selected = category == cat,
+                            onClick = {
+                                category = cat
+                                title = rebuildPrefixTitle(cat, isTopUp)
+                            },
+                            label = { Text(cat.labelTh) },
+                        )
+                    }
+                }
+                if (category == TollOtherCategory.M_PASS || category == TollOtherCategory.EASY_PASS) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(
+                            selected = !isTopUp,
+                            onClick = {
+                                isTopUp = false
+                                title = rebuildPrefixTitle(category, false)
+                            },
+                            label = { Text("หักผ่านด่าน") },
+                        )
+                        FilterChip(
+                            selected = isTopUp,
+                            onClick = {
+                                isTopUp = true
+                                amount = "500.00"
+                                title = rebuildPrefixTitle(category, true)
+                            },
+                            label = { Text("เติมเงินเข้าบัตร") },
+                        )
+                    }
+                }
+                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("30", "50", "70", "100", "300", "500").forEach { preset ->
+                        FilterChip(
+                            selected = amount.toDoubleOrNull()?.toInt()?.toString() == preset,
+                            onClick = { amount = "$preset.00" },
+                            label = { Text("฿$preset") },
+                        )
+                    }
+                }
+                OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("รายละเอียด / ด่านที่ผ่าน") }, singleLine = true)
+                OutlinedTextField(value = amount, onValueChange = { amount = it }, label = { Text("จำนวนเงิน (฿)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
+                OutlinedTextField(value = date, onValueChange = { date = it }, label = { Text("วันที่ (YYYY-MM-DD)") }, singleLine = true)
+                OutlinedTextField(value = note, onValueChange = { note = it }, label = { Text("หมายเหตุ") }, singleLine = true)
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onSave(category, title.trim().ifBlank { category.labelTh }, amount.toDoubleOrNull() ?: 0.0, date, note) }) {
+                Text("บันทึก & ส่งเข้า Money Expense")
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("ยกเลิก") } },
+    )
 }

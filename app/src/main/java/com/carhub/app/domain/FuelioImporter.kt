@@ -369,9 +369,9 @@ object FuelioImporter {
     }
 
     private fun inferMaintenanceCategory(itemKey: String?): MaintenanceCategory = when (itemKey) {
-        "engine_oil", "transmission_fluid", "brake_fluid", "coolant", "diff_fluid" -> MaintenanceCategory.FLUID
-        "insurance", "prb", "annual_tax", "tro_inspection", "drivers_license", "car_loan" -> MaintenanceCategory.RENEWAL
-        "tire_pressure", "car_wash" -> MaintenanceCategory.CARE
-        else -> MaintenanceCategory.CONSUMABLE
+        "engine_oil", "transmission_fluid", "brake_fluid", "coolant", "diff_fluid" -> MaintenanceCategory.PM_SCHEDULED
+        "insurance", "prb", "annual_tax", "tro_inspection", "drivers_license", "car_loan" -> MaintenanceCategory.TAX_INSURANCE
+        "tire_pressure", "car_wash" -> MaintenanceCategory.CARE_CLEANING
+        else -> MaintenanceCategory.PARTS_REPAIR
     }
 }

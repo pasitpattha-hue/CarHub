@@ -107,11 +107,10 @@ export interface DtcLog {
 }
 
 export type MaintenanceCategory =
-  | 'fluid'
-  | 'consumable'
-  | 'tire_psi'
-  | 'car_wash'
-  | 'renewal';
+  | 'pm_scheduled'
+  | 'parts_repair'
+  | 'care_cleaning'
+  | 'tax_insurance';
 
 export interface MaintenanceSchedule {
   scheduleId: string;
@@ -171,7 +170,7 @@ export interface TollOtherLog {
   tollId: string;
   vehicleId: string;
   date: string;
-  category: 'easy_pass' | 'm_flow' | 'parking_fee' | 'car_wash' | 'fine' | 'other';
+  category: 'm_pass' | 'easy_pass' | 'm_flow' | 'parking_fee' | 'car_wash' | 'fine' | 'other';
   title: string;
   amount: number;
   externalRefId?: string;

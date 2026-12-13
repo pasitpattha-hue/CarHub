@@ -177,7 +177,7 @@ object SeedFixtures {
             vehicleId = DEMO_VEHICLE_ID,
             scheduleId = "${DEMO_VEHICLE_ID}_engine_oil",
             year = year,
-            category = MaintenanceCategory.FLUID,
+            category = MaintenanceCategory.PM_SCHEDULED,
             itemKey = "engine_oil",
             title = "Engine Oil 0W-20 + Filter",
             date = "$year-07-01",
@@ -348,7 +348,6 @@ object SeedFixtures {
         dao.upsertVehicles(demoVehicles(DEMO_YEAR))
         dao.upsertFuelLogs(demoFuelLogs(DEMO_YEAR))
         dao.upsertTrips(demoTripLogs(DEMO_YEAR))
-        dao.upsertSchedules(demoSchedules(DEMO_YEAR))
         dao.upsertMaintenanceLogs(demoMaintenanceLogs(DEMO_YEAR))
         demoParkingLogs(DEMO_YEAR).forEach { dao.upsertParkingLog(it) }
         dao.upsertTollsOther(demoTollsOther(DEMO_YEAR))

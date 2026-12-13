@@ -23,7 +23,13 @@ class CarHubConverters {
     @TypeConverter fun toFuelMode(v: String): VehicleFuelMode = VehicleFuelMode.valueOf(v)
 
     @TypeConverter fun fromMaintenanceCategory(v: MaintenanceCategory): String = v.name
-    @TypeConverter fun toMaintenanceCategory(v: String): MaintenanceCategory = MaintenanceCategory.valueOf(v)
+    @TypeConverter fun toMaintenanceCategory(v: String): MaintenanceCategory = when (v.trim().uppercase()) {
+        "PM_SCHEDULED", "FLUID" -> MaintenanceCategory.PM_SCHEDULED
+        "PARTS_REPAIR", "CONSUMABLE" -> MaintenanceCategory.PARTS_REPAIR
+        "CARE_CLEANING", "CARE", "CAR_WASH", "TIRE_PSI" -> MaintenanceCategory.CARE_CLEANING
+        "TAX_INSURANCE", "RENEWAL" -> MaintenanceCategory.TAX_INSURANCE
+        else -> MaintenanceCategory.PM_SCHEDULED
+    }
 
     @TypeConverter fun fromTriggerSource(v: TriggerSource): String = v.name
     @TypeConverter fun toTriggerSource(v: String): TriggerSource =
@@ -33,7 +39,8 @@ class CarHubConverters {
     @TypeConverter fun toSyncStatus(v: String): SyncStatus = SyncStatus.valueOf(v)
 
     @TypeConverter fun fromTollCategory(v: TollOtherCategory): String = v.name
-    @TypeConverter fun toTollCategory(v: String): TollOtherCategory = TollOtherCategory.valueOf(v)
+    @TypeConverter fun toTollCategory(v: String): TollOtherCategory =
+        runCatching { TollOtherCategory.valueOf(v) }.getOrDefault(TollOtherCategory.OTHER)
 
     @TypeConverter fun fromDocType(v: EmergencyDocType): String = v.name
     @TypeConverter fun toDocType(v: String): EmergencyDocType = EmergencyDocType.valueOf(v)

@@ -191,6 +191,9 @@ class CarHubSettingsAndCrudTest {
     @Test
     fun `deleteScheduleById removes target car_loan schedule without deleting other schedules`() = runTest {
         SeedFixtures.seedIfEmpty(dao)
+        assertTrue(dao.getSchedulesByYear(2026).isEmpty())
+
+        dao.upsertSchedules(SeedFixtures.demoSchedules(2026))
         val loanId = "${SeedFixtures.DEMO_VEHICLE_ID}_car_loan"
         assertTrue(dao.getSchedulesByYear(2026).any { it.id == loanId })
 

@@ -174,11 +174,17 @@ fun CarHubMainScreen(
                     onStartDriveTrip = viewModel::startManualDriveTrip,
                     onStopDriveTrip = { viewModel.stopActiveDriveTrip(saveParking = true) },
                     onQuickWash = {
-                        viewModel.logTollOrOther(
-                            category = TollOtherCategory.CAR_WASH,
-                            title = "Quick Car Wash",
-                            amount = 280.0,
+                        viewModel.addCustomMaintenanceEntry(
+                            title = "ล้างรถ (Quick Wash)",
+                            category = com.carhub.app.data.model.MaintenanceCategory.CARE_CLEANING,
                             date = LocalDate.now().toString(),
+                            odometerKm = state.liveEstimatedOdoKm,
+                            enableRecurrence = false,
+                            intervalKm = null,
+                            intervalMonths = null,
+                            partsCost = 280.0,
+                            laborCost = 0.0,
+                            workshopName = "Quick Log",
                             note = "Quick logged from Dashboard",
                         )
                     },
@@ -199,8 +205,11 @@ fun CarHubMainScreen(
                     state = state,
                     windowSpec = resolvedSpec,
                     onLogSplitMaintenance = viewModel::logSplitMaintenance,
-                    onLogTollOrWash = viewModel::logTollOrOther,
+                    onAddCustomMaintenance = viewModel::addCustomMaintenanceEntry,
+                    onSaveReceiptItems = viewModel::saveReceiptMaintenanceItems,
+                    onSaveScannedPolicy = viewModel::saveScannedInsurancePolicy,
                     onDeleteSchedule = viewModel::deleteMaintenanceSchedule,
+                    onClearAllSchedules = viewModel::clearAllMaintenanceSchedules,
                 )
 
                 CarHubTab.TRIPS_PARKING -> TripsParkingScreen(
@@ -211,6 +220,7 @@ fun CarHubMainScreen(
                     onReconcileTrips = viewModel::reconcilePendingTrips,
                     onSaveParking = viewModel::saveManualParkingSpot,
                     onUpdateParkingDetails = viewModel::attachParkingPhotoOrDetails,
+                    onLogTravelExpense = viewModel::logTollOrOther,
                 )
 
                 CarHubTab.OBD -> ObdDiagnosticsScreen(
@@ -227,6 +237,7 @@ fun CarHubMainScreen(
                     state = state,
                     windowSpec = resolvedSpec,
                     onAddDoc = viewModel::addEmergencyDoc,
+                    onSaveScannedPolicy = viewModel::saveScannedInsurancePolicy,
                     onDeleteDoc = viewModel::deleteEmergencyDoc,
                 )
 
@@ -259,6 +270,7 @@ fun CarHubMainScreen(
                     onSetAvoidRightEdgeOverlays = viewModel::setAvoidRightEdgeOverlays,
                     onSetKeepScreenOnInCar = viewModel::setKeepScreenOnInCar,
                     onSetAutoTripOnHeadUnitBoot = viewModel::setAutoTripOnHeadUnitBoot,
+                    onSetAutoCaptureTollNotifications = viewModel::setAutoCaptureTollNotifications,
                 )
             }
         }
@@ -268,7 +280,7 @@ fun CarHubMainScreen(
         val railDestinations = listOf(
             RailDestination(CarHubTab.DASHBOARD, Icons.Default.Home, "ค็อกพิท"),
             RailDestination(CarHubTab.FUEL, Icons.Default.LocalGasStation, "เชื้อเพลิง"),
-            RailDestination(CarHubTab.TRIPS_PARKING, Icons.Default.DirectionsCar, "ทริป & จอด"),
+            RailDestination(CarHubTab.TRIPS_PARKING, Icons.Default.DirectionsCar, "เดินทาง & จอด"),
             RailDestination(
                 tab = CarHubTab.OBD,
                 icon = Icons.Default.Sensors,
@@ -481,7 +493,7 @@ fun CarHubMainScreen(
                         Triple(CarHubTab.DASHBOARD, Icons.Default.Home, "ภาพรวม"),
                         Triple(CarHubTab.FUEL, Icons.Default.LocalGasStation, "เชื้อเพลิง"),
                         Triple(CarHubTab.MAINTENANCE, Icons.Default.Build, "ซ่อมบำรุง"),
-                        Triple(CarHubTab.TRIPS_PARKING, Icons.Default.DirectionsCar, "ทริป & จอด"),
+                        Triple(CarHubTab.TRIPS_PARKING, Icons.Default.DirectionsCar, "เดินทาง"),
                         Triple(CarHubTab.SETTINGS, Icons.Default.Settings, "ตั้งค่า"),
                     )
                     navItems.forEach { (tab, icon, label) ->

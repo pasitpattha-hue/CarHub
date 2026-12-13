@@ -90,6 +90,7 @@ import com.carhub.app.data.remote.CarHubGeminiService
 import com.carhub.app.data.remote.CarHubOtaUpdater
 import com.carhub.app.data.remote.OtaReleaseInfo
 import com.carhub.app.service.AndroidAutoStatus
+import com.carhub.app.service.CarHubTollNotificationListener
 import com.carhub.app.service.HeadUnitDisplayMode
 import com.carhub.app.service.HeadUnitRailSide
 import com.carhub.app.ui.adaptive.CarHubWindowSpec
@@ -131,6 +132,7 @@ fun SettingsScreen(
     onSetAvoidRightEdgeOverlays: (Boolean) -> Unit,
     onSetKeepScreenOnInCar: (Boolean) -> Unit,
     onSetAutoTripOnHeadUnitBoot: (Boolean) -> Unit,
+    onSetAutoCaptureTollNotifications: (Boolean) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -293,6 +295,55 @@ fun SettingsScreen(
                         modifier = Modifier.weight(1f).padding(end = 8.dp),
                     )
                     Switch(checked = state.autoTripOnHeadUnitBoot, onCheckedChange = onSetAutoTripOnHeadUnitBoot)
+                }
+
+                androidx.compose.material3.HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+
+                val hostContext = androidx.compose.ui.platform.LocalContext.current
+                val hasNotifAccess = remember(state.autoCaptureTollNotifications) {
+                    CarHubTollNotificationListener.isPermissionGranted(hostContext)
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text(
+                            text = "ดักจับแจ้งเตือน M-Pass / Easy Pass / M-Flow อัตโนมัติ",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = if (hasNotifAccess) {
+                                "สิทธิ์อ่าน Notification พร้อมใช้งาน (แยกเติมเงิน vs ผ่านด่าน -> Inbox)"
+                            } else {
+                                "ยังไม่ได้เปิดสิทธิ์ Notification Access สำหรับดักจับ M-Pass"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (hasNotifAccess) androidx.compose.ui.graphics.Color(0xFF059669) else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = state.autoCaptureTollNotifications,
+                        onCheckedChange = onSetAutoCaptureTollNotifications,
+                    )
+                }
+                if (!hasNotifAccess) {
+                    OutlinedButton(
+                        onClick = {
+                            runCatching {
+                                hostContext.startActivity(
+                                    android.content.Intent(
+                                        android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS,
+                                    ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                                )
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("ตั้งค่า Notification Access (M-Pass)", maxLines = 1)
+                    }
                 }
 
                 Row(

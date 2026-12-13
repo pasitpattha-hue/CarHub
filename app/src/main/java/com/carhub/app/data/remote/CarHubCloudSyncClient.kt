@@ -291,7 +291,7 @@ object CarHubCloudSyncClient {
                 val months = s.intervalDays?.let { (it / 30).coerceAtLeast(1).toString() }.orEmpty()
                 add(
                     listOf(
-                        s.id, s.vehicleId, s.itemKey.ifBlank { s.category.name.lowercase() },
+                        s.id, s.vehicleId, s.category.wireValue,
                         s.titleTh.ifBlank { s.title },
                         s.intervalKm?.toInt()?.toString().orEmpty(),
                         months,
@@ -319,7 +319,7 @@ object CarHubCloudSyncClient {
                 add(
                     listOf(
                         m.id, m.vehicleId, m.scheduleId.orEmpty(),
-                        m.itemKey.ifBlank { m.category.name.lowercase() },
+                        m.category.wireValue,
                         m.title, m.date, formatMoney2Dec(m.odometerKm),
                         formatMoney2Dec(m.partsCost), formatMoney2Dec(m.laborCost),
                         formatMoney2Dec(m.totalCost),
@@ -1151,11 +1151,14 @@ object CarHubCloudSyncClient {
     private fun maintenanceCategoryFromName(raw: String): MaintenanceCategory? {
         val key = raw.trim().lowercase()
         return when (key) {
-            "fluid" -> MaintenanceCategory.FLUID
-            "consumable" -> MaintenanceCategory.CONSUMABLE
-            "care", "tire_psi", "tire_pressure", "car_wash" -> MaintenanceCategory.CARE
-            "renewal" -> MaintenanceCategory.RENEWAL
-            else -> MaintenanceCategory.entries.firstOrNull { it.name.equals(raw.trim(), ignoreCase = true) }
+            "pm_scheduled", "pm", "fluid" -> MaintenanceCategory.PM_SCHEDULED
+            "parts_repair", "parts", "repair", "consumable" -> MaintenanceCategory.PARTS_REPAIR
+            "care_cleaning", "care", "tire_psi", "tire_pressure", "car_wash" -> MaintenanceCategory.CARE_CLEANING
+            "tax_insurance", "renewal", "insurance", "prb", "road_tax", "tro_inspection", "drivers_license", "car_loan" ->
+                MaintenanceCategory.TAX_INSURANCE
+            else -> MaintenanceCategory.entries.firstOrNull {
+                it.name.equals(raw.trim(), ignoreCase = true) || it.wireValue.equals(key, ignoreCase = true)
+            }
         }
     }
 
@@ -1163,11 +1166,13 @@ object CarHubCloudSyncClient {
         val key = itemKey.trim().lowercase()
         return when {
             key in setOf(
-                "insurance", "prb", "road_tax", "tro_inspection", "drivers_license", "car_loan", "renewal",
-            ) -> MaintenanceCategory.RENEWAL
-            key in setOf("tire_pressure", "tire_psi", "car_wash", "care") -> MaintenanceCategory.CARE
-            key.contains("oil") || key.contains("fluid") || key.contains("coolant") -> MaintenanceCategory.FLUID
-            else -> MaintenanceCategory.CONSUMABLE
+                "insurance", "prb", "road_tax", "annual_tax", "tro_inspection", "drivers_license", "car_loan", "renewal", "tax_insurance",
+            ) -> MaintenanceCategory.TAX_INSURANCE
+            key in setOf("tire_pressure", "tire_psi", "car_wash", "care", "care_cleaning") ||
+                key.contains("wash") || key.contains("clean") || key.contains("ล้าง") -> MaintenanceCategory.CARE_CLEANING
+            key.contains("oil") || key.contains("fluid") || key.contains("coolant") || key.contains("pm") ||
+                key.contains("filter") || key.contains("น้ำมัน") -> MaintenanceCategory.PM_SCHEDULED
+            else -> MaintenanceCategory.PARTS_REPAIR
         }
     }
 
@@ -1184,7 +1189,7 @@ object CarHubCloudSyncClient {
     ): Pair<String, MaintenanceCategory> {
         val raw = rawCategory?.trim().orEmpty()
         if (raw.isBlank()) {
-            val key = existingItemKey?.trim().orEmpty().ifBlank { "engine_oil" }
+            val key = existingItemKey?.trim().orEmpty().ifBlank { "custom_pm" }
             return key to (existingCategory ?: inferMaintenanceCategory(key))
         }
         val mappedCategory = maintenanceCategoryFromName(raw)

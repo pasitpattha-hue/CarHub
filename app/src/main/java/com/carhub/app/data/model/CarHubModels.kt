@@ -20,11 +20,11 @@ enum class VehicleFuelMode {
     MOTORCYCLE,
 }
 
-enum class MaintenanceCategory {
-    FLUID,
-    CONSUMABLE,
-    CARE,
-    RENEWAL,
+enum class MaintenanceCategory(val labelTh: String, val wireValue: String) {
+    PM_SCHEDULED("บำรุงรักษาตามระยะ (PM)", "pm_scheduled"),
+    PARTS_REPAIR("เปลี่ยนอะไหล่ / ซ่อมตามอาการ", "parts_repair"),
+    CARE_CLEANING("ดูแลรถ / ล้างทำความสะอาด", "care_cleaning"),
+    TAX_INSURANCE("ตรอ. / พ.ร.บ. / ประกัน", "tax_insurance"),
 }
 
 enum class TriggerSource {
@@ -42,13 +42,14 @@ enum class SyncStatus {
     SYNCED,
 }
 
-enum class TollOtherCategory {
-    EASY_PASS,
-    M_FLOW,
-    PARKING,
-    CAR_WASH,
-    FINE,
-    OTHER,
+enum class TollOtherCategory(val labelTh: String) {
+    M_PASS("M-Pass"),
+    EASY_PASS("Easy Pass"),
+    M_FLOW("M-Flow"),
+    PARKING("ค่าจอดรถ"),
+    CAR_WASH("ล้างรถ"),
+    FINE("ค่าปรับ"),
+    OTHER("อื่น ๆ"),
 }
 
 enum class EmergencyDocType {

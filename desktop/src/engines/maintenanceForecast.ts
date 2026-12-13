@@ -281,7 +281,7 @@ export function buildHubOutbox(params: {
       sourceApp: 'car_hub',
       sourceYear: params.year,
       type: 'expense',
-      subCategory: maint.category === 'renewal' ? 'ต่อภาษี/พ.ร.บ./ประกันรถ' : 'บำรุงรักษารถยนต์',
+      subCategory: maint.category === 'tax_insurance' ? 'ต่อภาษี/พ.ร.บ./ประกันรถ' : 'บำรุงรักษารถยนต์',
       amount: effectiveTotal,
       date: maint.date,
       title: `${v?.name || 'Vehicle'} — ${maint.title}`,
@@ -303,7 +303,7 @@ export function buildHubOutbox(params: {
       sourceApp: 'car_hub',
       sourceYear: params.year,
       type: 'expense',
-      subCategory: toll.category === 'car_wash' ? 'ล้างรถ/ดูแลรถ' : 'ทางด่วน/ค่าจอดรถ',
+      subCategory: toll.category === 'car_wash' ? 'ล้างรถ/ดูแลรถ' : 'ค่าเดินทาง (ทางด่วน/จอดรถ)',
       amount: roundMoney(toll.amount),
       date: toll.date,
       title: `${v?.name || 'Vehicle'} — ${toll.title}`,
@@ -353,7 +353,7 @@ export function buildUpcomingObligations(params: {
         confidence: item.confidence,
         remainingKm: item.remainingKm,
         remainingDays: item.remainingDays,
-        categoryHint: item.schedule.category === 'renewal' ? 'ต่อภาษี/ประกันรถ' : 'บำรุงรักษารถยนต์',
+        categoryHint: item.schedule.category === 'tax_insurance' ? 'ต่อภาษี/ประกันรถ' : 'บำรุงรักษารถยนต์',
         updatedAt,
       });
     }
@@ -373,44 +373,44 @@ export interface PresetScheduleTemplate {
 
 export function getPresetSchedulesForPowertrain(powertrain: PowertrainType): PresetScheduleTemplate[] {
   const commonRenewals: PresetScheduleTemplate[] = [
-    { title: 'ต่อประกันภัยรถยนต์ (Insurance)', category: 'renewal', intervalKm: 0, intervalDays: 365, baselineCost: 14500, isExactFixedCost: true },
-    { title: 'ต่อ พ.ร.บ. & ภาษีรถยนต์ประจำปี', category: 'renewal', intervalKm: 0, intervalDays: 365, baselineCost: 2450, isExactFixedCost: true },
-    { title: 'ตรวจสภาพรถ ตรอ. (TRO Inspection)', category: 'renewal', intervalKm: 0, intervalDays: 365, baselineCost: 200, isExactFixedCost: true },
-    { title: 'ต่ออายุใบขับขี่ (Driver License)', category: 'renewal', intervalKm: 0, intervalDays: 1825, baselineCost: 505, isExactFixedCost: true },
-    { title: 'ตรวจลมยาง PSI (หน้า/หลัง)', category: 'tire_psi', intervalKm: 1500, intervalDays: 30, baselineCost: 0 },
-    { title: 'ล้างรถ & เคลือบสี (Car Wash)', category: 'car_wash', intervalKm: 0, intervalDays: 14, baselineCost: 350 },
-    { title: 'สลับยาง & ตั้งศูนย์ถ่วงล้อ', category: 'consumable', intervalKm: 10000, intervalDays: 180, baselineCost: 600 },
-    { title: 'เปลี่ยนยางปัดน้ำฝน', category: 'consumable', intervalKm: 0, intervalDays: 365, baselineCost: 480 },
-    { title: 'เปลี่ยนแบตเตอรี่ 12V', category: 'consumable', intervalKm: 0, intervalDays: 730, baselineCost: 2800 },
+    { title: 'ต่อประกันภัยรถยนต์ (Insurance)', category: 'tax_insurance', intervalKm: 0, intervalDays: 365, baselineCost: 14500, isExactFixedCost: true },
+    { title: 'ต่อ พ.ร.บ. & ภาษีรถยนต์ประจำปี', category: 'tax_insurance', intervalKm: 0, intervalDays: 365, baselineCost: 2450, isExactFixedCost: true },
+    { title: 'ตรวจสภาพรถ ตรอ. (TRO Inspection)', category: 'tax_insurance', intervalKm: 0, intervalDays: 365, baselineCost: 200, isExactFixedCost: true },
+    { title: 'ต่ออายุใบขับขี่ (Driver License)', category: 'tax_insurance', intervalKm: 0, intervalDays: 1825, baselineCost: 505, isExactFixedCost: true },
+    { title: 'ตรวจลมยาง PSI (หน้า/หลัง)', category: 'care_cleaning', intervalKm: 1500, intervalDays: 30, baselineCost: 0 },
+    { title: 'ล้างรถ & เคลือบสี (Car Wash)', category: 'care_cleaning', intervalKm: 0, intervalDays: 14, baselineCost: 350 },
+    { title: 'สลับยาง & ตั้งศูนย์ถ่วงล้อ', category: 'pm_scheduled', intervalKm: 10000, intervalDays: 180, baselineCost: 600 },
+    { title: 'เปลี่ยนยางปัดน้ำฝน', category: 'parts_repair', intervalKm: 0, intervalDays: 365, baselineCost: 480 },
+    { title: 'เปลี่ยนแบตเตอรี่ 12V', category: 'parts_repair', intervalKm: 0, intervalDays: 730, baselineCost: 2800 },
   ];
 
   if (powertrain === 'ev') {
     return [
-      { title: 'เปลี่ยนน้ำมันเกียร์ทดรอบ EV (Reduction Gear Oil)', category: 'fluid', intervalKm: 40000, intervalDays: 730, baselineCost: 1800 },
-      { title: 'เปลี่ยนน้ำหล่อเย็นแบตเตอรี่ (Battery Coolant)', category: 'fluid', intervalKm: 60000, intervalDays: 1095, baselineCost: 3200 },
-      { title: 'เปลี่ยนน้ำมันเบรก (Brake Fluid DOT4)', category: 'fluid', intervalKm: 40000, intervalDays: 730, baselineCost: 750 },
-      { title: 'เปลี่ยนกรองแอร์ห้องโดยสาร', category: 'consumable', intervalKm: 20000, intervalDays: 365, baselineCost: 650 },
+      { title: 'เปลี่ยนน้ำมันเกียร์ทดรอบ EV (Reduction Gear Oil)', category: 'pm_scheduled', intervalKm: 40000, intervalDays: 730, baselineCost: 1800 },
+      { title: 'เปลี่ยนน้ำหล่อเย็นแบตเตอรี่ (Battery Coolant)', category: 'pm_scheduled', intervalKm: 60000, intervalDays: 1095, baselineCost: 3200 },
+      { title: 'เปลี่ยนน้ำมันเบรก (Brake Fluid DOT4)', category: 'pm_scheduled', intervalKm: 40000, intervalDays: 730, baselineCost: 750 },
+      { title: 'เปลี่ยนกรองแอร์ห้องโดยสาร', category: 'pm_scheduled', intervalKm: 20000, intervalDays: 365, baselineCost: 650 },
       ...commonRenewals,
     ];
   }
 
   if (powertrain === 'motorcycle') {
     return [
-      { title: 'เปลี่ยนน้ำมันเครื่องมอเตอร์ไซค์', category: 'fluid', intervalKm: 3000, intervalDays: 120, baselineCost: 350 },
-      { title: 'เปลี่ยนน้ำมันเฟืองท้าย', category: 'fluid', intervalKm: 6000, intervalDays: 180, baselineCost: 180 },
-      { title: 'ตรวจผ้าเบรก & สายพาน/โซ่สเตอร์', category: 'consumable', intervalKm: 12000, intervalDays: 365, baselineCost: 950 },
+      { title: 'เปลี่ยนน้ำมันเครื่องมอเตอร์ไซค์', category: 'pm_scheduled', intervalKm: 3000, intervalDays: 120, baselineCost: 350 },
+      { title: 'เปลี่ยนน้ำมันเฟืองท้าย', category: 'pm_scheduled', intervalKm: 6000, intervalDays: 180, baselineCost: 180 },
+      { title: 'ตรวจผ้าเบรก & สายพาน/โซ่สเตอร์', category: 'parts_repair', intervalKm: 12000, intervalDays: 365, baselineCost: 950 },
       ...commonRenewals.filter((c) => !c.title.includes('สลับยาง')),
     ];
   }
 
   return [
-    { title: 'เปลี่ยนน้ำมันเครื่อง & ไส้กรอง (Engine Oil)', category: 'fluid', intervalKm: 10000, intervalDays: 180, baselineCost: 2200 },
-    { title: 'เปลี่ยนน้ำมันเกียร์ (ATF / CVT Fluid)', category: 'fluid', intervalKm: 40000, intervalDays: 730, baselineCost: 2800 },
-    { title: 'เปลี่ยนน้ำมันเบรก (Brake Fluid)', category: 'fluid', intervalKm: 40000, intervalDays: 730, baselineCost: 650 },
-    { title: 'เปลี่ยนน้ำยาหม้อน้ำ (Engine Coolant)', category: 'fluid', intervalKm: 80000, intervalDays: 1095, baselineCost: 1200 },
-    { title: 'เปลี่ยนกรองอากาศ & กรองแอร์', category: 'consumable', intervalKm: 20000, intervalDays: 365, baselineCost: 900 },
-    { title: 'ตรวจผ้าเบรกหน้า/หลัง', category: 'consumable', intervalKm: 30000, intervalDays: 540, baselineCost: 2400 },
-    { title: 'เปลี่ยนหัวเทียน & สายพานหน้าเครื่อง', category: 'consumable', intervalKm: 60000, intervalDays: 1095, baselineCost: 2600 },
+    { title: 'เปลี่ยนน้ำมันเครื่อง & ไส้กรอง (Engine Oil)', category: 'pm_scheduled', intervalKm: 10000, intervalDays: 180, baselineCost: 2200 },
+    { title: 'เปลี่ยนน้ำมันเกียร์ (ATF / CVT Fluid)', category: 'pm_scheduled', intervalKm: 40000, intervalDays: 730, baselineCost: 2800 },
+    { title: 'เปลี่ยนน้ำมันเบรก (Brake Fluid)', category: 'pm_scheduled', intervalKm: 40000, intervalDays: 730, baselineCost: 650 },
+    { title: 'เปลี่ยนน้ำยาหม้อน้ำ (Engine Coolant)', category: 'pm_scheduled', intervalKm: 80000, intervalDays: 1095, baselineCost: 1200 },
+    { title: 'เปลี่ยนกรองอากาศ & กรองแอร์', category: 'pm_scheduled', intervalKm: 20000, intervalDays: 365, baselineCost: 900 },
+    { title: 'ตรวจผ้าเบรกหน้า/หลัง', category: 'parts_repair', intervalKm: 30000, intervalDays: 540, baselineCost: 2400 },
+    { title: 'เปลี่ยนหัวเทียน & สายพานหน้าเครื่อง', category: 'parts_repair', intervalKm: 60000, intervalDays: 1095, baselineCost: 2600 },
     ...commonRenewals,
   ];
 }

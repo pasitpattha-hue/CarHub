@@ -19,21 +19,21 @@ class MaintenanceForecastEngineTest {
         assertEquals(24180.0, liveOdo, 0.01)
 
         val oilSchedule = MaintenanceScheduleEntity(
-            id = "s1", vehicleId = "v1", year = 2026, category = MaintenanceCategory.FLUID,
+            id = "s1", vehicleId = "v1", year = 2026, category = MaintenanceCategory.PM_SCHEDULED,
             itemKey = "engine_oil", title = "Engine Oil", titleTh = "น้ำมันเครื่อง",
             intervalKm = 10000.0, intervalDays = 180, lastDoneOdoKm = 14500.0,
             lastDoneDate = "2026-09-01", baselineCost = 1850.0, updatedAt = "",
         )
         val insSchedule = MaintenanceScheduleEntity(
-            id = "s2", vehicleId = "v1", year = 2026, category = MaintenanceCategory.RENEWAL,
+            id = "s2", vehicleId = "v1", year = 2026, category = MaintenanceCategory.TAX_INSURANCE,
             itemKey = "insurance", title = "Motor Insurance", titleTh = "ประกันภัย",
             intervalKm = null, intervalDays = 365, lastDoneOdoKm = 14500.0,
             lastDoneDate = "2025-12-20", baselineCost = 16500.0, updatedAt = "",
         )
 
         val history = listOf(
-            MaintenanceLogEntity("m1", "v1", "s1", 2026, MaintenanceCategory.FLUID, "engine_oil", "Oil", "2026-09-01", 14500.0, 1500.0, 500.0, 2000.0, updatedAt = ""),
-            MaintenanceLogEntity("m2", "v1", "s1", 2025, MaintenanceCategory.FLUID, "engine_oil", "Oil", "2025-12-01", 5000.0, 1600.0, 500.0, 2100.0, updatedAt = ""),
+            MaintenanceLogEntity("m1", "v1", "s1", 2026, MaintenanceCategory.PM_SCHEDULED, "engine_oil", "Oil", "2026-09-01", 14500.0, 1500.0, 500.0, 2000.0, updatedAt = ""),
+            MaintenanceLogEntity("m2", "v1", "s1", 2025, MaintenanceCategory.PM_SCHEDULED, "engine_oil", "Oil", "2025-12-01", 5000.0, 1600.0, 500.0, 2100.0, updatedAt = ""),
         )
 
         val forecasts = MaintenanceForecastEngine.evaluateSchedules(
@@ -66,7 +66,7 @@ class MaintenanceForecastEngineTest {
             vehicleId = "v1",
             scheduleId = "s1",
             year = 2026,
-            category = MaintenanceCategory.CONSUMABLE,
+            category = MaintenanceCategory.PARTS_REPAIR,
             itemKey = "brake_pads",
             title = "Front Brake Pads",
             date = "2026-12-01",
@@ -89,7 +89,7 @@ class MaintenanceForecastEngineTest {
             vehicleId = "v1",
             scheduleId = "s1",
             year = 2026,
-            category = MaintenanceCategory.FLUID,
+            category = MaintenanceCategory.PM_SCHEDULED,
             itemKey = "engine_oil",
             title = "Engine Oil",
             date = "2026-12-01",

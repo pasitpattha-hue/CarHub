@@ -44,12 +44,14 @@ import type {
   CarHubDataset,
   CarHubYearData,
   DtcLog,
+  EmergencyDoc,
   FuelLog,
   MaintenanceLog,
   MaintenanceSchedule,
   ObdTelemetry,
   ToastItem,
   ToastType,
+  TollOtherLog,
   TripLog,
   WorkspaceView,
 } from './types/carhub';
@@ -325,10 +327,76 @@ export function App() {
     }));
   };
 
-  const handleGeneratePresets = (presets: MaintenanceSchedule[]) => {
+  const handleAddMaintenanceSchedule = (sched: MaintenanceSchedule) => {
     mutateActiveYear((yr) => ({
       ...yr,
-      maintenanceSchedules: [...yr.maintenanceSchedules, ...presets],
+      maintenanceSchedules: [...yr.maintenanceSchedules, sched],
+    }));
+  };
+
+  const handleBatchAddMaintenance = (newLogs: MaintenanceLog[], newSchedules: MaintenanceSchedule[]) => {
+    mutateActiveYear((yr) => {
+      const highestOdo = newLogs.reduce((m, l) => Math.max(m, l.odoKm), 0);
+      return {
+        ...yr,
+        maintenanceLogs: [...yr.maintenanceLogs, ...newLogs],
+        maintenanceSchedules: [...yr.maintenanceSchedules, ...newSchedules],
+        vehicles: yr.vehicles.map((v) =>
+          v.vehicleId === activeVehicle.vehicleId && highestOdo > v.currentOdoKm
+            ? { ...v, currentOdoKm: highestOdo }
+            : v
+        ),
+      };
+    });
+  };
+
+  const handleDeleteMaintenanceSchedule = (scheduleId: string) => {
+    mutateActiveYear((yr) => ({
+      ...yr,
+      maintenanceSchedules: yr.maintenanceSchedules.filter((s) => s.scheduleId !== scheduleId),
+    }));
+    showToast('ลบรายการแจ้งเตือนซ่อมบำรุงแล้ว', 'info');
+  };
+
+  const handleClearAllMaintenanceSchedules = () => {
+    mutateActiveYear((yr) => ({
+      ...yr,
+      maintenanceSchedules: yr.maintenanceSchedules.filter(
+        (s) => s.vehicleId !== activeVehicle.vehicleId
+      ),
+    }));
+    showToast('ล้างรายการแจ้งเตือนซ่อมบำรุงของรถคันนี้ทั้งหมดแล้ว', 'info');
+  };
+
+  const handleAddTravelExpense = (toll: TollOtherLog) => {
+    mutateActiveYear((yr) => ({
+      ...yr,
+      tollsOther: [...yr.tollsOther, toll],
+    }));
+  };
+
+  const handleAddEmergencyDoc = (doc: EmergencyDoc) => {
+    mutateActiveYear((yr) => ({
+      ...yr,
+      emergencyDocs: [...yr.emergencyDocs, doc],
+    }));
+  };
+
+  const handleDeleteEmergencyDoc = (docId: string) => {
+    mutateActiveYear((yr) => ({
+      ...yr,
+      emergencyDocs: yr.emergencyDocs.filter((d) => d.docId !== docId),
+    }));
+    showToast('ลบเอกสารฉุกเฉินแล้ว', 'info');
+  };
+
+  const handleAddTaxInsuranceReminder = (sched: MaintenanceSchedule, log?: MaintenanceLog) => {
+    mutateActiveYear((yr) => ({
+      ...yr,
+      maintenanceSchedules: sched.active
+        ? [...yr.maintenanceSchedules, sched]
+        : yr.maintenanceSchedules,
+      maintenanceLogs: log ? [...yr.maintenanceLogs, log] : yr.maintenanceLogs,
     }));
   };
 
@@ -456,8 +524,8 @@ export function App() {
     },
     {
       id: 'trips',
-      label: 'ทริป & เทียบไมล์ ODO',
-      shortLabel: 'ทริป & ODO',
+      label: 'เดินทาง & ค่าทางด่วน',
+      shortLabel: 'เดินทาง',
       icon: Route,
       badge: currentYearData.tripLogs.filter((t) => t.vehicleId === activeVehicle.vehicleId).length,
     },
@@ -709,8 +777,10 @@ export function App() {
           <TripsView
             vehicle={activeVehicle}
             trips={currentYearData.tripLogs}
+            tollsOther={currentYearData.tollsOther}
             onReconcileTrips={handleReconcileTrips}
             onAddManualTrip={handleAddManualTrip}
+            onAddTravelExpense={handleAddTravelExpense}
             onToast={showToast}
           />
         )}
@@ -722,7 +792,10 @@ export function App() {
             logs={currentYearData.maintenanceLogs}
             trips={currentYearData.tripLogs}
             onAddMaintenanceLog={handleAddMaintenanceLog}
-            onGeneratePresets={handleGeneratePresets}
+            onAddSchedule={handleAddMaintenanceSchedule}
+            onBatchAddMaintenance={handleBatchAddMaintenance}
+            onDeleteSchedule={handleDeleteMaintenanceSchedule}
+            onClearAllSchedules={handleClearAllMaintenanceSchedules}
             onToast={showToast}
           />
         )}
@@ -745,6 +818,10 @@ export function App() {
             parkingLogs={currentYearData.parkingLogs}
             emergencyDocs={currentYearData.emergencyDocs}
             geofences={currentYearData.geofences}
+            onAddEmergencyDoc={handleAddEmergencyDoc}
+            onDeleteEmergencyDoc={handleDeleteEmergencyDoc}
+            onAddTaxInsuranceReminder={handleAddTaxInsuranceReminder}
+            onToast={showToast}
           />
         )}
         </main>
