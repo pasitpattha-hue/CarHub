@@ -937,6 +937,8 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
     fun clearAllMaintenanceSchedules() {
         viewModelScope.launch(Dispatchers.IO) {
             val state = uiState.value
+            val allIds = dao.getAllScheduleIds()
+            CarHubAutomationPrefs.addDeletedEntityIds(getApplication(), allIds)
             dao.deleteAllMaintenanceSchedules()
             transientFlow.value = transientFlow.value.copy(
                 statusBanner = "ล้างรายการซ่อมบำรุงเดิมทั้งหมดแล้ว (เริ่มเพิ่มเองได้เลย)"
@@ -1718,13 +1720,16 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
 
     fun deleteGeofence(geofenceId: String) {
         viewModelScope.launch(Dispatchers.IO) {
+            CarHubAutomationPrefs.addDeletedEntityIds(getApplication(), listOf(geofenceId))
             dao.deleteGeofenceById(geofenceId)
             transientFlow.value = transientFlow.value.copy(statusBanner = "ลบ Geofence แล้ว")
+            triggerBackgroundAutoPush(activeYearFlow.value)
         }
     }
 
     fun deleteEmergencyDoc(docId: String) {
         viewModelScope.launch(Dispatchers.IO) {
+            CarHubAutomationPrefs.addDeletedEntityIds(getApplication(), listOf(docId))
             dao.deleteEmergencyDocById(docId)
             transientFlow.value = transientFlow.value.copy(statusBanner = "ลบเอกสารฉุกเฉินแล้ว")
             triggerBackgroundAutoPush(activeYearFlow.value)
@@ -1733,9 +1738,21 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
 
     fun deleteMaintenanceSchedule(scheduleId: String, title: String = "") {
         viewModelScope.launch(Dispatchers.IO) {
+            CarHubAutomationPrefs.addDeletedEntityIds(getApplication(), listOf(scheduleId))
             dao.deleteScheduleById(scheduleId)
             val label = title.ifBlank { "รายการ" }
             transientFlow.value = transientFlow.value.copy(statusBanner = "ลบ \"$label\" ออกจากการแจ้งเตือนแล้ว")
+            triggerBackgroundAutoPush(activeYearFlow.value)
+        }
+    }
+
+    fun deleteMaintenanceLog(logId: String, title: String = "") {
+        viewModelScope.launch(Dispatchers.IO) {
+            CarHubAutomationPrefs.addDeletedEntityIds(getApplication(), listOf(logId))
+            dao.deleteOutboxByEntityId(logId)
+            dao.deleteMaintenanceLogById(logId)
+            val label = title.ifBlank { "รายการ" }
+            transientFlow.value = transientFlow.value.copy(statusBanner = "ลบประวัติ \"$label\" แล้ว")
             triggerBackgroundAutoPush(activeYearFlow.value)
         }
     }

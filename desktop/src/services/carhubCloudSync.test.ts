@@ -107,4 +107,54 @@ describe('carhubCloudSync 12-tab bidirectional engine', () => {
     expect(CARHUB_APPS_SCRIPT_TEMPLATE).toContain('function doGet');
     expect(CARHUB_APPS_SCRIPT_TEMPLATE).toContain('function doPost');
   });
+
+  it('prunes locally deleted items and cleared remote preset schedules without resurrection', () => {
+    const seed = createDummyDataset();
+    const baseYear = seed.yearArchives[seed.activeYear];
+    const yearWithSchedules = {
+      ...baseYear,
+      maintenanceSchedules: [
+        {
+          scheduleId: 'veh-demo-sedan_engine_oil',
+          vehicleId: 'veh-demo-sedan',
+          title: 'Engine Oil',
+          category: 'pm_scheduled' as const,
+          intervalKm: 10000,
+          intervalDays: 180,
+          lastDoneOdo: 40000,
+          lastDoneDate: '2026-06-01',
+          baselineCost: 1850,
+          active: true,
+        },
+        {
+          scheduleId: 'sched_custom_1',
+          vehicleId: 'veh-demo-sedan',
+          title: 'Custom Coolant',
+          category: 'pm_scheduled' as const,
+          intervalKm: 40000,
+          intervalDays: 720,
+          lastDoneOdo: 40000,
+          lastDoneDate: '2026-06-01',
+          baselineCost: 950,
+          active: true,
+        },
+      ],
+    };
+
+    const sheets = buildTwelveTabPayload(yearWithSchedules);
+    const merged = mergeRemoteSheetsIntoYearData(
+      yearWithSchedules,
+      {
+        ...sheets,
+        // Simulate remote Google Sheet wiped clean of MAINTENANCE_SCHEDULES except custom one deleted locally
+        MAINTENANCE_SCHEDULES: [sheets.MAINTENANCE_SCHEDULES[0]],
+      },
+      {
+        deletedIds: new Set(['sched_custom_1']),
+        lastSyncedIds: new Set(['sched_custom_1']),
+      }
+    );
+
+    expect(merged.maintenanceSchedules).toHaveLength(0);
+  });
 });

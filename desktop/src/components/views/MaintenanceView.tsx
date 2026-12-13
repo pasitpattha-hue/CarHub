@@ -38,6 +38,7 @@ interface MaintenanceViewProps {
   onBatchAddMaintenance: (logs: MaintenanceLog[], newSchedules: MaintenanceSchedule[]) => void;
   onDeleteSchedule: (scheduleId: string) => void;
   onClearAllSchedules: () => void;
+  onDeleteMaintenanceLog: (maintenanceId: string) => void;
   onToast: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
@@ -68,6 +69,7 @@ export function MaintenanceView({
   onBatchAddMaintenance,
   onDeleteSchedule,
   onClearAllSchedules,
+  onDeleteMaintenanceLog,
   onToast,
 }: MaintenanceViewProps) {
   const asOfDate = new Date().toISOString().slice(0, 10);
@@ -844,7 +846,8 @@ export function MaintenanceView({
                 <th className="py-2 pr-3">ค่าแรง</th>
                 <th className="py-2 pr-3">รวม</th>
                 <th className="py-2 pr-3">ลมยาง (หน้า/หลัง)</th>
-                <th className="py-2">Hub Sync Ref</th>
+                <th className="py-2 pr-3">Hub Sync Ref</th>
+                <th className="py-2 text-right">ลบ</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-white/[0.06]">
@@ -873,7 +876,7 @@ export function MaintenanceView({
                       ? `${m.frontPsiAfter ?? '-'} / ${m.rearPsiAfter ?? '-'} PSI`
                       : '-'}
                   </td>
-                  <td className="py-2.5 text-[11px] text-slate-400">
+                  <td className="py-2.5 pr-3 text-[11px] text-slate-400">
                     {m.linkedPartsTxRefId || m.linkedLaborTxRefId ? (
                       <span className="inline-flex items-center gap-1 text-emerald-300">
                         <Check className="w-3 h-3" /> Split Linked
@@ -881,6 +884,16 @@ export function MaintenanceView({
                     ) : (
                       '-'
                     )}
+                  </td>
+                  <td className="py-2.5 text-right">
+                    <button
+                      type="button"
+                      onClick={() => onDeleteMaintenanceLog(m.maintenanceId)}
+                      className="p-1 text-slate-400 hover:text-rose-300 cursor-pointer"
+                      title="ลบประวัติซ่อมบำรุง"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
                   </td>
                 </tr>
               ))}

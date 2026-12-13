@@ -210,6 +210,7 @@ fun CarHubMainScreen(
                     onSaveScannedPolicy = viewModel::saveScannedInsurancePolicy,
                     onDeleteSchedule = viewModel::deleteMaintenanceSchedule,
                     onClearAllSchedules = viewModel::clearAllMaintenanceSchedules,
+                    onDeleteMaintenanceLog = viewModel::deleteMaintenanceLog,
                 )
 
                 CarHubTab.TRIPS_PARKING -> TripsParkingScreen(

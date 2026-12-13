@@ -26,7 +26,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -250,12 +249,6 @@ fun DashboardScreen(
                             )
                         }
                         item {
-                            ForecastHeaderRow(state = state)
-                        }
-                        items(state.upcomingObligations.take(5)) { obl ->
-                            ObligationItemCard(obl = obl)
-                        }
-                        item {
                             HubOutboxSummaryCard(state = state)
                         }
                     }
@@ -391,14 +384,6 @@ fun DashboardScreen(
                     summary = state.drivingSummary,
                     isAutomotive = windowSpec.isAutomotiveSizing,
                 )
-            }
-
-            item {
-                ForecastHeaderRow(state = state)
-            }
-
-            items(state.upcomingObligations.take(6)) { obl ->
-                ObligationItemCard(obl = obl)
             }
 
             item {
@@ -1334,53 +1319,6 @@ private fun MaintenanceAlertCard(
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
-        }
-    }
-}
-
-@Composable
-private fun ForecastHeaderRow(state: CarHubUiState) {
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(
-            text = "30-90 Day Budget Forecast (${state.upcomingObligations.size})",
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.Bold,
-        )
-        Text(
-            text = "Total ฿${formatCurrencyComma(state.upcomingObligations.sumOf { it.estimatedAmount })}",
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.primary,
-        )
-    }
-}
-
-@Composable
-private fun ObligationItemCard(obl: com.carhub.app.data.model.UpcomingObligation) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                Text(obl.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                val daysText = obl.remainingDays?.let { d ->
-                    if (d < 0) "Overdue ${-d}d" else "${d}d"
-                } ?: "-"
-                val kmText = obl.remainingKm?.let { k ->
-                    if (k < 0) "Overdue ${-k.toInt()} km" else "${k.toInt()} km"
-                } ?: "-"
-                Text(
-                    text = "Due ${obl.dueDate} • $kmText / $daysText (${obl.confidence})",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Text(
-                text = "฿${formatCurrencyComma(obl.estimatedAmount)}",
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.secondary,
-            )
         }
     }
 }

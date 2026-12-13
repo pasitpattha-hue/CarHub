@@ -36,5 +36,7 @@ class CarHubContractAndPresetTest {
         assertTrue(CarHubDriveWorkbook.TAB_NAMES.contains("ANALYTICS_HUB_OUTBOX"))
         assertEquals(123.46, roundMoney(123.455), 0.0001)
         assertEquals("645.21", formatMoney2Dec(645.214))
+        assertTrue(com.carhub.app.data.remote.CarHubCloudSyncClient.isLegacyAutoPresetScheduleId("veh_real_engine_oil"))
+        assertTrue(com.carhub.app.data.remote.CarHubCloudSyncClient.isLegacyAutoPresetScheduleId("preset-coolant"))
     }
 }

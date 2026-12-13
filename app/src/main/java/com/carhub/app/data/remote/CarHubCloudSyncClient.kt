@@ -27,6 +27,7 @@ import com.carhub.app.data.model.VehicleFuelMode
 import com.carhub.app.data.model.formatMoney2Dec
 import com.carhub.app.data.model.roundMoney
 import com.carhub.app.domain.MaintenanceForecastEngine
+import com.carhub.app.domain.MaintenancePresetCatalog
 import com.carhub.app.service.CarHubAutomationPrefs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -61,6 +62,13 @@ data class CloudSyncOutcome(
  * and Money Expense Central Hub (`parseCarHubAnalyticsOutboxRows`).
  */
 object CarHubCloudSyncClient {
+
+    private val LEGACY_PRESET_KEYS: Set<String> by lazy {
+        VehicleFuelMode.entries.flatMap { MaintenancePresetCatalog.presetsFor(it) }.map { it.itemKey }.toSet()
+    }
+
+    internal fun isLegacyAutoPresetScheduleId(id: String): Boolean =
+        id.startsWith("preset-") || LEGACY_PRESET_KEYS.any { key -> id.endsWith("_$key") }
 
     private val syncMutex = Mutex()
     private val jsonMediaType = "text/plain;charset=utf-8".toMediaType()
@@ -491,7 +499,7 @@ object CarHubCloudSyncClient {
                 gvizTabs
             }
 
-            mergeRemoteTabsIntoRoom(dao, year, remoteTabs)
+            mergeRemoteTabsIntoRoom(context, dao, year, remoteTabs)
 
             // Step 2: Push merged 12-tab state to GAS if configured and Step 1 GAS pull succeeded
             if (cleanGasUrl.isNotBlank() && gasPullFailedReason == null) {
@@ -501,6 +509,14 @@ object CarHubCloudSyncClient {
                     resolvedId = pushRes.spreadsheetId
                 }
             }
+
+            val currentSyncedIds = buildSet {
+                addAll(dao.getSchedulesByYear(year).map { it.id })
+                addAll(dao.getMaintenanceLogsByYear(year).map { it.id })
+                addAll(dao.getEmergencyDocs().map { it.id })
+                addAll(dao.getAllGeofences().map { it.id })
+            }
+            CarHubAutomationPrefs.setLastSyncedEntityIds(context, currentSyncedIds)
 
             if (resolvedId.isNotBlank()) {
                 CarHubAutomationPrefs.setSpreadsheetId(context, resolvedId)
@@ -740,11 +756,14 @@ object CarHubCloudSyncClient {
     }
 
     private suspend fun mergeRemoteTabsIntoRoom(
+        context: Context,
         dao: CarHubDao,
         year: Int,
         tabs: Map<String, List<List<String>>>,
     ) {
         val nowIso = Instant.now().toString()
+        val deletedIds = CarHubAutomationPrefs.getDeletedEntityIds(context)
+        val lastSyncedIds = CarHubAutomationPrefs.getLastSyncedEntityIds(context)
 
         // 1. VEHICLES
         val localVehiclesById = dao.getVehiclesByYear(year).associateBy { it.id }
@@ -871,8 +890,22 @@ object CarHubCloudSyncClient {
 
         // 4. MAINTENANCE_SCHEDULES
         val localSchedById = dao.getSchedulesByYear(year).associateBy { it.id }
-        val remoteSchedules = parseTableMaps(tabs["MAINTENANCE_SCHEDULES"]).mapNotNull { m ->
+        val remoteSchedMaps = parseTableMaps(tabs["MAINTENANCE_SCHEDULES"])
+        val remoteSchedIds = remoteSchedMaps.mapNotNull {
+            it["scheduleid"]?.ifBlank { null } ?: it["id"]?.ifBlank { null }
+        }.toSet()
+        if (tabs.containsKey("MAINTENANCE_SCHEDULES")) {
+            localSchedById.keys.forEach { localId ->
+                val deletedHere = localId in deletedIds
+                val deletedRemotely = localId !in remoteSchedIds && (localId in lastSyncedIds || isLegacyAutoPresetScheduleId(localId))
+                if (deletedHere || deletedRemotely) {
+                    dao.deleteScheduleById(localId)
+                }
+            }
+        }
+        val remoteSchedules = remoteSchedMaps.mapNotNull { m ->
             val id = m["scheduleid"]?.ifBlank { null } ?: m["id"]?.ifBlank { null } ?: return@mapNotNull null
+            if (id in deletedIds) return@mapNotNull null
             val existing = localSchedById[id]
             val remoteUpdated = m["updatedat"].orEmpty()
             if (shouldKeepLocal(existing?.updatedAt, remoteUpdated)) return@mapNotNull null
@@ -890,14 +923,16 @@ object CarHubCloudSyncClient {
                 itemKey = itemKey,
                 title = existing?.title ?: title,
                 titleTh = title,
-                intervalKm = m["intervalkm"]?.toDoubleOrNull() ?: existing?.intervalKm,
-                intervalDays = m["intervalmonths"]?.toIntOrNull()?.let { it * 30 } ?: existing?.intervalDays,
+                intervalKm = m["intervalkm"]?.toDoubleOrNull()?.takeIf { it > 0.0 } ?: existing?.intervalKm,
+                intervalDays = m["intervalmonths"]?.toIntOrNull()?.takeIf { it > 0 }?.let { it * 30 }
+                    ?: m["intervaldays"]?.toIntOrNull()?.takeIf { it > 0 }
+                    ?: existing?.intervalDays,
                 lastDoneOdoKm = roundMoney((m["lastdoneodo"] ?: m["lastdoneodokm"])?.toDoubleOrNull() ?: existing?.lastDoneOdoKm ?: 0.0),
                 lastDoneDate = m["lastdonedate"]?.ifBlank { existing?.lastDoneDate.orEmpty() } ?: existing?.lastDoneDate.orEmpty(),
                 baselineCost = roundMoney((m["estimatedcost"] ?: m["baselinecost"])?.toDoubleOrNull() ?: existing?.baselineCost ?: 0.0),
                 frontPsiTarget = m["frontpsirecorded"]?.toDoubleOrNull() ?: existing?.frontPsiTarget,
                 rearPsiTarget = m["rearpsirecorded"]?.toDoubleOrNull() ?: existing?.rearPsiTarget,
-                isActive = parseBool(m["isactive"], true),
+                isActive = parseBool(m["isactive"] ?: m["active"], true),
                 updatedAt = remoteUpdated.ifBlank { existing?.updatedAt ?: nowIso },
             )
         }
@@ -905,8 +940,23 @@ object CarHubCloudSyncClient {
 
         // 5. MAINTENANCE_LOGS
         val localMaintById = dao.getMaintenanceLogsByYear(year).associateBy { it.id }
-        val remoteMaint = parseTableMaps(tabs["MAINTENANCE_LOGS"]).mapNotNull { m ->
-            val id = m["maintlogid"]?.ifBlank { null } ?: m["id"]?.ifBlank { null } ?: return@mapNotNull null
+        val remoteMaintMaps = parseTableMaps(tabs["MAINTENANCE_LOGS"])
+        val remoteMaintIds = remoteMaintMaps.mapNotNull {
+            it["maintlogid"]?.ifBlank { null } ?: it["maintenanceid"]?.ifBlank { null } ?: it["id"]?.ifBlank { null }
+        }.toSet()
+        if (tabs.containsKey("MAINTENANCE_LOGS")) {
+            localMaintById.keys.forEach { localId ->
+                val deletedHere = localId in deletedIds
+                val deletedRemotely = localId !in remoteMaintIds && localId in lastSyncedIds
+                if (deletedHere || deletedRemotely) {
+                    dao.deleteOutboxByEntityId(localId)
+                    dao.deleteMaintenanceLogById(localId)
+                }
+            }
+        }
+        val remoteMaint = remoteMaintMaps.mapNotNull { m ->
+            val id = m["maintlogid"]?.ifBlank { null } ?: m["maintenanceid"]?.ifBlank { null } ?: m["id"]?.ifBlank { null } ?: return@mapNotNull null
+            if (id in deletedIds) return@mapNotNull null
             val existing = localMaintById[id]
             val remoteUpdated = m["updatedat"].orEmpty()
             if (shouldKeepLocal(existing?.updatedAt, remoteUpdated)) return@mapNotNull null
@@ -931,7 +981,7 @@ object CarHubCloudSyncClient {
                 partsPreBought = parseBool(m["partsprebought"], false),
                 linkedPartsTxRefId = m["linkedpartstxrefid"].orEmpty(),
                 linkedLaborTxRefId = m["linkedlabortxrefid"].orEmpty(),
-                workshopName = m["vendor"] ?: m["workshopname"].orEmpty(),
+                workshopName = m["vendor"] ?: m["workshop"] ?: m["workshopname"].orEmpty(),
                 note = m["notes"] ?: m["note"].orEmpty(),
                 updatedAt = remoteUpdated.ifBlank { existing?.updatedAt ?: nowIso },
             )
@@ -990,8 +1040,20 @@ object CarHubCloudSyncClient {
 
         // 8. EMERGENCY_DOCS
         val localDocsById = dao.getEmergencyDocs().associateBy { it.id }
-        val remoteDocs = parseTableMaps(tabs["EMERGENCY_DOCS"]).mapNotNull { m ->
+        val remoteDocMaps = parseTableMaps(tabs["EMERGENCY_DOCS"])
+        val remoteDocIds = remoteDocMaps.mapNotNull {
+            it["docid"]?.ifBlank { null } ?: it["id"]?.ifBlank { null }
+        }.toSet()
+        if (tabs.containsKey("EMERGENCY_DOCS")) {
+            localDocsById.keys.forEach { localId ->
+                if (localId in deletedIds || (localId !in remoteDocIds && localId in lastSyncedIds)) {
+                    dao.deleteEmergencyDocById(localId)
+                }
+            }
+        }
+        val remoteDocs = remoteDocMaps.mapNotNull { m ->
             val id = m["docid"]?.ifBlank { null } ?: m["id"]?.ifBlank { null } ?: return@mapNotNull null
+            if (id in deletedIds) return@mapNotNull null
             val existing = localDocsById[id]
             val remoteUpdated = m["updatedat"].orEmpty()
             if (shouldKeepLocal(existing?.updatedAt, remoteUpdated)) return@mapNotNull null
@@ -1015,8 +1077,20 @@ object CarHubCloudSyncClient {
 
         // 9. GEOFENCES
         val localGeoById = dao.getAllGeofences().associateBy { it.id }
-        val remoteGeos = parseTableMaps(tabs["GEOFENCES"]).mapNotNull { m ->
+        val remoteGeoMaps = parseTableMaps(tabs["GEOFENCES"])
+        val remoteGeoIds = remoteGeoMaps.mapNotNull {
+            it["geofenceid"]?.ifBlank { null } ?: it["id"]?.ifBlank { null }
+        }.toSet()
+        if (tabs.containsKey("GEOFENCES")) {
+            localGeoById.keys.forEach { localId ->
+                if (localId in deletedIds || (localId !in remoteGeoIds && localId in lastSyncedIds)) {
+                    dao.deleteGeofenceById(localId)
+                }
+            }
+        }
+        val remoteGeos = remoteGeoMaps.mapNotNull { m ->
             val id = m["geofenceid"]?.ifBlank { null } ?: m["id"]?.ifBlank { null } ?: return@mapNotNull null
+            if (id in deletedIds) return@mapNotNull null
             val existing = localGeoById[id]
             val remoteUpdated = m["updatedat"].orEmpty()
             if (shouldKeepLocal(existing?.updatedAt, remoteUpdated)) return@mapNotNull null
@@ -1084,6 +1158,8 @@ object CarHubCloudSyncClient {
             val kind = m["recordkind"].orEmpty().uppercase()
             if (kind.isNotBlank() && kind != "HUB_OUTBOX") return@mapNotNull null
             val refId = m["reforobligationid"]?.ifBlank { null } ?: return@mapNotNull null
+            val linkedId = m["linkedentityid"].orEmpty()
+            if (linkedId in deletedIds) return@mapNotNull null
             val amt = m["amount"]?.toDoubleOrNull() ?: 0.0
             if (amt <= 0.0) return@mapNotNull null
             HubOutboxEntity(

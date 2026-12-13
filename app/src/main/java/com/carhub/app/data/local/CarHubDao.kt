@@ -247,11 +247,20 @@ interface CarHubDao {
     @Query("DELETE FROM emergency_docs WHERE id = :docId")
     suspend fun deleteEmergencyDocById(docId: String)
 
+    @Query("SELECT id FROM maintenance_schedules")
+    suspend fun getAllScheduleIds(): List<String>
+
     @Query("DELETE FROM maintenance_schedules WHERE id = :scheduleId")
     suspend fun deleteScheduleById(scheduleId: String)
 
     @Query("DELETE FROM maintenance_schedules")
     suspend fun deleteAllMaintenanceSchedules()
+
+    @Query("DELETE FROM maintenance_logs WHERE id = :logId")
+    suspend fun deleteMaintenanceLogById(logId: String)
+
+    @Query("DELETE FROM analytics_hub_outbox WHERE linkedEntityId = :entityId")
+    suspend fun deleteOutboxByEntityId(entityId: String)
 
     @Query("DELETE FROM maintenance_schedules WHERE vehicleId = :vehicleId")
     suspend fun deleteAllSchedulesForVehicle(vehicleId: String)

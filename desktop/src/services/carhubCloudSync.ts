@@ -326,10 +326,96 @@ function inferMaintenanceLogCategory(
   return inferMaintenanceCategoryFromText(title || rawCategory);
 }
 
+const DELETED_SYNC_IDS_KEY = 'carhub_deleted_sync_ids_v1';
+const LAST_SYNCED_IDS_KEY = 'carhub_last_synced_ids_v1';
+
+const LEGACY_AUTO_PRESET_KEYS = new Set([
+  'tire_pressure',
+  'car_wash',
+  'insurance',
+  'prb',
+  'annual_tax',
+  'tro_inspection',
+  'drivers_license',
+  'car_loan',
+  'tires_rotation',
+  'tires_replace',
+  'brake_pads',
+  'battery_12v',
+  'wipers',
+  'cabin_filter',
+  'engine_oil',
+  'oil_filter',
+  'fuel_filter',
+  'transmission_fluid',
+  'brake_fluid',
+  'coolant',
+  'diff_fluid',
+  'air_filter',
+  'spark_plugs',
+  'drive_belt',
+]);
+
+export function isLegacyAutoPresetScheduleId(id: string): boolean {
+  if (!id) return false;
+  if (id.startsWith('preset-')) return true;
+  for (const key of LEGACY_AUTO_PRESET_KEYS) {
+    if (id.endsWith(`_${key}`)) return true;
+  }
+  return false;
+}
+
+export function getDeletedSyncIds(): Set<string> {
+  if (typeof localStorage === 'undefined') return new Set();
+  try {
+    const raw = localStorage.getItem(DELETED_SYNC_IDS_KEY);
+    const parsed = raw ? (JSON.parse(raw) as unknown) : [];
+    return new Set(Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : []);
+  } catch {
+    return new Set();
+  }
+}
+
+export function addDeletedSyncIds(ids: string[]): void {
+  if (typeof localStorage === 'undefined' || ids.length === 0) return;
+  try {
+    const next = new Set(getDeletedSyncIds());
+    for (const id of ids) {
+      if (id) next.add(id);
+    }
+    localStorage.setItem(DELETED_SYNC_IDS_KEY, JSON.stringify([...next].slice(-500)));
+  } catch {
+    // ignore storage failures
+  }
+}
+
+export function getLastSyncedIds(): Set<string> {
+  if (typeof localStorage === 'undefined') return new Set();
+  try {
+    const raw = localStorage.getItem(LAST_SYNCED_IDS_KEY);
+    const parsed = raw ? (JSON.parse(raw) as unknown) : [];
+    return new Set(Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : []);
+  } catch {
+    return new Set();
+  }
+}
+
+export function setLastSyncedIds(ids: Iterable<string>): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(LAST_SYNCED_IDS_KEY, JSON.stringify([...new Set(ids)]));
+  } catch {
+    // ignore storage failures
+  }
+}
+
 export function mergeRemoteSheetsIntoYearData(
   current: CarHubYearData,
-  sheets: Record<string, string[][]>
+  sheets: Record<string, string[][]>,
+  syncMeta?: { deletedIds?: Set<string>; lastSyncedIds?: Set<string> }
 ): CarHubYearData {
+  const deletedIds = syncMeta?.deletedIds ?? new Set<string>();
+  const lastSyncedIds = syncMeta?.lastSyncedIds ?? new Set<string>();
   const remoteVehicles: Vehicle[] = rowsToMaps(sheets.VEHICLES)
     .map((m): Vehicle | null => {
       const vehicleId = m.vehicleid || m.id;
@@ -436,7 +522,7 @@ export function mergeRemoteSheetsIntoYearData(
   const remoteSchedules: MaintenanceSchedule[] = rowsToMaps(sheets.MAINTENANCE_SCHEDULES)
     .map((m): MaintenanceSchedule | null => {
       const scheduleId = m.scheduleid || m.id;
-      if (!scheduleId) return null;
+      if (!scheduleId || deletedIds.has(scheduleId)) return null;
       const category: MaintenanceCategory =
         mapMaintenanceCategory(m.category || '') || inferMaintenanceCategoryFromText(m.title || '');
       const months = toNum(m.intervalmonths, 0);
@@ -460,7 +546,7 @@ export function mergeRemoteSheetsIntoYearData(
   const remoteMaintLogs: MaintenanceLog[] = rowsToMaps(sheets.MAINTENANCE_LOGS)
     .map((m): MaintenanceLog | null => {
       const maintenanceId = m.maintlogid || m.maintenanceid || m.id;
-      if (!maintenanceId) return null;
+      if (!maintenanceId || deletedIds.has(maintenanceId)) return null;
       const existing = current.maintenanceLogs.find((l) => l.maintenanceId === maintenanceId);
       const scheduleId = m.scheduleid || undefined;
       const schedule = scheduleId
@@ -545,7 +631,7 @@ export function mergeRemoteSheetsIntoYearData(
   const remoteDocs: EmergencyDoc[] = rowsToMaps(sheets.EMERGENCY_DOCS)
     .map((m): EmergencyDoc | null => {
       const docId = m.docid || m.id;
-      if (!docId) return null;
+      if (!docId || deletedIds.has(docId)) return null;
       const dt = (m.doctype || 'insurance').toLowerCase();
       const docType: EmergencyDoc['docType'] =
         dt.includes('prb')
@@ -652,27 +738,74 @@ export function mergeRemoteSheetsIntoYearData(
   const baseDtcs = hasRealRemoteVehicle
     ? current.dtcLogs.filter((d) => !DEMO_VEHICLE_IDS.has(d.vehicleId))
     : current.dtcLogs;
-  const baseSchedules = hasRealRemoteVehicle
-    ? current.maintenanceSchedules.filter((s) => !DEMO_VEHICLE_IDS.has(s.vehicleId))
-    : current.maintenanceSchedules;
-  const baseMaintLogs = hasRealRemoteVehicle
-    ? current.maintenanceLogs.filter((m) => !DEMO_VEHICLE_IDS.has(m.vehicleId))
-    : current.maintenanceLogs;
+
+  const hasRemoteSchedulesTab = sheets.MAINTENANCE_SCHEDULES !== undefined;
+  const remoteScheduleIds = new Set(remoteSchedules.map((s) => s.scheduleId));
+  const baseSchedules = (
+    hasRealRemoteVehicle
+      ? current.maintenanceSchedules.filter((s) => !DEMO_VEHICLE_IDS.has(s.vehicleId))
+      : current.maintenanceSchedules
+  ).filter((s) => {
+    if (deletedIds.has(s.scheduleId)) return false;
+    if (hasRemoteSchedulesTab && !remoteScheduleIds.has(s.scheduleId)) {
+      if (lastSyncedIds.has(s.scheduleId) || (syncMeta !== undefined && isLegacyAutoPresetScheduleId(s.scheduleId))) {
+        return false;
+      }
+    }
+    return true;
+  });
+
+  const hasRemoteMaintTab = sheets.MAINTENANCE_LOGS !== undefined;
+  const remoteMaintIds = new Set(remoteMaintLogs.map((m) => m.maintenanceId));
+  const baseMaintLogs = (
+    hasRealRemoteVehicle
+      ? current.maintenanceLogs.filter((m) => !DEMO_VEHICLE_IDS.has(m.vehicleId))
+      : current.maintenanceLogs
+  ).filter((m) => {
+    if (deletedIds.has(m.maintenanceId)) return false;
+    if (hasRemoteMaintTab && !remoteMaintIds.has(m.maintenanceId) && lastSyncedIds.has(m.maintenanceId)) {
+      return false;
+    }
+    return true;
+  });
+
   const baseParking = hasRealRemoteVehicle
     ? current.parkingLogs.filter((p) => !DEMO_VEHICLE_IDS.has(p.vehicleId))
     : current.parkingLogs;
   const baseTolls = hasRealRemoteVehicle
     ? current.tollsOther.filter((t) => !DEMO_VEHICLE_IDS.has(t.vehicleId))
     : current.tollsOther;
-  const baseDocs = hasRealRemoteVehicle
-    ? current.emergencyDocs.filter(
-        (e) => !DEMO_DOC_IDS.has(e.docId) && (!e.vehicleId || !DEMO_VEHICLE_IDS.has(e.vehicleId))
-      )
-    : current.emergencyDocs;
-  const baseGeofences =
-    hasRealRemoteVehicle && remoteGeofences.length > 0
+
+  const hasRemoteDocsTab = sheets.EMERGENCY_DOCS !== undefined;
+  const remoteDocIds = new Set(remoteDocs.map((d) => d.docId));
+  const baseDocs = (
+    hasRealRemoteVehicle
+      ? current.emergencyDocs.filter(
+          (e) => !DEMO_DOC_IDS.has(e.docId) && (!e.vehicleId || !DEMO_VEHICLE_IDS.has(e.vehicleId))
+        )
+      : current.emergencyDocs
+  ).filter((d) => {
+    if (deletedIds.has(d.docId)) return false;
+    if (hasRemoteDocsTab && !remoteDocIds.has(d.docId) && lastSyncedIds.has(d.docId)) {
+      return false;
+    }
+    return true;
+  });
+
+  const filteredRemoteGeofences = remoteGeofences.filter((g) => !deletedIds.has(g.geofenceId));
+  const hasRemoteGeoTab = sheets.GEOFENCES !== undefined;
+  const remoteGeoIds = new Set(filteredRemoteGeofences.map((g) => g.geofenceId));
+  const baseGeofences = (
+    hasRealRemoteVehicle && filteredRemoteGeofences.length > 0
       ? current.geofences.filter((g) => !DEMO_GEO_IDS.has(g.geofenceId))
-      : current.geofences;
+      : current.geofences
+  ).filter((g) => {
+    if (deletedIds.has(g.geofenceId)) return false;
+    if (hasRemoteGeoTab && !remoteGeoIds.has(g.geofenceId) && lastSyncedIds.has(g.geofenceId)) {
+      return false;
+    }
+    return true;
+  });
 
   return {
     ...current,
@@ -698,7 +831,7 @@ export function mergeRemoteSheetsIntoYearData(
     parkingLogs: mergeById(baseParking, remoteParking, (p) => p.parkingId),
     tollsOther: mergeById(baseTolls, remoteTolls, (t) => t.tollId),
     emergencyDocs: mergeById(baseDocs, remoteDocs, (e) => e.docId),
-    geofences: mergeById(baseGeofences, remoteGeofences, (g) => g.geofenceId),
+    geofences: mergeById(baseGeofences, filteredRemoteGeofences, (g) => g.geofenceId),
   };
 }
 
@@ -768,6 +901,10 @@ export async function syncCarHubCloud(params: {
 
   let workingYearData = yearData;
   let gasWarning = '';
+  const syncMeta = {
+    deletedIds: getDeletedSyncIds(),
+    lastSyncedIds: getLastSyncedIds(),
+  };
 
   // Step 1: Pull & Merge
   if (!pushOnly) {
@@ -778,7 +915,7 @@ export async function syncCarHubCloud(params: {
       if (!res.ok) {
         if (resolvedSheetId) {
           const fallbackSheets = await pullSheetsViaGviz(resolvedSheetId);
-          workingYearData = mergeRemoteSheetsIntoYearData(workingYearData, fallbackSheets);
+          workingYearData = mergeRemoteSheetsIntoYearData(workingYearData, fallbackSheets, syncMeta);
           gasWarning = `Apps Script HTTP ${res.status}`;
         } else {
           throw new Error(`ดึงข้อมูลจาก Apps Script ไม่สำเร็จ (HTTP ${res.status})`);
@@ -799,10 +936,10 @@ export async function syncCarHubCloud(params: {
 
         if (json && json.ok && json.sheets) {
           if (json.spreadsheetId) resolvedSheetId = json.spreadsheetId;
-          workingYearData = mergeRemoteSheetsIntoYearData(workingYearData, json.sheets);
+          workingYearData = mergeRemoteSheetsIntoYearData(workingYearData, json.sheets, syncMeta);
         } else if (resolvedSheetId) {
           const fallbackSheets = await pullSheetsViaGviz(resolvedSheetId);
-          workingYearData = mergeRemoteSheetsIntoYearData(workingYearData, fallbackSheets);
+          workingYearData = mergeRemoteSheetsIntoYearData(workingYearData, fallbackSheets, syncMeta);
           if (!gasWarning) gasWarning = json?.error || 'Apps Script ตอบกลับไม่ถูกต้อง';
         } else {
           throw new Error(`Apps Script ขัดข้อง (${gasWarning || json?.error || 'ไม่พบ Spreadsheet ID'})`);
@@ -810,7 +947,7 @@ export async function syncCarHubCloud(params: {
       }
     } else if (resolvedSheetId) {
       const fetchedSheets = await pullSheetsViaGviz(resolvedSheetId);
-      workingYearData = mergeRemoteSheetsIntoYearData(workingYearData, fetchedSheets);
+      workingYearData = mergeRemoteSheetsIntoYearData(workingYearData, fetchedSheets, syncMeta);
     }
   }
 
@@ -846,6 +983,13 @@ export async function syncCarHubCloud(params: {
       }
     }
   }
+
+  setLastSyncedIds([
+    ...workingYearData.maintenanceSchedules.map((s) => s.scheduleId),
+    ...workingYearData.maintenanceLogs.map((m) => m.maintenanceId),
+    ...workingYearData.emergencyDocs.map((d) => d.docId),
+    ...workingYearData.geofences.map((g) => g.geofenceId),
+  ]);
 
   return {
     ok: true,

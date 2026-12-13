@@ -174,6 +174,8 @@ object CarHubAutomationPrefs {
     const val KEY_AUTO_TRIP_ON_HEAD_UNIT_BOOT = "head_unit_auto_trip_boot"
     const val KEY_ACTIVE_TRIP_CHECKPOINT_JSON = "active_trip_checkpoint_json"
     const val KEY_AUTO_CAPTURE_TOLL_NOTIFICATIONS = "auto_capture_toll_notifications"
+    const val KEY_DELETED_ENTITY_IDS = "deleted_entity_ids"
+    const val KEY_LAST_SYNCED_ENTITY_IDS = "last_synced_entity_ids"
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -300,6 +302,30 @@ object CarHubAutomationPrefs {
 
     fun setAutoCaptureTollNotificationsEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_AUTO_CAPTURE_TOLL_NOTIFICATIONS, enabled).apply()
+    }
+
+    fun getDeletedEntityIds(context: Context): Set<String> =
+        prefs(context).getStringSet(KEY_DELETED_ENTITY_IDS, emptySet()).orEmpty().toSet()
+
+    fun addDeletedEntityIds(context: Context, ids: Collection<String>) {
+        val clean = ids.filter { it.isNotBlank() }
+        if (clean.isEmpty()) return
+        val next = (getDeletedEntityIds(context) + clean).take(500).toSet()
+        prefs(context).edit().putStringSet(KEY_DELETED_ENTITY_IDS, next).apply()
+    }
+
+    fun removeDeletedEntityId(context: Context, id: String) {
+        if (id.isBlank()) return
+        val current = getDeletedEntityIds(context)
+        if (id !in current) return
+        prefs(context).edit().putStringSet(KEY_DELETED_ENTITY_IDS, current - id).apply()
+    }
+
+    fun getLastSyncedEntityIds(context: Context): Set<String> =
+        prefs(context).getStringSet(KEY_LAST_SYNCED_ENTITY_IDS, emptySet()).orEmpty().toSet()
+
+    fun setLastSyncedEntityIds(context: Context, ids: Set<String>) {
+        prefs(context).edit().putStringSet(KEY_LAST_SYNCED_ENTITY_IDS, ids.toSet()).apply()
     }
 
     fun getActiveTripCheckpoint(context: Context): ActiveTripCheckpoint? =

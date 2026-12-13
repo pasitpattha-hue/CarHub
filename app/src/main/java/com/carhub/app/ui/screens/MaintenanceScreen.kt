@@ -121,6 +121,7 @@ fun MaintenanceScreen(
     onSaveScannedPolicy: (ScannedInsurancePolicy, Boolean, Boolean) -> Unit,
     onDeleteSchedule: (scheduleId: String, title: String) -> Unit,
     onClearAllSchedules: () -> Unit,
+    onDeleteMaintenanceLog: (logId: String, title: String) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -128,6 +129,7 @@ fun MaintenanceScreen(
     var selectedCategory by remember { mutableStateOf<MaintenanceCategory?>(null) }
     var activeModalForecast by remember { mutableStateOf<ScheduleForecast?>(null) }
     var deletingForecast by remember { mutableStateOf<ScheduleForecast?>(null) }
+    var deletingLog by remember { mutableStateOf<MaintenanceLogEntity?>(null) }
     var showAddDialog by remember { mutableStateOf(false) }
     var showClearConfirm by remember { mutableStateOf(false) }
 
@@ -320,8 +322,13 @@ fun MaintenanceScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(sch.titleTh.ifBlank { sch.title }, fontWeight = FontWeight.Bold)
+                        val costSuffix = if (forecast.estimatedCost > 0.0) {
+                            " • ล่าสุด ฿${formatCurrencyComma(forecast.estimatedCost)}"
+                        } else {
+                            ""
+                        }
                         Text(
-                            text = "${sch.category.labelTh} • แจ้งเตือนจาก ${forecast.triggerReason} • งบ ~฿${formatCurrencyComma(forecast.estimatedCost)}",
+                            text = "${sch.category.labelTh} • แจ้งเตือนจาก ${forecast.triggerReason}$costSuffix",
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
@@ -410,7 +417,7 @@ fun MaintenanceScreen(
                     )
                 }
                 items(filteredLogs.take(20), key = { it.id }) { log ->
-                    MaintenanceHistoryCard(log = log)
+                    MaintenanceHistoryCard(log = log, onDeleteClick = { deletingLog = log })
                 }
             }
         }
@@ -436,7 +443,7 @@ fun MaintenanceScreen(
                 )
             }
             items(filteredLogs.take(20), key = { it.id }) { log ->
-                MaintenanceHistoryCard(log = log)
+                MaintenanceHistoryCard(log = log, onDeleteClick = { deletingLog = log })
             }
         }
     }
@@ -540,15 +547,51 @@ fun MaintenanceScreen(
             dismissButton = { TextButton(onClick = { showClearConfirm = false }) { Text("ยกเลิก") } },
         )
     }
+
+    deletingLog?.let { targetLog ->
+        AlertDialog(
+            onDismissRequest = { deletingLog = null },
+            title = { Text("ลบประวัติซ่อมบำรุง?") },
+            text = { Text("ยืนยันลบ \"${targetLog.title}\" (${targetLog.date}) ออกจากประวัติและซิงค์คลาวด์?") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteMaintenanceLog(targetLog.id, targetLog.title)
+                        deletingLog = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                ) {
+                    Text("ยืนยันลบ")
+                }
+            },
+            dismissButton = { TextButton(onClick = { deletingLog = null }) { Text("ยกเลิก") } },
+        )
+    }
 }
 
 @Composable
-private fun MaintenanceHistoryCard(log: MaintenanceLogEntity) {
+private fun MaintenanceHistoryCard(
+    log: MaintenanceLogEntity,
+    onDeleteClick: () -> Unit,
+) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text("${log.date} • ${log.title}", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                Text("฿${formatCurrencyComma(log.totalCost)}", fontWeight = FontWeight.Bold)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("฿${formatCurrencyComma(log.totalCost)}", fontWeight = FontWeight.Bold)
+                    IconButton(onClick = onDeleteClick) {
+                        Icon(
+                            imageVector = Icons.Default.Delete,
+                            contentDescription = "ลบประวัติซ่อมบำรุง",
+                            tint = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
             }
             Text(
                 text = "${log.category.labelTh} • อะไหล่ ฿${formatCurrencyComma(log.partsCost)} + ค่าแรง ฿${formatCurrencyComma(log.laborCost)} • ODO ${"%,.0f".format(log.odometerKm)}",

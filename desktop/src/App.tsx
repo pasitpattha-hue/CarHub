@@ -35,6 +35,7 @@ import {
   switchActiveYear,
 } from './engines/yearlyRollover';
 import {
+  addDeletedSyncIds,
   isValidGasUrl,
   isValidSpreadsheetId,
   syncCarHubCloud,
@@ -212,7 +213,12 @@ export function App() {
   );
 
   const handleSync = useCallback(
-    async (overrideSheetId?: string, overrideGasUrl?: string, pushOnly = false) => {
+    async (
+      overrideSheetId?: string,
+      overrideGasUrl?: string,
+      pushOnly = false,
+      overrideYearData?: CarHubYearData
+    ) => {
       const targetSheet = overrideSheetId ?? spreadsheetId;
       const targetGas = overrideGasUrl ?? gasUrl;
       if (!isValidSpreadsheetId(targetSheet) && !isValidGasUrl(targetGas)) {
@@ -226,7 +232,7 @@ export function App() {
       setIsSyncing(true);
       try {
         const res = await syncCarHubCloud({
-          yearData: currentYearData,
+          yearData: overrideYearData ?? currentYearData,
           spreadsheetId: targetSheet,
           gasUrl: targetGas,
           pushOnly,
@@ -351,14 +357,34 @@ export function App() {
   };
 
   const handleDeleteMaintenanceSchedule = (scheduleId: string) => {
+    addDeletedSyncIds([scheduleId]);
+    const nextYear: CarHubYearData = {
+      ...currentYearData,
+      maintenanceSchedules: currentYearData.maintenanceSchedules.filter(
+        (s) => s.scheduleId !== scheduleId
+      ),
+    };
     mutateActiveYear((yr) => ({
       ...yr,
       maintenanceSchedules: yr.maintenanceSchedules.filter((s) => s.scheduleId !== scheduleId),
     }));
     showToast('ลบรายการแจ้งเตือนซ่อมบำรุงแล้ว', 'info');
+    if (isCloudConfigured) {
+      void handleSync(undefined, undefined, false, nextYear);
+    }
   };
 
   const handleClearAllMaintenanceSchedules = () => {
+    const idsToClear = currentYearData.maintenanceSchedules
+      .filter((s) => s.vehicleId === activeVehicle.vehicleId)
+      .map((s) => s.scheduleId);
+    addDeletedSyncIds(idsToClear);
+    const nextYear: CarHubYearData = {
+      ...currentYearData,
+      maintenanceSchedules: currentYearData.maintenanceSchedules.filter(
+        (s) => s.vehicleId !== activeVehicle.vehicleId
+      ),
+    };
     mutateActiveYear((yr) => ({
       ...yr,
       maintenanceSchedules: yr.maintenanceSchedules.filter(
@@ -366,6 +392,27 @@ export function App() {
       ),
     }));
     showToast('ล้างรายการแจ้งเตือนซ่อมบำรุงของรถคันนี้ทั้งหมดแล้ว', 'info');
+    if (isCloudConfigured) {
+      void handleSync(undefined, undefined, false, nextYear);
+    }
+  };
+
+  const handleDeleteMaintenanceLog = (maintenanceId: string) => {
+    addDeletedSyncIds([maintenanceId]);
+    const nextYear: CarHubYearData = {
+      ...currentYearData,
+      maintenanceLogs: currentYearData.maintenanceLogs.filter(
+        (m) => m.maintenanceId !== maintenanceId
+      ),
+    };
+    mutateActiveYear((yr) => ({
+      ...yr,
+      maintenanceLogs: yr.maintenanceLogs.filter((m) => m.maintenanceId !== maintenanceId),
+    }));
+    showToast('ลบประวัติซ่อมบำรุงแล้ว', 'info');
+    if (isCloudConfigured) {
+      void handleSync(undefined, undefined, false, nextYear);
+    }
   };
 
   const handleAddTravelExpense = (toll: TollOtherLog) => {
@@ -383,11 +430,19 @@ export function App() {
   };
 
   const handleDeleteEmergencyDoc = (docId: string) => {
+    addDeletedSyncIds([docId]);
+    const nextYear: CarHubYearData = {
+      ...currentYearData,
+      emergencyDocs: currentYearData.emergencyDocs.filter((d) => d.docId !== docId),
+    };
     mutateActiveYear((yr) => ({
       ...yr,
       emergencyDocs: yr.emergencyDocs.filter((d) => d.docId !== docId),
     }));
     showToast('ลบเอกสารฉุกเฉินแล้ว', 'info');
+    if (isCloudConfigured) {
+      void handleSync(undefined, undefined, false, nextYear);
+    }
   };
 
   const handleAddTaxInsuranceReminder = (sched: MaintenanceSchedule, log?: MaintenanceLog) => {
@@ -796,6 +851,7 @@ export function App() {
             onBatchAddMaintenance={handleBatchAddMaintenance}
             onDeleteSchedule={handleDeleteMaintenanceSchedule}
             onClearAllSchedules={handleClearAllMaintenanceSchedules}
+            onDeleteMaintenanceLog={handleDeleteMaintenanceLog}
             onToast={showToast}
           />
         )}
