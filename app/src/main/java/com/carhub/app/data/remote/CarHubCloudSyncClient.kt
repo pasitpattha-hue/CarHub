@@ -78,10 +78,13 @@ object CarHubCloudSyncClient {
     fun extractSpreadsheetId(input: String): String {
         val trimmed = input.trim()
         if (trimmed.isBlank() || trimmed.startsWith("YOUR_", ignoreCase = true)) return ""
+        if (trimmed.contains("script.google.com", ignoreCase = true) || trimmed.startsWith("AKfycb", ignoreCase = true)) {
+            return ""
+        }
         val matcher = Pattern.compile("/spreadsheets/d/([a-zA-Z0-9-_]+)").matcher(trimmed)
         if (matcher.find()) {
             val found = matcher.group(1).orEmpty()
-            return if (found.startsWith("YOUR_", ignoreCase = true)) "" else found
+            return if (found.startsWith("YOUR_", ignoreCase = true) || found.startsWith("AKfycb", ignoreCase = true)) "" else found
         }
         return if (!trimmed.contains("/") && trimmed.length >= 15) trimmed else ""
     }

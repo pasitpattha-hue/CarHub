@@ -37,22 +37,26 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Monitor
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -64,6 +68,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,6 +77,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.carhub.app.BuildConfig
 import com.carhub.app.data.local.GeofenceEntity
 import com.carhub.app.data.local.SeedFixtures
 import com.carhub.app.data.local.VehicleEntity
@@ -81,6 +87,8 @@ import com.carhub.app.data.model.VehicleFuelMode
 import com.carhub.app.data.model.roundMoney
 import com.carhub.app.data.remote.CarHubAppsScriptTemplate
 import com.carhub.app.data.remote.CarHubGeminiService
+import com.carhub.app.data.remote.CarHubOtaUpdater
+import com.carhub.app.data.remote.OtaReleaseInfo
 import com.carhub.app.service.AndroidAutoStatus
 import com.carhub.app.service.HeadUnitDisplayMode
 import com.carhub.app.service.HeadUnitRailSide
@@ -89,6 +97,8 @@ import com.carhub.app.ui.components.BluetoothDevicePickerDialog
 import com.carhub.app.ui.components.BluetoothPickerMode
 import com.carhub.app.ui.components.GeofenceMapPickerDialog
 import com.carhub.app.ui.viewmodel.CarHubUiState
+import kotlinx.coroutines.launch
+import java.io.File
 import java.util.Locale
 
 @Composable
@@ -123,11 +133,24 @@ fun SettingsScreen(
     onSetAutoTripOnHeadUnitBoot: (Boolean) -> Unit,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var sheetIdDraft by remember(state.cloudSpreadsheetId) { mutableStateOf(state.cloudSpreadsheetId) }
     var gasUrlDraft by remember(state.cloudGasUrl) { mutableStateOf(state.cloudGasUrl) }
     var autoSyncDraft by remember(state.autoCloudSyncEnabled) { mutableStateOf(state.autoCloudSyncEnabled) }
     var geminiKeyDraft by remember { mutableStateOf(CarHubGeminiService.getConfiguredApiKey(context)) }
     var permissionRefreshNonce by remember { mutableIntStateOf(0) }
+
+    var isCheckingOta by remember { mutableStateOf(false) }
+    var otaReleaseInfo by remember { mutableStateOf<OtaReleaseInfo?>(null) }
+    var otaError by remember { mutableStateOf<String?>(null) }
+    var isDownloadingOta by remember { mutableStateOf(false) }
+    var otaDownloadBytes by remember { mutableStateOf(0L) }
+    var otaTotalBytes by remember { mutableStateOf(0L) }
+    var downloadedOtaApk by remember {
+        mutableStateOf<File?>(
+            CarHubOtaUpdater.getCachedUpdateApkFile(context).takeIf { it.exists() && it.length() > 0L }
+        )
+    }
 
     val missingPermissionsLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -296,6 +319,218 @@ fun SettingsScreen(
         }
     }
 
+    @Composable
+    fun OtaUpdateCard() {
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Default.SystemUpdate, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "อัปเดตแอป OTA (GitHub Releases)",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    Text(
+                        text = "v${BuildConfig.VERSION_NAME}",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+
+                Text(
+                    text = "เวอร์ชันปัจจุบัน: v${BuildConfig.VERSION_NAME} (Code ${BuildConfig.VERSION_CODE})",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Button(
+                        enabled = !isCheckingOta && !isDownloadingOta,
+                        onClick = {
+                            isCheckingOta = true
+                            otaError = null
+                            scope.launch {
+                                val res = CarHubOtaUpdater.checkLatestRelease(BuildConfig.VERSION_NAME)
+                                isCheckingOta = false
+                                res.onSuccess { info ->
+                                    otaReleaseInfo = info
+                                }.onFailure { err ->
+                                    otaError = err.message ?: "เช็กอัปเดตไม่สำเร็จ"
+                                }
+                            }
+                        },
+                        modifier = Modifier.weight(1f).heightIn(min = windowSpec.minTouchHeightDp.dp),
+                    ) {
+                        if (isCheckingOta) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Spacer(modifier = Modifier.width(6.dp))
+                        }
+                        Text("เช็กอัปเดตล่าสุด", fontWeight = FontWeight.Bold)
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            val targetUrl = otaReleaseInfo?.htmlUrl ?: CarHubOtaUpdater.RELEASES_HTML_URL
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)))
+                            }
+                        },
+                        modifier = Modifier.heightIn(min = windowSpec.minTouchHeightDp.dp),
+                    ) {
+                        Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("GitHub")
+                    }
+                }
+
+                otaError?.let { err ->
+                    Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+
+                otaReleaseInfo?.let { info ->
+                    val statusBg = if (info.isUpdateAvailable) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant
+                    }
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = statusBg),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = when {
+                                    info.noReleasePublishedYet -> "ยังไม่มี Release บน GitHub (v${info.currentVersionName})"
+                                    info.isUpdateAvailable -> "พบเวอร์ชันใหม่ ${info.tagName}!"
+                                    else -> "เป็นเวอร์ชันล่าสุดแล้ว (${info.tagName})"
+                                },
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = info.changelog,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    }
+
+                    val apkUrl = info.apkDownloadUrl
+                    if (!apkUrl.isNullOrBlank()) {
+                        val sizeMb = if (info.apkSizeBytes > 0L) {
+                            String.format(Locale.US, " (%.1f MB)", info.apkSizeBytes / (1024.0 * 1024.0))
+                        } else {
+                            ""
+                        }
+                        FilledTonalButton(
+                            enabled = !isDownloadingOta,
+                            onClick = {
+                                isDownloadingOta = true
+                                otaError = null
+                                otaDownloadBytes = 0L
+                                otaTotalBytes = info.apkSizeBytes
+                                scope.launch {
+                                    val res = CarHubOtaUpdater.downloadApkToCache(
+                                        context = context,
+                                        downloadUrl = apkUrl,
+                                        onProgress = { dl, total ->
+                                            otaDownloadBytes = dl
+                                            if (total > 0L) otaTotalBytes = total
+                                        },
+                                    )
+                                    isDownloadingOta = false
+                                    res.onSuccess { file ->
+                                        downloadedOtaApk = file
+                                        Toast.makeText(context, "ดาวน์โหลด ${info.apkFileName ?: "APK"} สำเร็จ", Toast.LENGTH_SHORT).show()
+                                    }.onFailure { err ->
+                                        otaError = err.message ?: "ดาวน์โหลดไม่สำเร็จ"
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = windowSpec.minTouchHeightDp.dp),
+                        ) {
+                            Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (isDownloadingOta) "กำลังดาวน์โหลด APK..." else "ดาวน์โหลด ${info.tagName}$sizeMb",
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                }
+
+                if (isDownloadingOta) {
+                    val progress = if (otaTotalBytes > 0L) {
+                        (otaDownloadBytes.toFloat() / otaTotalBytes.toFloat()).coerceIn(0f, 1f)
+                    } else {
+                        0f
+                    }
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        modifier = Modifier.fillMaxWidth().height(6.dp),
+                    )
+                    Text(
+                        text = if (otaTotalBytes > 0L) {
+                            String.format(
+                                Locale.US,
+                                "ดาวน์โหลดแล้ว %.1f / %.1f MB",
+                                otaDownloadBytes / (1024.0 * 1024.0),
+                                otaTotalBytes / (1024.0 * 1024.0),
+                            )
+                        } else {
+                            String.format(Locale.US, "ดาวน์โหลดแล้ว %.1f MB", otaDownloadBytes / (1024.0 * 1024.0))
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+
+                downloadedOtaApk?.takeIf { it.exists() }?.let { apkFile ->
+                    Text(
+                        text = "ไฟล์อัปเดตพร้อมติดตั้ง (${String.format(Locale.US, "%.1f MB", apkFile.length() / (1024.0 * 1024.0))}):",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Button(
+                        onClick = {
+                            CarHubOtaUpdater.launchAndroidAutoAttributionChooser(context, apkFile)
+                                .onFailure { err ->
+                                    otaError = err.message
+                                }
+                        },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
+                    ) {
+                        Text(
+                            text = "เปิดด้วย UnknownAuto / KingInstaller (คงสิทธิ์ Android Auto)",
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            CarHubOtaUpdater.launchDirectSystemInstall(context, apkFile)
+                                .onFailure { err ->
+                                    otaError = err.message
+                                }
+                        },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
+                    ) {
+                        Text(
+                            text = "ติดตั้งทับปกติ (สำหรับจอรถ Android)",
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     if (windowSpec.isTwoPane) {
         Row(
             modifier = Modifier.fillMaxSize().padding(14.dp),
@@ -306,6 +541,7 @@ fun SettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 item { HeadUnitSettingsCard() }
+                item { OtaUpdateCard() }
                 if (state.hasDemoData) {
                     item {
                         Card(
@@ -561,6 +797,7 @@ fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item { HeadUnitSettingsCard() }
+        item { OtaUpdateCard() }
         if (state.hasDemoData) {
             item {
                 Card(

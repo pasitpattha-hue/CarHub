@@ -3,9 +3,11 @@ import {
   CalendarPlus,
   Copy,
   Database,
+  ExternalLink,
   FileSpreadsheet,
   FileText,
   HardDriveDownload,
+  RefreshCw,
   Share2,
   SlidersHorizontal,
   X,
@@ -19,6 +21,12 @@ import {
 } from '../../engines/excelExport';
 import { buildHubOutbox, buildUpcomingObligations } from '../../engines/maintenanceForecast';
 import { CARHUB_APPS_SCRIPT_TEMPLATE } from '../../services/carhubCloudSync';
+import {
+  CARHUB_DESKTOP_VERSION,
+  CARHUB_GITHUB_RELEASES_URL,
+  checkLatestGithubRelease,
+  type DesktopOtaReleaseInfo,
+} from '../../services/carhubOtaService';
 import type { CarHubDataset, CarHubYearData, ToastType } from '../../types/carhub';
 import {
   DEFAULT_GAS_URL,
@@ -60,6 +68,9 @@ export function SettingsModal({
   const [sheetInput, setSheetInput] = useState(spreadsheetId);
   const [gasInput, setGasInput] = useState(gasUrl);
   const [rolloverTargetYear, setRolloverTargetYear] = useState(dataset.activeYear + 1);
+  const [checkingOta, setCheckingOta] = useState(false);
+  const [otaInfo, setOtaInfo] = useState<DesktopOtaReleaseInfo | null>(null);
+  const [otaError, setOtaError] = useState<string | null>(null);
 
   useEffect(() => {
     if (isOpen) {
@@ -177,7 +188,18 @@ export function SettingsModal({
             <input
               type="text"
               value={sheetInput}
-              onChange={(e) => setSheetInput(e.target.value)}
+              onChange={(e) => {
+                const v = e.target.value;
+                if (v.trim().startsWith('https://script.google.com/')) {
+                  setGasInput(v.trim());
+                  if (sheetInput.startsWith('AKfycb') || !extractSpreadsheetId(sheetInput)) {
+                    setSheetInput('');
+                  }
+                  onToast('ตรวจพบลิงก์ Apps Script — ย้ายไปช่อง Apps Script URL ให้อัตโนมัติแล้ว', 'info');
+                  return;
+                }
+                setSheetInput(v);
+              }}
               placeholder={DEFAULT_SPREADSHEET_ID}
               className="crystal-input rounded-xl px-3 py-2 text-xs w-full font-mono"
             />
@@ -322,6 +344,85 @@ export function SettingsModal({
               <span>Export HUB_OUTBOX &amp; OBLIGATIONS</span>
             </button>
           </div>
+        </div>
+
+        {/* GitHub Releases OTA Version Check */}
+        <div className="space-y-2.5 crystal-well rounded-2xl p-4">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2 text-xs font-semibold text-emerald-300">
+              <RefreshCw className={`w-4 h-4 ${checkingOta ? 'animate-spin' : ''}`} />
+              <span>อัปเดตแอป OTA (GitHub Releases) • ปัจจุบัน v{CARHUB_DESKTOP_VERSION}</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={checkingOta}
+                onClick={async () => {
+                  setCheckingOta(true);
+                  setOtaError(null);
+                  try {
+                    const info = await checkLatestGithubRelease(CARHUB_DESKTOP_VERSION);
+                    setOtaInfo(info);
+                  } catch (err) {
+                    setOtaError(err instanceof Error ? err.message : 'เช็กอัปเดตไม่สำเร็จ');
+                  } finally {
+                    setCheckingOta(false);
+                  }
+                }}
+                className="crystal-btn-ghost rounded-xl px-3 py-1.5 text-xs font-semibold cursor-pointer disabled:opacity-50"
+              >
+                {checkingOta ? 'กำลังเช็ก...' : 'เช็กอัปเดตล่าสุด'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  window.open(
+                    otaInfo?.releaseUrl || CARHUB_GITHUB_RELEASES_URL,
+                    '_blank',
+                    'noopener,noreferrer'
+                  );
+                }}
+                className="crystal-btn-primary rounded-xl px-3 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>เปิดหน้า GitHub Release</span>
+              </button>
+            </div>
+          </div>
+
+          {otaError && <div className="text-xs text-rose-400">{otaError}</div>}
+
+          {otaInfo && (
+            <div
+              className={`rounded-xl p-3 text-xs space-y-1 border ${
+                otaInfo.isUpdateAvailable
+                  ? 'bg-emerald-500/10 border-emerald-400/30 text-emerald-200'
+                  : 'bg-white/5 border-white/10 text-slate-300'
+              }`}
+            >
+              <div className="font-semibold">
+                {otaInfo.noReleasePublishedYet
+                  ? `ยังไม่มี Release บน GitHub (v${otaInfo.currentVersionName})`
+                  : otaInfo.isUpdateAvailable
+                    ? `พบเวอร์ชันใหม่ ${otaInfo.tagName}!`
+                    : `เป็นเวอร์ชันล่าสุดแล้ว (${otaInfo.tagName})`}
+              </div>
+              <div className="text-[11px] opacity-90 whitespace-pre-line">{otaInfo.changelog}</div>
+              {otaInfo.apkDownloadUrl && (
+                <div className="pt-1">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      window.open(otaInfo.apkDownloadUrl, '_blank', 'noopener,noreferrer')
+                    }
+                    className="text-[11px] font-semibold text-sky-300 hover:underline cursor-pointer"
+                  >
+                    ดาวน์โหลด Android OTA APK ({otaInfo.apkFileName || 'CarHub.apk'})
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </div>

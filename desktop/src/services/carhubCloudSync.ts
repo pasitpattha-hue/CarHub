@@ -666,6 +666,44 @@ export interface CarHubCloudSyncResult {
   mergedYearData: CarHubYearData;
 }
 
+async function pullSheetsViaGviz(resolvedSheetId: string): Promise<Record<string, string[][]>> {
+  const fetchedSheets: Record<string, string[][]> = {};
+  const settled = await Promise.allSettled(
+    CARHUB_SHEET_TABS.map(async (tab) => {
+      const url = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(
+        resolvedSheetId
+      )}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(tab)}`;
+      const r = await fetch(url);
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const csv = await r.text();
+      return { tab, rows: parseCsvToRows(csv) };
+    })
+  );
+  let anyOk = false;
+  for (const item of settled) {
+    if (item.status === 'fulfilled' && item.value.rows.length > 0) {
+      fetchedSheets[item.value.tab] = item.value.rows;
+      anyOk = true;
+    }
+  }
+  if (!anyOk) {
+    throw new Error('ไม่สามารถอ่าน Google Sheet ได้ (ตรวจสอบการแชร์ลิงก์)');
+  }
+  return fetchedSheets;
+}
+
+function extractGasHtmlError(raw: string): string {
+  const clean = raw
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&quot;/g, '"')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const refMatch = clean.match(/(ReferenceError|SyntaxError|TypeError|Exception)[^<]{0,120}/i);
+  return refMatch ? refMatch[0] : clean.slice(0, 120) || 'Apps Script ตอบกลับไม่ใช่ JSON';
+}
+
 export async function syncCarHubCloud(params: {
   yearData: CarHubYearData;
   spreadsheetId: string;
@@ -686,6 +724,7 @@ export async function syncCarHubCloud(params: {
   }
 
   let workingYearData = yearData;
+  let gasWarning = '';
 
   // Step 1: Pull & Merge
   if (!pushOnly) {
@@ -694,47 +733,46 @@ export async function syncCarHubCloud(params: {
       const sheetParam = resolvedSheetId ? `&spreadsheetId=${encodeURIComponent(resolvedSheetId)}` : '';
       const res = await fetch(`${validGas}${sep}year=${yearData.year}${sheetParam}`, { method: 'GET' });
       if (!res.ok) {
-        throw new Error(`ดึงข้อมูลจาก Google Sheet ไม่สำเร็จ (HTTP ${res.status}) — ยกเลิกการอัปโหลดเพื่อป้องกันการเขียนทับ`);
-      }
-      const json = (await res.json()) as {
-        ok?: boolean;
-        spreadsheetId?: string;
-        sheets?: Record<string, string[][]>;
-      };
-      if (!json.ok || !json.sheets) {
-        throw new Error('ดึงข้อมูลจาก Google Sheet ไม่สำเร็จ (Apps Script ตอบกลับไม่ถูกต้อง) — ยกเลิกการอัปโหลดเพื่อป้องกันการเขียนทับ');
-      }
-      if (json.spreadsheetId) resolvedSheetId = json.spreadsheetId;
-      workingYearData = mergeRemoteSheetsIntoYearData(workingYearData, json.sheets);
-    } else if (resolvedSheetId) {
-      const fetchedSheets: Record<string, string[][]> = {};
-      const settled = await Promise.allSettled(
-        CARHUB_SHEET_TABS.map(async (tab) => {
-          const url = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(
-            resolvedSheetId
-          )}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(tab)}`;
-          const r = await fetch(url);
-          if (!r.ok) throw new Error(`HTTP ${r.status}`);
-          const csv = await r.text();
-          return { tab, rows: parseCsvToRows(csv) };
-        })
-      );
-      let anyOk = false;
-      for (const item of settled) {
-        if (item.status === 'fulfilled' && item.value.rows.length > 0) {
-          fetchedSheets[item.value.tab] = item.value.rows;
-          anyOk = true;
+        if (resolvedSheetId) {
+          const fallbackSheets = await pullSheetsViaGviz(resolvedSheetId);
+          workingYearData = mergeRemoteSheetsIntoYearData(workingYearData, fallbackSheets);
+          gasWarning = `Apps Script HTTP ${res.status}`;
+        } else {
+          throw new Error(`ดึงข้อมูลจาก Apps Script ไม่สำเร็จ (HTTP ${res.status})`);
+        }
+      } else {
+        const rawText = await res.text();
+        let json: { ok?: boolean; spreadsheetId?: string; sheets?: Record<string, string[][]>; error?: string } | null = null;
+        try {
+          json = JSON.parse(rawText) as {
+            ok?: boolean;
+            spreadsheetId?: string;
+            sheets?: Record<string, string[][]>;
+            error?: string;
+          };
+        } catch {
+          gasWarning = extractGasHtmlError(rawText);
+        }
+
+        if (json && json.ok && json.sheets) {
+          if (json.spreadsheetId) resolvedSheetId = json.spreadsheetId;
+          workingYearData = mergeRemoteSheetsIntoYearData(workingYearData, json.sheets);
+        } else if (resolvedSheetId) {
+          const fallbackSheets = await pullSheetsViaGviz(resolvedSheetId);
+          workingYearData = mergeRemoteSheetsIntoYearData(workingYearData, fallbackSheets);
+          if (!gasWarning) gasWarning = json?.error || 'Apps Script ตอบกลับไม่ถูกต้อง';
+        } else {
+          throw new Error(`Apps Script ขัดข้อง (${gasWarning || json?.error || 'ไม่พบ Spreadsheet ID'})`);
         }
       }
-      if (!anyOk) {
-        throw new Error('ไม่สามารถอ่าน Google Sheet ได้ (ตรวจสอบการแชร์ลิงก์)');
-      }
+    } else if (resolvedSheetId) {
+      const fetchedSheets = await pullSheetsViaGviz(resolvedSheetId);
       workingYearData = mergeRemoteSheetsIntoYearData(workingYearData, fetchedSheets);
     }
   }
 
-  // Step 2: Push merged 12-tab state to GAS Web App
-  if (validGas) {
+  // Step 2: Push merged 12-tab state to GAS Web App (skip push if GAS already threw a script error on GET)
+  if (validGas && !gasWarning) {
     const sheetsPayload = buildTwelveTabPayload(workingYearData);
     const postRes = await fetch(validGas, {
       method: 'POST',
@@ -749,12 +787,20 @@ export async function syncCarHubCloud(params: {
     if (!postRes.ok) {
       throw new Error(`Apps Script HTTP ${postRes.status}`);
     }
-    const postJson = (await postRes.json()) as { ok?: boolean; spreadsheetId?: string; error?: string };
-    if (!postJson.ok) {
-      throw new Error(postJson.error || 'Apps Script ส่งข้อมูลกลับไม่สำเร็จ');
+    const postRaw = await postRes.text();
+    let postJson: { ok?: boolean; spreadsheetId?: string; error?: string } | null = null;
+    try {
+      postJson = JSON.parse(postRaw) as { ok?: boolean; spreadsheetId?: string; error?: string };
+    } catch {
+      gasWarning = extractGasHtmlError(postRaw);
     }
-    if (postJson.spreadsheetId) {
-      resolvedSheetId = postJson.spreadsheetId;
+    if (postJson) {
+      if (!postJson.ok) {
+        throw new Error(postJson.error || 'Apps Script ส่งข้อมูลกลับไม่สำเร็จ');
+      }
+      if (postJson.spreadsheetId) {
+        resolvedSheetId = postJson.spreadsheetId;
+      }
     }
   }
 
@@ -762,8 +808,10 @@ export async function syncCarHubCloud(params: {
     ok: true,
     spreadsheetId: resolvedSheetId,
     mergedYearData: workingYearData,
-    message: validGas
-      ? `ซิงค์ 2 ทางสำเร็จ (${workingYearData.year}_CarHub • รถ ${workingYearData.vehicles.length} คัน • ทริป ${workingYearData.tripLogs.length})`
-      : `ดึงข้อมูลจาก Google Sheets สำเร็จ (${workingYearData.year}_CarHub)`,
+    message: gasWarning
+      ? `เชื่อมต่อชีต ${workingYearData.year}_CarHub สำเร็จ (ขาเขียน GAS รอแก้: ${gasWarning})`
+      : validGas
+        ? `ซิงค์ 2 ทางสำเร็จ (${workingYearData.year}_CarHub • รถ ${workingYearData.vehicles.length} คัน • ทริป ${workingYearData.tripLogs.length})`
+        : `ดึงข้อมูลจาก Google Sheets สำเร็จ (${workingYearData.year}_CarHub)`,
   };
 }

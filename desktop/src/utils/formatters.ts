@@ -36,9 +36,14 @@ export function formatKm(value: number): string {
 
 export function extractSpreadsheetId(input: string): string {
   const trimmed = input.trim();
+  if (!trimmed || /^YOUR_/i.test(trimmed)) return '';
+  if (trimmed.includes('script.google.com') || /^AKfycb/i.test(trimmed)) return '';
   const match = trimmed.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
-  if (match && match[1]) return match[1];
-  return trimmed;
+  if (match && match[1]) {
+    return /^AKfycb/i.test(match[1]) || /^YOUR_/i.test(match[1]) ? '' : match[1];
+  }
+  if (!trimmed.includes('/') && trimmed.length >= 15) return trimmed;
+  return '';
 }
 
 export function normalizeIsoDate(raw: string): string {

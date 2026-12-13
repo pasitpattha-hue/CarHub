@@ -21,6 +21,13 @@ val resolvedGeminiKey: String =
     .orEmpty()
 val escapedGeminiKey = resolvedGeminiKey.replace("\\", "\\\\").replace("\"", "\\\"")
 
+val ciVersionName = System.getenv("APP_VERSION_NAME")
+  ?.trim()
+  ?.removePrefix("v")
+  ?.removePrefix("V")
+  ?.takeIf { it.isNotBlank() }
+val ciVersionCode = System.getenv("APP_VERSION_CODE")?.trim()?.toIntOrNull()
+
 android {
   namespace = "com.carhub.app"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
@@ -29,8 +36,8 @@ android {
     applicationId = "com.carhub.app"
     minSdk = 26
     targetSdk = 36
-    versionCode = 100
-    versionName = "1.0.0"
+    versionCode = ciVersionCode ?: 100
+    versionName = ciVersionName ?: "1.0.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     buildConfigField("String", "GEMINI_API_KEY", "\"$escapedGeminiKey\"")

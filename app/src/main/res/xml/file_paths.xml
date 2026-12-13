@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
     <cache-path name="parking_cache" path="parking/" />
+    <cache-path name="ota_cache" path="ota/" />
+    <external-cache-path name="ota_external_cache" path="ota/" />
     <files-path name="parking_photos" path="parking_photos/" />
     <external-files-path name="external_files" path="." />
 </paths>

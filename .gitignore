@@ -9,7 +9,6 @@ app/build/
 local.properties
 .env
 .env.local
-.github/workflows/
 
 # Android Studio / IntelliJ IDEA
 *.iml

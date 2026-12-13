@@ -141,9 +141,12 @@ export function App() {
         if (localGemini) {
           setCarHubGeminiApiKey(localGemini);
         }
-        if (localId && localId !== DEFAULT_SPREADSHEET_ID) {
+        if (localId && isValidSpreadsheetId(localId)) {
           setSpreadsheetId(localId);
           localStorage.setItem(STORAGE_KEYS.sheetId, localId);
+        } else if (!isValidSpreadsheetId(spreadsheetId)) {
+          setSpreadsheetId(DEFAULT_SPREADSHEET_ID);
+          localStorage.removeItem(STORAGE_KEYS.sheetId);
         }
         if (localGas) {
           setGasUrl(localGas);

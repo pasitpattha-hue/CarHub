@@ -122,3 +122,29 @@ npm run desktop:build
 ```powershell
 .\gradlew.bat testDebugUnitTest assembleDebug
 ```
+
+---
+
+## 8. OTA Release & Keystore Secret Setup (GitHub Releases)
+
+CarHub includes an automated OTA workflow ([`.github/workflows/release-ota.yml`](.github/workflows/release-ota.yml)) that builds, tests, signs, and attaches `CarHub-vX.Y.Z-android.apk` to a GitHub Release whenever a `v*` tag is pushed (or via `workflow_dispatch`).
+
+1. **Create or use a persistent upload keystore (`my-upload-key.jks`)** so every OTA APK keeps the exact same signing certificate and updates in-place without `INSTALL_FAILED_UPDATE_INCOMPATIBLE`:
+   ```powershell
+   [Convert]::ToBase64String([IO.File]::ReadAllBytes("my-upload-key.jks"))
+   ```
+2. **Add GitHub Repository Secrets** (`Settings → Secrets and variables → Actions`):
+   - `SIGNING_KEYSTORE_BASE64`: base64 output of `my-upload-key.jks`
+   - `STORE_PASSWORD`: keystore password
+   - `KEY_ALIAS`: key alias (e.g. `upload`)
+   - `KEY_PASSWORD`: key password
+   - `DEBUG_KEYSTORE_BASE64` *(optional)*: deterministic `debug.keystore` fallback if not using `my-upload-key.jks`
+   - `GEMINI_API_KEY` *(optional)*: baked into `BuildConfig.GEMINI_API_KEY` at release build time
+3. **Trigger an OTA Release**:
+   ```bash
+   git tag v1.0.1
+   git push origin v1.0.1
+   ```
+4. **Install OTA on Devices**:
+   - **Android Head Unit (`ALPHA FINNIX`)**: **Settings → อัปเดตแอป OTA → เช็กอัปเดตล่าสุด → ดาวน์โหลด → ติดตั้งทับปกติ**
+   - **Phone + Android Auto / Xlink**: Download the APK via **Settings → อัปเดตแอป OTA**, then tap **เปิดด้วย UnknownAuto / KingInstaller (คงสิทธิ์ Android Auto)** to keep `com.android.vending` Play Store attribution.
