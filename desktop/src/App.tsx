@@ -39,6 +39,7 @@ import {
   isValidSpreadsheetId,
   syncCarHubCloud,
 } from './services/carhubCloudSync';
+import { setCarHubGeminiApiKey } from './services/carhubGeminiService';
 import type {
   CarHubDataset,
   CarHubYearData,
@@ -128,10 +129,18 @@ export function App() {
       try {
         const res = await fetch('/carhub-local-config.json', { cache: 'no-store' });
         if (!res.ok) return;
-        const cfg = (await res.json()) as { spreadsheetId?: string; gasUrl?: string };
+        const cfg = (await res.json()) as {
+          spreadsheetId?: string;
+          gasUrl?: string;
+          geminiApiKey?: string;
+        };
         if (cancelled) return;
         const localId = typeof cfg.spreadsheetId === 'string' ? cfg.spreadsheetId.trim() : '';
         const localGas = typeof cfg.gasUrl === 'string' ? cfg.gasUrl.trim() : '';
+        const localGemini = typeof cfg.geminiApiKey === 'string' ? cfg.geminiApiKey.trim() : '';
+        if (localGemini) {
+          setCarHubGeminiApiKey(localGemini);
+        }
         if (localId && localId !== DEFAULT_SPREADSHEET_ID) {
           setSpreadsheetId(localId);
           localStorage.setItem(STORAGE_KEYS.sheetId, localId);

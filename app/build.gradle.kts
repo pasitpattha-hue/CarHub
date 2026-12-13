@@ -1,8 +1,25 @@
+import java.util.Properties
+
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
   alias(libs.plugins.google.devtools.ksp)
 }
+
+val localEnvProps = Properties().apply {
+  val envFile = rootProject.file(".env")
+  if (envFile.exists()) {
+    envFile.inputStream().use { load(it) }
+  }
+}
+val resolvedGeminiKey: String =
+  (localEnvProps.getProperty("GEMINI_API_KEY") ?: System.getenv("GEMINI_API_KEY") ?: "")
+    .trim()
+    .removeSurrounding("\"")
+    .removeSurrounding("'")
+    .takeIf { it != "MY_GEMINI_API_KEY" }
+    .orEmpty()
+val escapedGeminiKey = resolvedGeminiKey.replace("\\", "\\\\").replace("\"", "\\\"")
 
 android {
   namespace = "com.carhub.app"
@@ -16,6 +33,7 @@ android {
     versionName = "1.0.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    buildConfigField("String", "GEMINI_API_KEY", "\"$escapedGeminiKey\"")
   }
 
   signingConfigs {

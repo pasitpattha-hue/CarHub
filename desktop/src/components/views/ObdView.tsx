@@ -1,5 +1,14 @@
 import { useState } from 'react';
-import { Activity, AlertOctagon, BatteryCharging, Cpu, Search, Thermometer, Trash2 } from 'lucide-react';
+import {
+  Activity,
+  AlertOctagon,
+  BatteryCharging,
+  Cpu,
+  Search,
+  Sparkles,
+  Thermometer,
+  Trash2,
+} from 'lucide-react';
 import {
   evaluateObdAlerts,
   lookupDtc,
@@ -7,6 +16,7 @@ import {
   type MockObdScenario,
   parsePidBitmask,
 } from '../../engines/obdParser';
+import { analyzeVehicleTopicWithGemini } from '../../services/carhubGeminiService';
 import type { DtcLog, ObdTelemetry, Vehicle } from '../../types/carhub';
 import { formatNumber } from '../../utils/formatters';
 
@@ -36,6 +46,26 @@ export function ObdView({
 
   const [bitmaskHex, setBitmaskHex] = useState('41 00 BE 3E B8 11');
   const [dtcLookupInput, setDtcLookupInput] = useState('P0420');
+  const [aiAnalysis, setAiAnalysis] = useState<string>('');
+  const [isAiLoading, setIsAiLoading] = useState<boolean>(false);
+
+  const handleAnalyzeWithGemini = async () => {
+    setIsAiLoading(true);
+    try {
+      const answer = await analyzeVehicleTopicWithGemini({
+        vehicleLabel: `${vehicle.name} (${vehicle.makeModel})`,
+        odoKm: vehicle.currentOdoKm,
+        topic: `${dtcLookupResult.code}: ${dtcLookupResult.descriptionTh} (${dtcLookupResult.descriptionEn})`,
+      });
+      setAiAnalysis(answer);
+      onToast(`วิเคราะห์รหัส ${dtcLookupResult.code} ด้วย Gemini AI สำเร็จ`, 'success');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      onToast(msg, 'error');
+    } finally {
+      setIsAiLoading(false);
+    }
+  };
 
   const decodedPids = parsePidBitmask(bitmaskHex, '0100');
   const dtcLookupResult = lookupDtc(dtcLookupInput);
@@ -227,7 +257,7 @@ export function ObdView({
             </button>
           </div>
 
-          <div className="crystal-well rounded-xl p-3 space-y-1 text-xs">
+          <div className="crystal-well rounded-xl p-3 space-y-2 text-xs">
             <div className="flex items-center justify-between">
               <span className="font-mono font-bold text-sky-300">{dtcLookupResult.code}</span>
               <span className="px-2 py-0.5 rounded-full text-[10px] bg-white/10 text-slate-200">
@@ -236,6 +266,22 @@ export function ObdView({
             </div>
             <div className="text-white font-medium">{dtcLookupResult.descriptionTh}</div>
             <div className="text-slate-400">{dtcLookupResult.descriptionEn}</div>
+            <div className="pt-1">
+              <button
+                type="button"
+                disabled={isAiLoading}
+                onClick={() => void handleAnalyzeWithGemini()}
+                className="crystal-btn-ghost rounded-xl px-3 py-1.5 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-emerald-500" />
+                <span>{isAiLoading ? 'กำลังวิเคราะห์ด้วย Gemini AI...' : 'วิเคราะห์สาเหตุ & งบซ่อมด้วย Gemini AI'}</span>
+              </button>
+            </div>
+            {aiAnalysis && (
+              <div className="mt-2 pt-2 border-t border-slate-200 dark:border-slate-800 whitespace-pre-wrap text-slate-700 dark:text-slate-200 leading-relaxed">
+                {aiAnalysis}
+              </div>
+            )}
           </div>
         </div>
       </div>

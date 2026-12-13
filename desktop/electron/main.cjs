@@ -64,6 +64,7 @@ function loadLocalRuntimeConfig() {
           return {
             spreadsheetId: typeof raw.spreadsheetId === 'string' ? raw.spreadsheetId.trim() : '',
             gasUrl: typeof raw.gasUrl === 'string' ? raw.gasUrl.trim() : '',
+            geminiApiKey: typeof raw.geminiApiKey === 'string' ? raw.geminiApiKey.trim() : '',
             activeYear: typeof raw.activeYear === 'number' ? raw.activeYear : undefined,
           };
         }
