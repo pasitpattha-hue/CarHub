@@ -57,6 +57,47 @@ describe('carhubCloudSync 12-tab bidirectional engine', () => {
     expect(merged.tripLogs.some((t) => t.tripId === 'trip_mobile_home_01')).toBe(true);
   });
 
+  it('strips unedited demo seed records when real remote vehicles arrive from cloud', () => {
+    const seed = createDummyDataset();
+    const yearData = seed.yearArchives[seed.activeYear];
+    const templateHeaders = buildTwelveTabPayload(yearData);
+
+    const remoteSheets: Record<string, string[][]> = {
+      VEHICLES: [
+        templateHeaders.VEHICLES[0],
+        [
+          'veh-user-march',
+          'Primary Car',
+          'Demo Compact',
+          '2015',
+          'กข-9999',
+          'gasoline',
+          '41',
+          '',
+          '10',
+          '120500',
+          '1.0',
+          '33',
+          '32',
+          'CAR-BT',
+          '',
+          'MOCK',
+          'wallet_car_main',
+          '120500',
+          '',
+          'TRUE',
+          '2026-12-13T06:00:00Z',
+        ],
+      ],
+    };
+
+    const merged = mergeRemoteSheetsIntoYearData(yearData, remoteSheets);
+    expect(merged.vehicles.map((v) => v.vehicleId)).toEqual(['veh-user-march']);
+    expect(merged.fuelLogs.some((f) => f.vehicleId === 'veh-demo-sedan')).toBe(false);
+    expect(merged.tripLogs.some((t) => t.vehicleId === 'veh-demo-sedan')).toBe(false);
+    expect(merged.emergencyDocs.some((d) => d.docId === 'doc-1')).toBe(false);
+  });
+
   it('parses RFC 4180 CSV and embeds a valid doGet/doPost Apps Script template', () => {
     const rows = parseCsvToRows('vehicleId,name\nveh_1,"Honda, Civic"\n');
     expect(rows).toEqual([

@@ -450,29 +450,42 @@ object CarHubCloudSyncClient {
                 )
             }
 
-            var resolvedSheetId = cleanSheetId
+            var resolvedId = cleanSheetId
+            var gasPullFailedReason: String? = null
 
             // Step 1: Pull remote data first so we merge without overwriting newer records from PC.
-            // If the pull fails we MUST abort BEFORE pushing; otherwise a transient GET failure
-            // would let the subsequent POST (clearContents + setValues) wipe the remote sheet.
+            // If GAS GET fails, fall back to read-only GVIZ CSV when a spreadsheetId is known, and
+            // skip Step 2 push so we never overwrite the remote sheet on a partial/failed pull.
             val remoteTabs: Map<String, List<List<String>>> = if (cleanGasUrl.isNotBlank()) {
-                val fetched = runCatching { fetchTabsFromGas(cleanGasUrl, year, resolvedSheetId) }.getOrNull()
-                if (fetched == null) {
-                    return@withLock CloudSyncOutcome(
-                        ok = false,
-                        message = "ดึงข้อมูลจาก Google Sheet ไม่สำเร็จ (ตรวจสอบการแชร์ชีตหรืออินเทอร์เน็ต) — ยกเลิกการอัปโหลดเพื่อป้องกันการเขียนทับข้อมูลบนคลาวด์",
-                        spreadsheetId = resolvedSheetId,
-                    )
+                val gasResult = runCatching { fetchTabsFromGasWithError(cleanGasUrl, year, resolvedId) }
+                    .getOrElse { null to (it.message ?: "Apps Script error") }
+                val fetched = gasResult.first
+                if (fetched != null) {
+                    if (fetched.first.isNotBlank()) resolvedId = fetched.first
+                    fetched.second
+                } else {
+                    gasPullFailedReason = gasResult.second ?: "Apps Script ตอบกลับไม่ถูกต้อง"
+                    val gvizFallback = if (resolvedId.isNotBlank()) {
+                        runCatching { fetchTabsFromGvizCsv(resolvedId) }.getOrNull()
+                    } else {
+                        null
+                    }
+                    if (gvizFallback == null) {
+                        return@withLock CloudSyncOutcome(
+                            ok = false,
+                            message = "ดึงข้อมูลจาก Apps Script ไม่สำเร็จ ($gasPullFailedReason) — ยกเลิกการอัปโหลดเพื่อป้องกันการเขียนทับข้อมูลบนคลาวด์",
+                            spreadsheetId = resolvedId,
+                        )
+                    }
+                    gvizFallback
                 }
-                if (fetched.first.isNotBlank()) resolvedSheetId = fetched.first
-                fetched.second
             } else {
-                val gvizTabs = runCatching { fetchTabsFromGvizCsv(resolvedSheetId) }.getOrNull()
+                val gvizTabs = runCatching { fetchTabsFromGvizCsv(resolvedId) }.getOrNull()
                 if (gvizTabs == null) {
                     return@withLock CloudSyncOutcome(
                         ok = false,
                         message = "ดึงข้อมูลจาก Google Sheet ไม่สำเร็จ (ตรวจสอบสิทธิ์การแชร์ชีตหรืออินเทอร์เน็ต)",
-                        spreadsheetId = resolvedSheetId,
+                        spreadsheetId = resolvedId,
                     )
                 }
                 gvizTabs
@@ -480,17 +493,17 @@ object CarHubCloudSyncClient {
 
             mergeRemoteTabsIntoRoom(dao, year, remoteTabs)
 
-            // Step 2: Push merged 12-tab state to GAS if configured
-            if (cleanGasUrl.isNotBlank()) {
-                val pushRes = pushToGasInternal(cleanGasUrl, dao, year, resolvedSheetId)
+            // Step 2: Push merged 12-tab state to GAS if configured and Step 1 GAS pull succeeded
+            if (cleanGasUrl.isNotBlank() && gasPullFailedReason == null) {
+                val pushRes = pushToGasInternal(cleanGasUrl, dao, year, resolvedId)
                 if (!pushRes.ok) return@withLock pushRes
                 if (pushRes.spreadsheetId.isNotBlank()) {
-                    resolvedSheetId = pushRes.spreadsheetId
+                    resolvedId = pushRes.spreadsheetId
                 }
             }
 
-            if (resolvedSheetId.isNotBlank()) {
-                CarHubAutomationPrefs.setSpreadsheetId(context, resolvedSheetId)
+            if (resolvedId.isNotBlank()) {
+                CarHubAutomationPrefs.setSpreadsheetId(context, resolvedId)
             }
             val timeStr = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"))
             val syncLabel = "${LocalDate.now()} $timeStr"
@@ -502,12 +515,15 @@ object CarHubCloudSyncClient {
 
             CloudSyncOutcome(
                 ok = true,
-                message = if (cleanGasUrl.isNotBlank()) {
-                    "ซิงค์ 2 ทางสำเร็จ (${year}_CarHub: รถ $vehiclesCount คัน • น้ำมัน $fuelsCount • ทริป $tripsCount)"
-                } else {
-                    "ดึงข้อมูลจาก Google Sheet สำเร็จ (รถ $vehiclesCount คัน • น้ำมัน $fuelsCount • ทริป $tripsCount)"
+                message = when {
+                    gasPullFailedReason != null ->
+                        "ดึงข้อมูลชีต ${year}_CarHub สำเร็จ (ขาเขียน Apps Script ขัดข้อง: $gasPullFailedReason)"
+                    cleanGasUrl.isNotBlank() ->
+                        "ซิงค์ 2 ทางสำเร็จ (${year}_CarHub: รถ $vehiclesCount คัน • น้ำมัน $fuelsCount • ทริป $tripsCount)"
+                    else ->
+                        "ดึงข้อมูลจาก Google Sheet สำเร็จ (รถ $vehiclesCount คัน • น้ำมัน $fuelsCount • ทริป $tripsCount)"
                 },
-                spreadsheetId = resolvedSheetId,
+                spreadsheetId = resolvedId,
                 syncedVehicles = vehiclesCount,
                 syncedFuelLogs = fuelsCount,
                 syncedTrips = tripsCount,
@@ -590,23 +606,43 @@ object CarHubCloudSyncClient {
         }
     }
 
-    private fun fetchTabsFromGas(
+    private fun extractGasError(body: String): String {
+        val parsed = runCatching { JSONObject(body) }.getOrNull()
+        val jsonErr = parsed?.optString("error").orEmpty().trim()
+        if (jsonErr.isNotBlank()) return jsonErr
+        val stripped = body
+            .replace(Regex("<script[\\s\\S]*?</script>", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("<style[\\s\\S]*?</style>", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("<[^>]+>"), " ")
+            .replace("&quot;", "\"")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        val errMatch = Regex("(ReferenceError|SyntaxError|TypeError|Exception)[^<]{0,120}", RegexOption.IGNORE_CASE).find(stripped)
+        return errMatch?.value?.trim() ?: stripped.take(120).ifBlank { "Apps Script ไม่ได้ตอบกลับเป็น JSON" }
+    }
+
+    private fun fetchTabsFromGasWithError(
         gasUrl: String,
         year: Int,
         spreadsheetId: String,
-    ): Pair<String, Map<String, List<List<String>>>>? {
+    ): Pair<Pair<String, Map<String, List<List<String>>>>?, String?> {
         return try {
             val sep = if (gasUrl.contains("?")) "&" else "?"
             val idParam = if (spreadsheetId.isNotBlank()) "&spreadsheetId=${URLEncoder.encode(spreadsheetId, "UTF-8")}" else ""
             val url = "${gasUrl}${sep}year=$year$idParam"
             val req = Request.Builder().url(url).get().build()
             httpClient.newCall(req).execute().use { res ->
-                if (!res.isSuccessful) return null
+                if (!res.isSuccessful) {
+                    return null to "HTTP ${res.code}"
+                }
                 val body = res.body?.string().orEmpty()
-                val json = JSONObject(body)
-                if (!json.optBoolean("ok", false)) return null
+                val json = runCatching { JSONObject(body) }.getOrNull()
+                    ?: return null to extractGasError(body)
+                if (!json.optBoolean("ok", false)) {
+                    return null to json.optString("error", "Apps Script ok=false")
+                }
                 val returnedId = json.optString("spreadsheetId", spreadsheetId)
-                val sheetsJson = json.optJSONObject("sheets") ?: return returnedId to emptyMap()
+                val sheetsJson = json.optJSONObject("sheets") ?: return (returnedId to emptyMap<String, List<List<String>>>()) to null
                 val map = LinkedHashMap<String, List<List<String>>>()
                 CarHubDriveWorkbook.TAB_NAMES.forEach { tab ->
                     val arr = sheetsJson.optJSONArray(tab)
@@ -623,10 +659,10 @@ object CarHubCloudSyncClient {
                         map[tab] = rows
                     }
                 }
-                returnedId to map
+                (returnedId to map) to null
             }
-        } catch (_: Exception) {
-            null
+        } catch (e: Exception) {
+            null to (e.message ?: "Network error")
         }
     }
 

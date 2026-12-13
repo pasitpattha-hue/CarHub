@@ -631,12 +631,54 @@ export function mergeRemoteSheetsIntoYearData(
     })
     .filter((o): o is ObdTelemetry => o !== null);
 
+  const DEMO_VEHICLE_IDS = new Set(['veh-demo-sedan', 'veh-demo-ev']);
+  const DEMO_DOC_IDS = new Set(['doc-1', 'doc-2', 'doc-3', 'doc-4']);
+  const DEMO_GEO_IDS = new Set(['geo-home', 'geo-work']);
+  const hasRealRemoteVehicle = remoteVehicles.some((v) => !DEMO_VEHICLE_IDS.has(v.vehicleId));
+
+  const baseVehicles = hasRealRemoteVehicle
+    ? current.vehicles.filter((v) => !DEMO_VEHICLE_IDS.has(v.vehicleId))
+    : current.vehicles;
+  const baseFuelLogs = hasRealRemoteVehicle
+    ? current.fuelLogs.filter((f) => !DEMO_VEHICLE_IDS.has(f.vehicleId))
+    : current.fuelLogs;
+  const baseTripLogs = hasRealRemoteVehicle
+    ? current.tripLogs.filter((t) => !DEMO_VEHICLE_IDS.has(t.vehicleId))
+    : current.tripLogs;
+  const baseObd = hasRealRemoteVehicle
+    ? current.obdTelemetry.filter((o) => !DEMO_VEHICLE_IDS.has(o.vehicleId))
+    : current.obdTelemetry;
+  const baseDtcs = hasRealRemoteVehicle
+    ? current.dtcLogs.filter((d) => !DEMO_VEHICLE_IDS.has(d.vehicleId))
+    : current.dtcLogs;
+  const baseSchedules = hasRealRemoteVehicle
+    ? current.maintenanceSchedules.filter((s) => !DEMO_VEHICLE_IDS.has(s.vehicleId))
+    : current.maintenanceSchedules;
+  const baseMaintLogs = hasRealRemoteVehicle
+    ? current.maintenanceLogs.filter((m) => !DEMO_VEHICLE_IDS.has(m.vehicleId))
+    : current.maintenanceLogs;
+  const baseParking = hasRealRemoteVehicle
+    ? current.parkingLogs.filter((p) => !DEMO_VEHICLE_IDS.has(p.vehicleId))
+    : current.parkingLogs;
+  const baseTolls = hasRealRemoteVehicle
+    ? current.tollsOther.filter((t) => !DEMO_VEHICLE_IDS.has(t.vehicleId))
+    : current.tollsOther;
+  const baseDocs = hasRealRemoteVehicle
+    ? current.emergencyDocs.filter(
+        (e) => !DEMO_DOC_IDS.has(e.docId) && (!e.vehicleId || !DEMO_VEHICLE_IDS.has(e.vehicleId))
+      )
+    : current.emergencyDocs;
+  const baseGeofences =
+    hasRealRemoteVehicle && remoteGeofences.length > 0
+      ? current.geofences.filter((g) => !DEMO_GEO_IDS.has(g.geofenceId))
+      : current.geofences;
+
   return {
     ...current,
     vehicles:
       remoteVehicles.length > 0
         ? mergeById(
-            current.vehicles,
+            baseVehicles,
             remoteVehicles,
             (v) => v.vehicleId,
             (loc, rem) => ({
@@ -645,17 +687,17 @@ export function mergeRemoteSheetsIntoYearData(
               currentOdoKm: Math.max(loc.currentOdoKm, rem.currentOdoKm),
             })
           )
-        : current.vehicles,
-    fuelLogs: mergeById(current.fuelLogs, remoteFuelLogs, (f) => f.fuelLogId),
-    tripLogs: mergeById(current.tripLogs, remoteTrips, (t) => t.tripId),
-    obdTelemetry: mergeById(current.obdTelemetry, remoteObd, (o) => o.telemetryId),
-    dtcLogs: mergeById(current.dtcLogs, remoteDtcs, (d) => d.dtcId),
-    maintenanceSchedules: mergeById(current.maintenanceSchedules, remoteSchedules, (s) => s.scheduleId),
-    maintenanceLogs: mergeById(current.maintenanceLogs, remoteMaintLogs, (m) => m.maintenanceId),
-    parkingLogs: mergeById(current.parkingLogs, remoteParking, (p) => p.parkingId),
-    tollsOther: mergeById(current.tollsOther, remoteTolls, (t) => t.tollId),
-    emergencyDocs: mergeById(current.emergencyDocs, remoteDocs, (e) => e.docId),
-    geofences: mergeById(current.geofences, remoteGeofences, (g) => g.geofenceId),
+        : baseVehicles,
+    fuelLogs: mergeById(baseFuelLogs, remoteFuelLogs, (f) => f.fuelLogId),
+    tripLogs: mergeById(baseTripLogs, remoteTrips, (t) => t.tripId),
+    obdTelemetry: mergeById(baseObd, remoteObd, (o) => o.telemetryId),
+    dtcLogs: mergeById(baseDtcs, remoteDtcs, (d) => d.dtcId),
+    maintenanceSchedules: mergeById(baseSchedules, remoteSchedules, (s) => s.scheduleId),
+    maintenanceLogs: mergeById(baseMaintLogs, remoteMaintLogs, (m) => m.maintenanceId),
+    parkingLogs: mergeById(baseParking, remoteParking, (p) => p.parkingId),
+    tollsOther: mergeById(baseTolls, remoteTolls, (t) => t.tollId),
+    emergencyDocs: mergeById(baseDocs, remoteDocs, (e) => e.docId),
+    geofences: mergeById(baseGeofences, remoteGeofences, (g) => g.geofenceId),
   };
 }
 
