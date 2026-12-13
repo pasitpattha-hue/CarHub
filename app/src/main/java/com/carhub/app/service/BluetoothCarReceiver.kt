@@ -111,6 +111,12 @@ class BluetoothCarReceiver : BroadcastReceiver() {
                                 triggerSource = trigger,
                             )
                         } else {
+                            // Ignore brief A2DP/Headset profile renegotiation when BT ACL link is still connected
+                            if (action != BluetoothDevice.ACTION_ACL_DISCONNECTED &&
+                                CarBluetoothStateMonitor.isDeviceStillConnected(context, deviceAddress)
+                            ) {
+                                return@launch
+                            }
                             DriveTriggerLauncher.endTripForTrigger(
                                 context = context,
                                 vehicleId = matchedVehicle.id,

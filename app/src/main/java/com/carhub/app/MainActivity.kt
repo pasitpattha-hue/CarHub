@@ -59,6 +59,10 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            LaunchedEffect(state.activeVehicle?.id, state.autoTripOnBluetooth) {
+                vm.ensureConnectedBluetoothTripStarted()
+            }
+
             CarHubTheme(
                 themeMode = state.themeMode,
                 preferDarkForCar = windowSpec.isAutomotiveSizing,

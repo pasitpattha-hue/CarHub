@@ -388,4 +388,26 @@ object LiveDriveBus {
             }
         }
     }
+
+    /**
+     * Resolves an active trip end trigger with live Bluetooth fallback:
+     * if Android Auto (or another trigger) disconnects while the car's Bluetooth stereo/handsfree
+     * is still connected and [allowBluetoothFallback] is enabled, keep tracking under [TriggerSource.BT_STEREO].
+     */
+    fun resolveEndWithBluetoothFallback(
+        current: Set<TriggerSource>,
+        event: TriggerEvent.End,
+        isBluetoothStillConnected: Boolean,
+        allowBluetoothFallback: Boolean,
+    ): Pair<Set<TriggerSource>, Boolean> {
+        if (event.forceEnd) {
+            return emptySet<TriggerSource>() to true
+        }
+        val remaining = current - event.trigger
+        return if (remaining.isEmpty() && allowBluetoothFallback && isBluetoothStillConnected && event.trigger != TriggerSource.BT_STEREO) {
+            setOf(TriggerSource.BT_STEREO) to false
+        } else {
+            remaining to remaining.isEmpty()
+        }
+    }
 }

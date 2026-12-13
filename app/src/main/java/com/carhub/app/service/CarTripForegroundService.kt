@@ -6,6 +6,11 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.bluetooth.BluetoothA2dp
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothHeadset
+import android.bluetooth.BluetoothProfile
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -20,6 +25,7 @@ import android.os.Looper
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
 import com.carhub.app.MainActivity
 import com.carhub.app.data.local.CarHubDao
 import com.carhub.app.data.local.CarHubDatabase
@@ -112,6 +118,7 @@ class CarTripForegroundService : Service() {
     private var activeVehicleId: String = ""
     private var activeVehicleName: String = ""
     private var activeVehicleRatio: Double = 1.0
+    private var activeVehicleEntity: VehicleEntity? = null
     private var primaryTriggerSource: TriggerSource = TriggerSource.BT_STEREO
     private var tripStartIso: String = Instant.now().toString()
     private var tripStartEpochMs: Long = System.currentTimeMillis()
@@ -126,6 +133,7 @@ class CarTripForegroundService : Service() {
     private var lastSessionResetId = 0L
     private val obdSpeedSamples = mutableListOf<Pair<Long, Double>>()
     private var obdPollJob: Job? = null
+    private var btWatchdogJob: Job? = null
 
     private var cachedHomeGeofences: List<GeofenceEntity> = emptyList()
     private var hasDrivenOutsideHome = false
@@ -143,7 +151,99 @@ class CarTripForegroundService : Service() {
                 Intent.ACTION_SCREEN_OFF -> {
                     persistActiveCheckpoint(force = true)
                     if (activeTriggers == setOf(TriggerSource.HEAD_UNIT)) {
-                        finishTripAndSaveParking(saveParking = true)
+                        val btConnected = activeVehicleEntity?.let {
+                            CarHubAutomationPrefs.isAutoTripOnBluetooth(this@CarTripForegroundService) &&
+                                CarBluetoothStateMonitor.isVehicleBluetoothConnected(this@CarTripForegroundService, it)
+                        } ?: false
+                        if (btConnected) {
+                            activeTriggers.clear()
+                            activeTriggers.add(TriggerSource.BT_STEREO)
+                            primaryTriggerSource = TriggerSource.BT_STEREO
+                            publishLiveSnapshot()
+                            updateTripNotification()
+                        } else {
+                            finishTripAndSaveParking(saveParking = true)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private val bluetoothTripReceiver = object : BroadcastReceiver() {
+        @SuppressLint("MissingPermission")
+        override fun onReceive(context: Context, intent: Intent) {
+            if (!isTripActive) return
+            val vehicle = activeVehicleEntity ?: return
+            if (!CarHubAutomationPrefs.isAutoTripOnBluetooth(context)) return
+
+            when (intent.action) {
+                BluetoothAdapter.ACTION_STATE_CHANGED -> {
+                    val btState = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, -1)
+                    if (btState == BluetoothAdapter.STATE_OFF || btState == BluetoothAdapter.STATE_TURNING_OFF) {
+                        val (remaining, shouldFinish) = LiveDriveBus.resolveNextActiveTriggers(
+                            current = activeTriggers,
+                            event = TriggerEvent.End(TriggerSource.BT_STEREO, forceEnd = false),
+                        )
+                        activeTriggers.clear()
+                        activeTriggers.addAll(remaining)
+                        if (shouldFinish) {
+                            finishTripAndSaveParking(saveParking = true)
+                        } else {
+                            publishLiveSnapshot()
+                            updateTripNotification()
+                        }
+                    }
+                }
+
+                BluetoothDevice.ACTION_ACL_CONNECTED,
+                BluetoothDevice.ACTION_ACL_DISCONNECTED,
+                BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED,
+                BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED -> {
+                    val isConnecting: Boolean? = when (intent.action) {
+                        BluetoothDevice.ACTION_ACL_CONNECTED -> true
+                        BluetoothDevice.ACTION_ACL_DISCONNECTED -> false
+                        BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED,
+                        BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED -> {
+                            when (intent.getIntExtra(BluetoothProfile.EXTRA_STATE, -1)) {
+                                BluetoothProfile.STATE_CONNECTED -> true
+                                BluetoothProfile.STATE_DISCONNECTED -> false
+                                else -> null
+                            }
+                        }
+                        else -> null
+                    } ?: return
+
+                    val device = IntentCompat.getParcelableExtra(intent, BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+                        ?: return
+                    val address = runCatching { device.address }.getOrNull().orEmpty()
+                    val name = runCatching { device.name }.getOrNull().orEmpty()
+                    val matched = BluetoothCarReceiver.matchVehicleForBluetoothDevice(
+                        vehicles = listOf(vehicle),
+                        deviceAddress = address,
+                        deviceName = name,
+                        isCarAudioClass = true,
+                    ) ?: return
+
+                    if (isConnecting == true) {
+                        activeTriggers.add(matched.second)
+                        publishLiveSnapshot()
+                        updateTripNotification()
+                    } else if (intent.action == BluetoothDevice.ACTION_ACL_DISCONNECTED ||
+                        !CarBluetoothStateMonitor.isVehicleBluetoothConnected(context, vehicle)
+                    ) {
+                        val (remaining, shouldFinish) = LiveDriveBus.resolveNextActiveTriggers(
+                            current = activeTriggers,
+                            event = TriggerEvent.End(matched.second, forceEnd = false),
+                        )
+                        activeTriggers.clear()
+                        activeTriggers.addAll(remaining)
+                        if (shouldFinish) {
+                            finishTripAndSaveParking(saveParking = true)
+                        } else {
+                            publishLiveSnapshot()
+                            updateTripNotification()
+                        }
                     }
                 }
             }
@@ -214,6 +314,19 @@ class CarTripForegroundService : Service() {
             filter,
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
+        val btFilter = IntentFilter().apply {
+            addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
+            addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
+            addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
+            addAction(BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED)
+            addAction(BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED)
+        }
+        ContextCompat.registerReceiver(
+            this,
+            bluetoothTripReceiver,
+            btFilter,
+            ContextCompat.RECEIVER_EXPORTED,
+        )
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -231,15 +344,26 @@ class CarTripForegroundService : Service() {
                     stopSelf()
                     return START_NOT_STICKY
                 }
-                val (remaining, shouldFinish) = LiveDriveBus.resolveNextActiveTriggers(
+                val allowBtFallback = CarHubAutomationPrefs.isAutoTripOnBluetooth(this)
+                val isBtStillConnected = !forceEnd && allowBtFallback && (
+                    activeVehicleEntity?.let {
+                        CarBluetoothStateMonitor.isVehicleBluetoothConnected(this, it)
+                    } ?: false
+                )
+                val (remaining, shouldFinish) = LiveDriveBus.resolveEndWithBluetoothFallback(
                     current = activeTriggers,
                     event = TriggerEvent.End(incomingTrigger, forceEnd = forceEnd),
+                    isBluetoothStillConnected = isBtStillConnected,
+                    allowBluetoothFallback = allowBtFallback,
                 )
                 activeTriggers.clear()
                 activeTriggers.addAll(remaining)
                 if (shouldFinish) {
                     finishTripAndSaveParking(saveParking = saveParking)
                 } else {
+                    if (primaryTriggerSource == incomingTrigger && remaining.isNotEmpty()) {
+                        primaryTriggerSource = remaining.first()
+                    }
                     publishLiveSnapshot()
                     updateTripNotification()
                 }
@@ -294,6 +418,12 @@ class CarTripForegroundService : Service() {
                 )
                 activeTriggers.clear()
                 activeTriggers.addAll(nextTriggers)
+                if (CarHubAutomationPrefs.isAutoTripOnBluetooth(this@CarTripForegroundService) &&
+                    CarBluetoothStateMonitor.isVehicleBluetoothConnected(this@CarTripForegroundService, targetVehicle)
+                ) {
+                    activeTriggers.add(TriggerSource.BT_STEREO)
+                }
+                activeVehicleEntity = targetVehicle
                 activeVehicleId = targetVehicle.id
                 activeVehicleName = targetVehicle.name
                 activeVehicleRatio = targetVehicle.odoScaleRatio
@@ -309,12 +439,18 @@ class CarTripForegroundService : Service() {
 
             // Fresh trip start
             isTripActive = true
+            activeVehicleEntity = targetVehicle
             activeVehicleId = targetVehicle.id
             activeVehicleName = targetVehicle.name
             activeVehicleRatio = targetVehicle.odoScaleRatio
             primaryTriggerSource = incomingTrigger
             activeTriggers.clear()
             activeTriggers.add(incomingTrigger)
+            if (CarHubAutomationPrefs.isAutoTripOnBluetooth(this@CarTripForegroundService) &&
+                CarBluetoothStateMonitor.isVehicleBluetoothConnected(this@CarTripForegroundService, targetVehicle)
+            ) {
+                activeTriggers.add(TriggerSource.BT_STEREO)
+            }
             tripStartIso = Instant.now().toString()
             tripStartEpochMs = System.currentTimeMillis()
             rawGpsKm = 0.0
@@ -334,6 +470,7 @@ class CarTripForegroundService : Service() {
             publishLiveSnapshot()
             updateTripNotification()
             startLocationUpdates()
+            startBluetoothWatchdogLoop()
 
             val shouldPollObd = targetVehicle.obdConnectionType != ObdConnectionType.MOCK &&
                 targetVehicle.obdAddress.isNotBlank()
@@ -460,8 +597,42 @@ class CarTripForegroundService : Service() {
         }
     }
 
+    private fun startBluetoothWatchdogLoop() {
+        btWatchdogJob?.cancel()
+        btWatchdogJob = scope.launch {
+            var consecutiveBtDisconnects = 0
+            while (isActive && isTripActive) {
+                delay(15_000L)
+                if (!isTripActive) break
+                val vehicle = activeVehicleEntity ?: continue
+                val ctx = this@CarTripForegroundService
+                if (!CarHubAutomationPrefs.isAutoTripOnBluetooth(ctx)) continue
+                if (!CarBluetoothStateMonitor.hasBluetoothConnectPermission(ctx)) continue
+
+                val isBtConnected = CarBluetoothStateMonitor.isVehicleBluetoothConnected(ctx, vehicle)
+                if (isBtConnected) {
+                    consecutiveBtDisconnects = 0
+                    if (TriggerSource.BT_STEREO !in activeTriggers) {
+                        activeTriggers.add(TriggerSource.BT_STEREO)
+                        publishLiveSnapshot()
+                        updateTripNotification()
+                    }
+                } else if (activeTriggers == setOf(TriggerSource.BT_STEREO)) {
+                    consecutiveBtDisconnects += 1
+                    if (consecutiveBtDisconnects >= 2) {
+                        finishTripAndSaveParking(saveParking = true)
+                        break
+                    }
+                } else {
+                    consecutiveBtDisconnects = 0
+                }
+            }
+        }
+    }
+
     private fun finishTripAndSaveParking(saveParking: Boolean) {
         obdPollJob?.cancel()
+        btWatchdogJob?.cancel()
         runCatching { fusedLocationClient.removeLocationUpdates(locationCallback) }
 
         scope.launch {
@@ -799,9 +970,12 @@ class CarTripForegroundService : Service() {
 
     override fun onDestroy() {
         runCatching { unregisterReceiver(accPowerReceiver) }
+        runCatching { unregisterReceiver(bluetoothTripReceiver) }
         obdPollJob?.cancel()
+        btWatchdogJob?.cancel()
         runCatching { fusedLocationClient.removeLocationUpdates(locationCallback) }
         isTripActive = false
+        activeVehicleEntity = null
         activeTriggers.clear()
         currentSpeedKmh = 0.0
         sessionBaselineOdoKm = 0.0

@@ -1629,6 +1629,30 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
         )
     }
 
+    fun ensureConnectedBluetoothTripStarted() {
+        val appCtx = getApplication<Application>()
+        if (!CarHubAutomationPrefs.isAutoTripOnBluetooth(appCtx)) return
+        if (LiveDriveBus.activeDrive.value.isRecording) return
+        val hasLocation = ContextCompat.checkSelfPermission(
+            appCtx,
+            Manifest.permission.ACCESS_FINE_LOCATION,
+        ) == PackageManager.PERMISSION_GRANTED || ContextCompat.checkSelfPermission(
+            appCtx,
+            Manifest.permission.ACCESS_COARSE_LOCATION,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasLocation || !com.carhub.app.service.CarBluetoothStateMonitor.hasBluetoothConnectPermission(appCtx)) return
+        val vehicles = uiState.value.vehicles
+        val (matchedVehicle, trigger) = com.carhub.app.service.CarBluetoothStateMonitor.findConnectedVehicle(
+            appCtx,
+            vehicles,
+        ) ?: return
+        DriveTriggerLauncher.startTripForTrigger(
+            context = appCtx,
+            vehicleId = matchedVehicle.id,
+            triggerSource = trigger,
+        )
+    }
+
     private fun triggerBackgroundAutoPush(year: Int) {
         viewModelScope.launch(Dispatchers.IO) {
             val appCtx = getApplication<Application>()

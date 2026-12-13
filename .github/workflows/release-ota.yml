@@ -7,16 +7,16 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Release tag (e.g. v1.0.1)'
+        description: 'Release tag (e.g. v1.1.0)'
         required: true
-        default: 'v1.0.1'
+        default: 'v1.1.0'
         type: string
 
 permissions:
   contents: write
 
 jobs:
-  release-ota:
+  build-android:
     runs-on: ubuntu-latest
 
     steps:
@@ -43,7 +43,7 @@ jobs:
           if [[ "$MAJOR" =~ ^[0-9]+$ ]] && [[ "$MINOR" =~ ^[0-9]+$ ]] && [[ "$PATCH" =~ ^[0-9]+$ ]]; then
             VER_CODE=$(( MAJOR * 10000 + MINOR * 100 + PATCH ))
           else
-            VER_CODE=100
+            VER_CODE=101
           fi
           echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
           echo "APP_VERSION_NAME=$CLEAN_VER" >> "$GITHUB_ENV"
@@ -122,10 +122,78 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk "CarHub-${RELEASE_TAG}-android.apk"
           ls -lh "CarHub-${RELEASE_TAG}-android.apk"
 
-      - name: Publish GitHub Release with OTA APK
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: carhub-android-apk
+          path: CarHub-${{ env.RELEASE_TAG }}-android.apk
+
+  build-desktop-win:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release tag
+        shell: pwsh
+        run: |
+          if ("${{ github.ref_type }}" -eq "tag") {
+            $tag = "${{ github.ref_name }}"
+          } else {
+            $tag = "${{ inputs.tag_name }}"
+          }
+          if (-not $tag) { throw "RELEASE_TAG is empty" }
+          "RELEASE_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Setup Node.js for Windows Desktop package
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Build Windows portable CarHub Desktop
+        shell: pwsh
+        working-directory: desktop
+        run: |
+          npm ci
+          npm run desktop:build
+          $zipPath = "..\CarHub-$env:RELEASE_TAG-pc-portable.zip"
+          Compress-Archive -Path "release\win-unpacked\*" -DestinationPath $zipPath -Force
+          Get-Item $zipPath | Select-Object Name, Length
+
+      - name: Upload Windows portable ZIP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: carhub-pc-portable
+          path: CarHub-${{ env.RELEASE_TAG }}-pc-portable.zip
+
+  publish-release:
+    needs: [build-android, build-desktop-win]
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Resolve release tag
+        shell: bash
+        run: |
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            TAG="${{ github.ref_name }}"
+          else
+            TAG="${{ inputs.tag_name }}"
+          fi
+          echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
+
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist-assets
+          merge-multiple: true
+
+      - name: Publish GitHub Release with APK & Windows ZIP
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
           name: CarHub ${{ env.RELEASE_TAG }}
           generate_release_notes: true
-          files: CarHub-${{ env.RELEASE_TAG }}-android.apk
+          files: dist-assets/*
