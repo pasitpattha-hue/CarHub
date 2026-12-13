@@ -46,6 +46,7 @@
       "electron/**/*",
       "build/icon.png",
       "build/icon.ico",
+      "public/icon.ico",
       "package.json"
     ],
     "win": {

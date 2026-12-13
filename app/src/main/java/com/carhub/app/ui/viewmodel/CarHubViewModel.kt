@@ -1,7 +1,10 @@
 package com.carhub.app.ui.viewmodel
 
+import android.Manifest
 import android.app.Application
+import android.content.pm.PackageManager
 import androidx.car.app.connection.CarConnection
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.Observer
 import androidx.lifecycle.viewModelScope
@@ -43,6 +46,7 @@ import com.carhub.app.domain.FuelioImporter
 import com.carhub.app.domain.MaintenanceForecastEngine
 import com.carhub.app.domain.MaintenancePresetCatalog
 import com.carhub.app.domain.MockObdAdapter
+import com.carhub.app.domain.ObdConnectionProfile
 import com.carhub.app.domain.ObdLiveSnapshot
 import com.carhub.app.domain.ObdProtocolEngine
 import com.carhub.app.domain.OdoReconciliationEngine
@@ -55,6 +59,8 @@ import com.carhub.app.service.ActiveDriveSnapshot
 import com.carhub.app.service.AndroidAutoStatus
 import com.carhub.app.service.CarHubAutomationPrefs
 import com.carhub.app.service.DriveTriggerLauncher
+import com.carhub.app.service.HeadUnitDisplayMode
+import com.carhub.app.service.HeadUnitRailSide
 import com.carhub.app.service.HomeArrivalOdoPrompter
 import com.carhub.app.service.LiveDriveBus
 import com.carhub.app.service.PendingHomeOdoPrompt
@@ -122,6 +128,11 @@ data class CarHubUiState(
     val lastCloudSyncTime: String = "",
     val isCloudSyncing: Boolean = false,
     val themeMode: String = "system",
+    val headUnitDisplayMode: HeadUnitDisplayMode = HeadUnitDisplayMode.AUTO,
+    val headUnitRailSide: HeadUnitRailSide = HeadUnitRailSide.RIGHT,
+    val avoidRightEdgeOverlays: Boolean = true,
+    val keepScreenOnInCar: Boolean = true,
+    val autoTripOnHeadUnitBoot: Boolean = false,
     val drivingSummary: DrivingSummaryStats = DrivingSummaryStats(),
 ) {
     val activeVehicle: VehicleEntity?
@@ -151,6 +162,11 @@ private data class TransientState(
     val lastCloudSyncTime: String = "",
     val isCloudSyncing: Boolean = false,
     val themeMode: String = "system",
+    val headUnitDisplayMode: HeadUnitDisplayMode = HeadUnitDisplayMode.AUTO,
+    val headUnitRailSide: HeadUnitRailSide = HeadUnitRailSide.RIGHT,
+    val avoidRightEdgeOverlays: Boolean = true,
+    val keepScreenOnInCar: Boolean = true,
+    val autoTripOnHeadUnitBoot: Boolean = false,
 )
 
 private data class AutomationBundle(
@@ -175,6 +191,11 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
             autoCloudSyncEnabled = CarHubAutomationPrefs.isAutoCloudSyncEnabled(application),
             lastCloudSyncTime = CarHubAutomationPrefs.getLastCloudSyncTime(application),
             themeMode = CarHubAutomationPrefs.getThemeMode(application),
+            headUnitDisplayMode = CarHubAutomationPrefs.getHeadUnitDisplayMode(application),
+            headUnitRailSide = CarHubAutomationPrefs.getHeadUnitRailSide(application),
+            avoidRightEdgeOverlays = CarHubAutomationPrefs.isAvoidRightEdgeOverlays(application),
+            keepScreenOnInCar = CarHubAutomationPrefs.isKeepScreenOnInCar(application),
+            autoTripOnHeadUnitBoot = CarHubAutomationPrefs.isAutoTripOnHeadUnitBoot(application),
         )
     )
     private val mockObdAdapter = MockObdAdapter()
@@ -390,6 +411,11 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
             lastCloudSyncTime = tr.lastCloudSyncTime,
             isCloudSyncing = tr.isCloudSyncing,
             themeMode = tr.themeMode,
+            headUnitDisplayMode = tr.headUnitDisplayMode,
+            headUnitRailSide = tr.headUnitRailSide,
+            avoidRightEdgeOverlays = tr.avoidRightEdgeOverlays,
+            keepScreenOnInCar = tr.keepScreenOnInCar,
+            autoTripOnHeadUnitBoot = tr.autoTripOnHeadUnitBoot,
             drivingSummary = drivingSummary,
         )
     }.stateIn(
@@ -749,41 +775,75 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun pollObdSnapshot(scenario: MockObdAdapter.MockScenario = MockObdAdapter.MockScenario.NORMAL_CRUISE) {
+    fun pollObdSnapshot(scenario: MockObdAdapter.MockScenario? = null) {
         viewModelScope.launch(Dispatchers.IO) {
             val state = uiState.value
             val vehicle = state.activeVehicle ?: return@launch
-            mockObdAdapter.scenario = scenario
-            mockObdAdapter.connect()
-            val snap = ObdProtocolEngine.pollSnapshot(mockObdAdapter, vehicle.gaugeTotalTicks)
-            val worst = snap.alerts.maxByOrNull { it.severity.ordinal }
-            dao.insertObdTelemetry(
-                ObdTelemetryEntity(
-                    id = "obd_${UUID.randomUUID().toString().take(8)}",
-                    vehicleId = vehicle.id,
-                    year = state.activeYear,
-                    timestamp = Instant.now().toString(),
-                    pidMask = snap.supportedPids.take(8).joinToString(","),
-                    rpm = snap.rpm,
-                    speedKmh = snap.speedKmh,
-                    coolantTempC = snap.coolantTempC,
-                    batteryVoltage = snap.batteryVoltage,
-                    fuelLevelPercent = snap.fuelLevelPercent,
-                    fuelTicks = snap.fuelTicks,
-                    engineLoadPercent = snap.engineLoadPercent,
-                    shortTermFuelTrim = snap.shortTermFuelTrim,
-                    longTermFuelTrim = snap.longTermFuelTrim,
-                    mafGramsPerSec = snap.mafGramsPerSec,
-                    obdOdometerKm = snap.obdOdometerKm,
-                    alertMessage = worst?.message,
-                    alertSeverity = worst?.severity ?: ObdAlertSeverity.INFO,
+            val usePhysical = scenario == null &&
+                vehicle.obdConnectionType != ObdConnectionType.MOCK &&
+                vehicle.obdAddress.isNotBlank()
+
+            if (usePhysical) {
+                val transport = ObdProtocolEngine.createTransport(
+                    context = getApplication(),
+                    profile = ObdConnectionProfile(
+                        type = vehicle.obdConnectionType,
+                        address = vehicle.obdAddress,
+                    ),
                 )
-            )
-            transientFlow.value = transientFlow.value.copy(
-                liveObdSnapshot = snap,
-                statusBanner = worst?.message ?: "OBD polled (${snap.supportedPids.size} PIDs supported)",
-            )
+                try {
+                    if (!transport.connect()) {
+                        transientFlow.value = transientFlow.value.copy(
+                            statusBanner = "เชื่อมต่อ OBD (${vehicle.obdConnectionType.name} • ${vehicle.obdAddress}) ไม่สำเร็จ — ตรวจสอบการเปิดเครื่องยนต์/Bluetooth/Wi-Fi",
+                        )
+                        return@launch
+                    }
+                    val snap = ObdProtocolEngine.pollSnapshot(transport, vehicle.gaugeTotalTicks)
+                    persistPolledObdSnapshot(vehicle.id, state.activeYear, snap)
+                } finally {
+                    runCatching { transport.disconnect() }
+                }
+            } else {
+                mockObdAdapter.scenario = scenario ?: MockObdAdapter.MockScenario.NORMAL_CRUISE
+                mockObdAdapter.connect()
+                val snap = ObdProtocolEngine.pollSnapshot(mockObdAdapter, vehicle.gaugeTotalTicks)
+                persistPolledObdSnapshot(vehicle.id, state.activeYear, snap)
+            }
         }
+    }
+
+    private suspend fun persistPolledObdSnapshot(
+        vehicleId: String,
+        year: Int,
+        snap: ObdLiveSnapshot,
+    ) {
+        val worst = snap.alerts.maxByOrNull { it.severity.ordinal }
+        dao.insertObdTelemetry(
+            ObdTelemetryEntity(
+                id = "obd_${UUID.randomUUID().toString().take(8)}",
+                vehicleId = vehicleId,
+                year = year,
+                timestamp = Instant.now().toString(),
+                pidMask = snap.supportedPids.take(8).joinToString(","),
+                rpm = snap.rpm,
+                speedKmh = snap.speedKmh,
+                coolantTempC = snap.coolantTempC,
+                batteryVoltage = snap.batteryVoltage,
+                fuelLevelPercent = snap.fuelLevelPercent,
+                fuelTicks = snap.fuelTicks,
+                engineLoadPercent = snap.engineLoadPercent,
+                shortTermFuelTrim = snap.shortTermFuelTrim,
+                longTermFuelTrim = snap.longTermFuelTrim,
+                mafGramsPerSec = snap.mafGramsPerSec,
+                obdOdometerKm = snap.obdOdometerKm,
+                alertMessage = worst?.message,
+                alertSeverity = worst?.severity ?: ObdAlertSeverity.INFO,
+            )
+        )
+        transientFlow.value = transientFlow.value.copy(
+            liveObdSnapshot = snap,
+            statusBanner = worst?.message ?: "OBD polled (${snap.supportedPids.size} PIDs supported)",
+        )
     }
 
     fun scanDtcCodes() {
@@ -791,8 +851,34 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
             val state = uiState.value
             val vehicle = state.activeVehicle ?: return@launch
             val nowIso = Instant.now().toString()
-            val confirmed = ObdProtocolEngine.parseDtcResponse("03", mockObdAdapter.sendCommand("03"))
-            val pending = ObdProtocolEngine.parseDtcResponse("07", mockObdAdapter.sendCommand("07"))
+            val usePhysical = vehicle.obdConnectionType != ObdConnectionType.MOCK &&
+                vehicle.obdAddress.isNotBlank()
+            val (confirmedRaw, pendingRaw) = if (usePhysical) {
+                val transport = ObdProtocolEngine.createTransport(
+                    context = getApplication(),
+                    profile = ObdConnectionProfile(
+                        type = vehicle.obdConnectionType,
+                        address = vehicle.obdAddress,
+                    ),
+                )
+                try {
+                    if (!transport.connect()) {
+                        transientFlow.value = transientFlow.value.copy(
+                            statusBanner = "สแกน DTC ไม่สำเร็จ — ไม่พบการเชื่อมต่อ OBD (${vehicle.obdAddress})",
+                        )
+                        return@launch
+                    }
+                    transport.sendCommand("03") to transport.sendCommand("07")
+                } finally {
+                    runCatching { transport.disconnect() }
+                }
+            } else {
+                mockObdAdapter.connect()
+                mockObdAdapter.sendCommand("03") to mockObdAdapter.sendCommand("07")
+            }
+
+            val confirmed = ObdProtocolEngine.parseDtcResponse("03", confirmedRaw)
+            val pending = ObdProtocolEngine.parseDtcResponse("07", pendingRaw)
             val entities = (confirmed + pending).map { dtc ->
                 DtcLogEntity(
                     id = "dtc_${vehicle.id}_${dtc.code}_${dtc.modeType}",
@@ -829,7 +915,32 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
     fun confirmClearDtc(enteredToken: String) {
         viewModelScope.launch(Dispatchers.IO) {
             val token = transientFlow.value.pendingDtcClearToken ?: return@launch
-            val ok = ObdProtocolEngine.confirmClearDtc(mockObdAdapter, token, enteredToken.trim().uppercase())
+            val vehicle = uiState.value.vehicles.firstOrNull { it.id == token.vehicleId } ?: uiState.value.activeVehicle
+            val usePhysical = vehicle != null &&
+                vehicle.obdConnectionType != ObdConnectionType.MOCK &&
+                vehicle.obdAddress.isNotBlank()
+            val ok = if (usePhysical && vehicle != null) {
+                val transport = ObdProtocolEngine.createTransport(
+                    context = getApplication(),
+                    profile = ObdConnectionProfile(
+                        type = vehicle.obdConnectionType,
+                        address = vehicle.obdAddress,
+                    ),
+                )
+                try {
+                    if (!transport.connect()) {
+                        transientFlow.value = transientFlow.value.copy(
+                            statusBanner = "ล้างโค้ด DTC ไม่สำเร็จ — ไม่พบการเชื่อมต่อ OBD (${vehicle.obdAddress})",
+                        )
+                        return@launch
+                    }
+                    ObdProtocolEngine.confirmClearDtc(transport, token, enteredToken.trim().uppercase())
+                } finally {
+                    runCatching { transport.disconnect() }
+                }
+            } else {
+                ObdProtocolEngine.confirmClearDtc(mockObdAdapter, token, enteredToken.trim().uppercase())
+            }
             if (ok) {
                 dao.markVehicleDtcsCleared(token.vehicleId, Instant.now().toString())
                 transientFlow.value = transientFlow.value.copy(
@@ -1146,6 +1257,87 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
         }
         CarHubAutomationPrefs.setThemeMode(getApplication(), next)
         transientFlow.value = transientFlow.value.copy(themeMode = next)
+    }
+
+    fun setHeadUnitDisplayMode(mode: HeadUnitDisplayMode) {
+        CarHubAutomationPrefs.setHeadUnitDisplayMode(getApplication(), mode)
+        transientFlow.value = transientFlow.value.copy(
+            headUnitDisplayMode = mode,
+            statusBanner = when (mode) {
+                HeadUnitDisplayMode.AUTO -> "ตั้งค่าการแสดงผล: อัตโนมัติ (Auto)"
+                HeadUnitDisplayMode.HEAD_UNIT -> "ตั้งค่าการแสดงผล: จอแอนดรอยด์ในรถ (2000×1200 Cockpit)"
+                HeadUnitDisplayMode.PHONE -> "ตั้งค่าการแสดงผล: มือถือ (Phone)"
+            },
+        )
+    }
+
+    fun cycleHeadUnitDisplayMode() {
+        val next = when (transientFlow.value.headUnitDisplayMode) {
+            HeadUnitDisplayMode.AUTO -> HeadUnitDisplayMode.HEAD_UNIT
+            HeadUnitDisplayMode.HEAD_UNIT -> HeadUnitDisplayMode.PHONE
+            HeadUnitDisplayMode.PHONE -> HeadUnitDisplayMode.AUTO
+        }
+        setHeadUnitDisplayMode(next)
+    }
+
+    fun setHeadUnitRailSide(side: HeadUnitRailSide) {
+        CarHubAutomationPrefs.setHeadUnitRailSide(getApplication(), side)
+        transientFlow.value = transientFlow.value.copy(
+            headUnitRailSide = side,
+            statusBanner = if (side == HeadUnitRailSide.LEFT) {
+                "ย้ายแถบเมนูจอรถไปฝั่งซ้ายแล้ว"
+            } else {
+                "ย้ายแถบเมนูจอรถไปฝั่งขวา (ใกล้คนขับ) แล้ว"
+            },
+        )
+    }
+
+    fun setAvoidRightEdgeOverlays(enabled: Boolean) {
+        CarHubAutomationPrefs.setAvoidRightEdgeOverlays(getApplication(), enabled)
+        transientFlow.value = transientFlow.value.copy(
+            avoidRightEdgeOverlays = enabled,
+            statusBanner = if (enabled) "เว้นระยะขอบขวาหลบปุ่มลอย 360° / แถบลัดของจอรถ" else "ปิดการเว้นระยะขอบขวา",
+        )
+    }
+
+    fun setKeepScreenOnInCar(enabled: Boolean) {
+        CarHubAutomationPrefs.setKeepScreenOnInCar(getApplication(), enabled)
+        transientFlow.value = transientFlow.value.copy(
+            keepScreenOnInCar = enabled,
+            statusBanner = if (enabled) "เปิดหน้าจอค้างไว้ตลอดเมื่อใช้ในรถ" else "อนุญาตให้หน้าจอดับตามระบบ",
+        )
+    }
+
+    fun setAutoTripOnHeadUnitBoot(enabled: Boolean) {
+        CarHubAutomationPrefs.setAutoTripOnHeadUnitBoot(getApplication(), enabled)
+        transientFlow.value = transientFlow.value.copy(
+            autoTripOnHeadUnitBoot = enabled,
+            statusBanner = if (enabled) {
+                "เปิดจับทริป GPS อัตโนมัติเมื่อสตาร์ทรถบนจอแอนดรอยด์"
+            } else {
+                "ปิดจับทริปอัตโนมัติเมื่อเปิดจอรถ"
+            },
+        )
+    }
+
+    fun ensureHeadUnitAutoTripStarted() {
+        val appCtx = getApplication<Application>()
+        if (!CarHubAutomationPrefs.isAutoTripOnHeadUnitBoot(appCtx)) return
+        if (LiveDriveBus.activeDrive.value.isRecording) return
+        val hasLocation = ContextCompat.checkSelfPermission(
+            appCtx,
+            Manifest.permission.ACCESS_FINE_LOCATION,
+        ) == PackageManager.PERMISSION_GRANTED || ContextCompat.checkSelfPermission(
+            appCtx,
+            Manifest.permission.ACCESS_COARSE_LOCATION,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasLocation) return
+        val vehicleId = uiState.value.activeVehicle?.id ?: return
+        DriveTriggerLauncher.startTripForTrigger(
+            context = appCtx,
+            vehicleId = vehicleId,
+            triggerSource = TriggerSource.HEAD_UNIT,
+        )
     }
 
     private fun triggerBackgroundAutoPush(year: Int) {

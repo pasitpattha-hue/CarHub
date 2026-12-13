@@ -26,7 +26,8 @@ class CarHubConverters {
     @TypeConverter fun toMaintenanceCategory(v: String): MaintenanceCategory = MaintenanceCategory.valueOf(v)
 
     @TypeConverter fun fromTriggerSource(v: TriggerSource): String = v.name
-    @TypeConverter fun toTriggerSource(v: String): TriggerSource = TriggerSource.valueOf(v)
+    @TypeConverter fun toTriggerSource(v: String): TriggerSource =
+        runCatching { TriggerSource.valueOf(v) }.getOrDefault(TriggerSource.MANUAL)
 
     @TypeConverter fun fromSyncStatus(v: SyncStatus): String = v.name
     @TypeConverter fun toSyncStatus(v: String): SyncStatus = SyncStatus.valueOf(v)

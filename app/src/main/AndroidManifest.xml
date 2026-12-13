@@ -16,6 +16,7 @@
     <uses-permission android:name="android.permission.BLUETOOTH_SCAN" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
@@ -40,8 +41,10 @@
 
         <activity
             android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|uiMode|density"
             android:exported="true"
             android:label="@string/app_name"
+            android:resizeableActivity="true"
             android:theme="@style/Theme.CarHub">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -74,9 +77,19 @@
                 <action android:name="android.bluetooth.device.action.ACL_DISCONNECTED" />
                 <action android:name="android.bluetooth.a2dp.profile.action.CONNECTION_STATE_CHANGED" />
                 <action android:name="android.bluetooth.headset.profile.action.CONNECTION_STATE_CHANGED" />
-                <action android:name="com.carhub.app.ACTION_UPDATE_PILLAR" />
-                <action android:name="com.carhub.app.ACTION_START_TIMER" />
-                <action android:name="com.carhub.app.ACTION_SUBMIT_HOME_ODO" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".service.CarHubNotificationActionReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".service.HeadUnitBootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
             </intent-filter>
         </receiver>
 

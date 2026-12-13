@@ -5,9 +5,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -45,12 +47,14 @@ import com.carhub.app.data.model.TollOtherCategory
 import com.carhub.app.data.model.formatCurrencyComma
 import com.carhub.app.data.model.formatMoney2Dec
 import com.carhub.app.domain.ScheduleForecast
+import com.carhub.app.ui.adaptive.CarHubWindowSpec
 import com.carhub.app.ui.viewmodel.CarHubUiState
 import java.time.LocalDate
 
 @Composable
 fun MaintenanceScreen(
     state: CarHubUiState,
+    windowSpec: CarHubWindowSpec,
     onLogSplitMaintenance: (
         schedule: MaintenanceScheduleEntity?,
         category: MaintenanceCategory,
@@ -79,109 +83,155 @@ fun MaintenanceScreen(
         state.forecasts.filter { it.schedule.category == selectedCategory }
     }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
+    @Composable
+    fun CategoryChipsRow() {
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            FilterChip(
+                selected = selectedCategory == null,
+                onClick = { selectedCategory = null },
+                label = { Text("All (${state.forecasts.size})") },
+            )
+            MaintenanceCategory.entries.forEach { cat ->
                 FilterChip(
-                    selected = selectedCategory == null,
-                    onClick = { selectedCategory = null },
-                    label = { Text("All (${state.forecasts.size})") },
+                    selected = selectedCategory == cat,
+                    onClick = { selectedCategory = cat },
+                    label = { Text(cat.name) },
                 )
-                MaintenanceCategory.entries.forEach { cat ->
-                    FilterChip(
-                        selected = selectedCategory == cat,
-                        onClick = { selectedCategory = cat },
-                        label = { Text(cat.name) },
-                    )
-                }
             }
         }
+    }
 
-        item {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { showTollModal = true }, modifier = Modifier.weight(1f)) {
-                    Text("+ Toll / Wash / Fine")
-                }
-            }
+    @Composable
+    fun ScheduleForecastCard(forecast: ScheduleForecast) {
+        val sch = forecast.schedule
+        val container = when {
+            forecast.isOverdue -> CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
+            forecast.isDueSoon -> CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)
+            else -> CardDefaults.cardColors()
         }
-
-        items(filtered, key = { it.schedule.id }) { forecast ->
-            val sch = forecast.schedule
-            val container = when {
-                forecast.isOverdue -> CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
-                forecast.isDueSoon -> CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)
-                else -> CardDefaults.cardColors()
-            }
-            Card(colors = container, modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(12.dp)) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("${sch.title} (${sch.titleTh})", fontWeight = FontWeight.Bold)
-                            Text(
-                                text = "Trigger: ${forecast.triggerReason} • Est. ฿${formatCurrencyComma(forecast.estimatedCost)} (${forecast.confidence.wireValue})",
-                                style = MaterialTheme.typography.bodySmall,
+        Card(colors = container, modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(12.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("${sch.title} (${sch.titleTh})", fontWeight = FontWeight.Bold)
+                        Text(
+                            text = "Trigger: ${forecast.triggerReason} • Est. ฿${formatCurrencyComma(forecast.estimatedCost)} (${forecast.confidence.wireValue})",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Button(
+                            onClick = { activeModalForecast = forecast },
+                            modifier = Modifier.heightIn(min = if (windowSpec.isAutomotiveSizing) 48.dp else 36.dp),
+                        ) {
+                            Text("บันทึกทำแล้ว")
+                        }
+                        IconButton(onClick = { deletingForecast = forecast }) {
+                            Icon(
+                                imageVector = Icons.Default.Delete,
+                                contentDescription = "ลบรายการแจ้งเตือน",
+                                tint = MaterialTheme.colorScheme.error,
                             )
                         }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            TextButton(onClick = { activeModalForecast = forecast }) {
-                                Text("Log Done")
-                            }
-                            IconButton(onClick = { deletingForecast = forecast }) {
-                                Icon(
-                                    imageVector = Icons.Default.Delete,
-                                    contentDescription = "ลบรายการแจ้งเตือน",
-                                    tint = MaterialTheme.colorScheme.error,
-                                )
-                            }
-                        }
                     }
+                }
 
-                    val kmLabel = if (sch.intervalKm != null && sch.intervalKm > 0.0) {
-                        forecast.remainingKm?.let { rem ->
-                            if (rem < 0) "Overdue ${-rem.toInt()} km" else "${rem.toInt()} km left"
-                        } ?: ""
-                    } else {
-                        ""
-                    }
-                    val daysLabel = forecast.remainingDays?.let { d ->
-                        if (d < 0) "Overdue ${-d}d" else "${d}d left"
+                val kmLabel = if (sch.intervalKm != null && sch.intervalKm > 0.0) {
+                    forecast.remainingKm?.let { rem ->
+                        if (rem < 0) "Overdue ${-rem.toInt()} km" else "${rem.toInt()} km left"
                     } ?: ""
-                    val psiLabel = if (sch.frontPsiTarget != null) " • PSI ${sch.frontPsiTarget.toInt()}/${sch.rearPsiTarget?.toInt()}" else ""
+                } else {
+                    ""
+                }
+                val daysLabel = forecast.remainingDays?.let { d ->
+                    if (d < 0) "Overdue ${-d}d" else "${d}d left"
+                } ?: ""
+                val psiLabel = if (sch.frontPsiTarget != null) " • PSI ${sch.frontPsiTarget.toInt()}/${sch.rearPsiTarget?.toInt()}" else ""
+                Text(
+                    text = listOf(kmLabel, daysLabel).filter { it.isNotBlank() }.joinToString(" • ") + psiLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                LinearProgressIndicator(
+                    progress = { forecast.urgencyScore.toFloat().coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth().height(if (windowSpec.isAutomotiveSizing) 8.dp else 4.dp),
+                )
+            }
+        }
+    }
+
+    if (windowSpec.isTwoPane) {
+        Row(
+            modifier = Modifier.fillMaxSize().padding(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            LazyColumn(
+                modifier = Modifier.weight(1.15f).fillMaxHeight(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                item { CategoryChipsRow() }
+                items(filtered, key = { it.schedule.id }) { forecast ->
+                    ScheduleForecastCard(forecast = forecast)
+                }
+            }
+            LazyColumn(
+                modifier = Modifier.weight(0.85f).fillMaxHeight(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                item {
+                    Button(
+                        onClick = { showTollModal = true },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = windowSpec.minTouchHeightDp.dp),
+                    ) {
+                        Text("+ ทางด่วน / ล้างรถ / ค่าปรับ / ที่จอด", fontWeight = FontWeight.Bold)
+                    }
+                }
+                item {
                     Text(
-                        text = listOf(kmLabel, daysLabel).filter { it.isNotBlank() }.joinToString(" • ") + psiLabel,
-                        style = MaterialTheme.typography.labelMedium,
+                        text = "Recent Maintenance & Tolls (${state.maintenanceLogs.size + state.tollsOther.size})",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
                     )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    LinearProgressIndicator(
-                        progress = { forecast.urgencyScore.toFloat().coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                }
+                items(state.maintenanceLogs.take(10)) { log ->
+                    MaintenanceHistoryCard(log = log)
+                }
+                items(state.tollsOther.take(10)) { toll ->
+                    TollOtherHistoryCard(toll = toll)
                 }
             }
         }
-
-        item {
-            Text("Recent Maintenance & Tolls (${state.maintenanceLogs.size + state.tollsOther.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-        }
-
-        items(state.maintenanceLogs.take(10)) { log ->
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(10.dp)) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("${log.date} • ${log.title}", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                        Text("฿${formatCurrencyComma(log.totalCost)}", fontWeight = FontWeight.Bold)
+    } else {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            item { CategoryChipsRow() }
+            item {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { showTollModal = true },
+                        modifier = Modifier.weight(1f).heightIn(min = windowSpec.minTouchHeightDp.dp),
+                    ) {
+                        Text("+ Toll / Wash / Fine")
                     }
-                    Text(
-                        text = "Parts: ฿${formatCurrencyComma(log.partsCost)}${if (log.partsPreBought) " (Pre-bought)" else ""} • Labor: ฿${formatCurrencyComma(log.laborCost)} • ODO ${log.odometerKm}",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
                 }
+            }
+            items(filtered, key = { it.schedule.id }) { forecast ->
+                ScheduleForecastCard(forecast = forecast)
+            }
+            item {
+                Text("Recent Maintenance & Tolls (${state.maintenanceLogs.size + state.tollsOther.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            }
+            items(state.maintenanceLogs.take(10)) { log ->
+                MaintenanceHistoryCard(log = log)
             }
         }
     }
@@ -253,6 +303,39 @@ fun MaintenanceScreen(
                 TextButton(onClick = { deletingForecast = null }) { Text("ยกเลิก") }
             },
         )
+    }
+}
+
+@Composable
+private fun MaintenanceHistoryCard(log: com.carhub.app.data.local.MaintenanceLogEntity) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(10.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("${log.date} • ${log.title}", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                Text("฿${formatCurrencyComma(log.totalCost)}", fontWeight = FontWeight.Bold)
+            }
+            Text(
+                text = "Parts: ฿${formatCurrencyComma(log.partsCost)}${if (log.partsPreBought) " (Pre-bought)" else ""} • Labor: ฿${formatCurrencyComma(log.laborCost)} • ODO ${log.odometerKm}",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+    }
+}
+
+@Composable
+private fun TollOtherHistoryCard(toll: com.carhub.app.data.local.TollsOtherEntity) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("${toll.date} • ${toll.title}", fontWeight = FontWeight.SemiBold)
+                Text("${toll.category.name}${if (toll.note.isNotBlank()) " • ${toll.note}" else ""}", style = MaterialTheme.typography.bodySmall)
+            }
+            Text("฿${formatCurrencyComma(toll.amount)}", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+        }
     }
 }
 

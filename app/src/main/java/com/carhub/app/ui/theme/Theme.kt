@@ -66,10 +66,11 @@ private val LightColors = lightColorScheme(
 @Composable
 fun CarHubTheme(
     themeMode: String = "system",
+    preferDarkForCar: Boolean = false,
     darkTheme: Boolean = when (themeMode) {
         "dark" -> true
         "light" -> false
-        else -> isSystemInDarkTheme()
+        else -> if (preferDarkForCar) true else isSystemInDarkTheme()
     },
     content: @Composable () -> Unit,
 ) {

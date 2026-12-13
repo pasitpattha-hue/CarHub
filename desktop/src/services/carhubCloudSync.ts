@@ -397,13 +397,17 @@ export function mergeRemoteSheetsIntoYearData(
       const start = m.startedat || m.starttime || '';
       const trigRaw = (m.triggersource || 'manual').toLowerCase();
       const triggerSource: TripLog['triggerSource'] =
-        trigRaw === 'bt_stereo' || trigRaw === 'android_auto'
+        trigRaw === 'bt_stereo'
           ? 'bt_stereo'
-          : trigRaw === 'obd' || trigRaw === 'obd_auto'
-            ? 'obd'
-            : trigRaw.includes('unlogged')
-              ? 'unlogged_gap'
-              : 'manual';
+          : trigRaw === 'android_auto'
+            ? 'android_auto'
+            : trigRaw === 'head_unit'
+              ? 'head_unit'
+              : trigRaw === 'obd' || trigRaw === 'obd_auto'
+                ? 'obd'
+                : trigRaw.includes('unlogged')
+                  ? 'unlogged_gap'
+                  : 'manual';
       return {
         tripId,
         vehicleId: m.vehicleid || '',

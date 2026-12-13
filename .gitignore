@@ -2,7 +2,7 @@
 .gradle/
 .kotlin/
 .build-outputs/
-build/
+/build/
 app/build/
 
 # Local configuration & secrets (never commit live API keys or Spreadsheet IDs)

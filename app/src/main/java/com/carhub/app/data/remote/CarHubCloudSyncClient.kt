@@ -209,6 +209,7 @@ object CarHubCloudSyncClient {
                     TriggerSource.BT_STEREO -> "bt_stereo"
                     TriggerSource.OBD_AUTO -> "obd"
                     TriggerSource.ANDROID_AUTO -> "android_auto"
+                    TriggerSource.HEAD_UNIT -> "head_unit"
                     TriggerSource.MANUAL -> "manual"
                     TriggerSource.UNLOGGED_BUCKET -> "unlogged_gap"
                 }
@@ -804,6 +805,7 @@ object CarHubCloudSyncClient {
                 "bt_stereo" -> TriggerSource.BT_STEREO
                 "obd", "obd_auto" -> TriggerSource.OBD_AUTO
                 "android_auto" -> TriggerSource.ANDROID_AUTO
+                "head_unit" -> TriggerSource.HEAD_UNIT
                 "unlogged_gap", "unlogged_bucket" -> TriggerSource.UNLOGGED_BUCKET
                 else -> TriggerSource.MANUAL
             }

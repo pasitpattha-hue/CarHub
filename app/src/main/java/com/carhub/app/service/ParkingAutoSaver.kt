@@ -96,7 +96,7 @@ object ParkingAutoSaver {
         val remoteInput = RemoteInput.Builder(KEY_PILLAR_INPUT)
             .setLabel("Floor / Zone / Pillar (e.g. B2 D04)")
             .build()
-        val pillarIntent = Intent(context, BluetoothCarReceiver::class.java).apply {
+        val pillarIntent = Intent(context, CarHubNotificationActionReceiver::class.java).apply {
             action = ACTION_UPDATE_PILLAR
             putExtra(EXTRA_PARKING_ID, log.id)
         }
@@ -121,7 +121,7 @@ object ParkingAutoSaver {
         )
 
         // 3. Start Parking Timer action (2 hours default)
-        val timerIntent = Intent(context, BluetoothCarReceiver::class.java).apply {
+        val timerIntent = Intent(context, CarHubNotificationActionReceiver::class.java).apply {
             action = ACTION_START_TIMER
             putExtra(EXTRA_PARKING_ID, log.id)
         }

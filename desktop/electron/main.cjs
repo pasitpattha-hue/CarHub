@@ -41,7 +41,11 @@ function getAssetPath(...segments) {
 }
 
 function getIconPath(ext = 'ico') {
-  return getAssetPath('build', `icon.${ext}`);
+  const buildPath = getAssetPath('build', `icon.${ext}`);
+  if (fs.existsSync(buildPath)) return buildPath;
+  const publicPath = getAssetPath('public', `icon.${ext}`);
+  if (fs.existsSync(publicPath)) return publicPath;
+  return getAssetPath('public', 'icon.ico');
 }
 
 function loadLocalRuntimeConfig() {

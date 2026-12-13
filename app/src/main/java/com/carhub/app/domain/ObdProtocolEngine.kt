@@ -1,8 +1,23 @@
 package com.carhub.app.domain
 
+import android.Manifest
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothSocket
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.content.ContextCompat
 import com.carhub.app.data.model.ObdAlertSeverity
 import com.carhub.app.data.model.ObdConnectionType
 import com.carhub.app.data.model.roundMoney
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.util.UUID
 
 data class ObdConnectionProfile(
@@ -60,6 +75,70 @@ object ObdProtocolEngine {
     const val BLE_OBD_SERVICE_UUID = "0000FFF0-0000-1000-8000-00805F9B34FB"
     const val DEFAULT_WIFI_HOST = "192.168.0.10"
     const val DEFAULT_WIFI_PORT = 35000
+
+    fun parseWifiHostPort(
+        rawAddress: String,
+        defaultPort: Int = DEFAULT_WIFI_PORT,
+    ): Pair<String, Int> {
+        val trimmed = rawAddress.trim()
+        if (trimmed.isBlank()) return DEFAULT_WIFI_HOST to defaultPort
+        val colonIdx = trimmed.lastIndexOf(':')
+        return if (colonIdx > 0 && colonIdx < trimmed.lastIndex) {
+            val host = trimmed.substring(0, colonIdx).trim().ifBlank { DEFAULT_WIFI_HOST }
+            val port = trimmed.substring(colonIdx + 1).trim().toIntOrNull()?.takeIf { it in 1..65535 } ?: defaultPort
+            host to port
+        } else {
+            trimmed to defaultPort
+        }
+    }
+
+    fun createTransport(
+        context: Context,
+        profile: ObdConnectionProfile,
+    ): ObdAdapterTransport = when (profile.type) {
+        ObdConnectionType.BLUETOOTH_SPP -> BluetoothSppObdAdapter(context, profile)
+        ObdConnectionType.WIFI_TCP -> WifiTcpObdAdapter(profile)
+        ObdConnectionType.MOCK -> MockObdAdapter(profile = profile)
+        ObdConnectionType.BLE_GATT -> DisconnectedObdAdapter(profile)
+    }
+
+    internal fun readUntilPrompt(input: InputStream, timeoutMs: Long = 2500L): String {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(256)
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            val avail = runCatching { input.available() }.getOrDefault(0)
+            if (avail > 0) {
+                val read = input.read(buf, 0, minOf(avail, buf.size))
+                if (read <= 0) break
+                out.write(buf, 0, read)
+                if (out.toString(Charsets.ISO_8859_1.name()).contains('>')) {
+                    break
+                }
+            } else {
+                try {
+                    val b = input.read()
+                    if (b == -1) break
+                    out.write(b)
+                    if (b == '>'.code) break
+                } catch (_: java.net.SocketTimeoutException) {
+                    if (out.size() > 0) break
+                } catch (_: IOException) {
+                    break
+                }
+            }
+        }
+        return out.toString(Charsets.ISO_8859_1.name())
+    }
+
+    internal fun initializeElm327(sendFn: (String) -> String): Boolean {
+        val atz = sendFn("ATZ")
+        sendFn("ATE0")
+        sendFn("ATL0")
+        sendFn("ATS0")
+        val sp = sendFn("ATSP0")
+        return atz.isNotBlank() || sp.isNotBlank()
+    }
 
     val BITMASK_BASES = listOf("0100" to 0x01, "0120" to 0x21, "0140" to 0x41, "0160" to 0x61, "0180" to 0x81, "01A0" to 0xA1)
 
@@ -187,7 +266,7 @@ object ObdProtocolEngine {
         batteryVoltage: Double,
     ): List<ObdHealthAlert> {
         val alerts = mutableListOf<ObdHealthAlert>()
-        if (coolantTempC >= 115.0) {
+        if (coolantTempC >= 112.0) {
             alerts.add(ObdHealthAlert("COOLANT_CRITICAL", ObdAlertSeverity.CRITICAL, "Engine coolant critical overheat: ${coolantTempC}°C"))
         } else if (coolantTempC >= 105.0) {
             alerts.add(ObdHealthAlert("COOLANT_HIGH", ObdAlertSeverity.WARNING, "Engine coolant running hot: ${coolantTempC}°C"))
@@ -422,4 +501,149 @@ class MockObdAdapter(
             else -> "NO DATA\r>"
         }
     }
+}
+
+class BluetoothSppObdAdapter(
+    private val context: Context,
+    override val profile: ObdConnectionProfile,
+) : ObdAdapterTransport {
+
+    private var socket: BluetoothSocket? = null
+    private var inputStream: InputStream? = null
+    private var outputStream: OutputStream? = null
+    private var connected: Boolean = false
+
+    @SuppressLint("MissingPermission")
+    override fun connect(): Boolean {
+        if (connected && socket?.isConnected == true) return true
+        disconnect()
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val hasBtConnect = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.BLUETOOTH_CONNECT,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!hasBtConnect) return false
+        }
+
+        val address = profile.address.trim().uppercase()
+        if (!BluetoothAdapter.checkBluetoothAddress(address)) return false
+
+        val btManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+        val adapter = btManager?.adapter ?: return false
+        if (!adapter.isEnabled) return false
+
+        return runCatching {
+            val device = adapter.getRemoteDevice(address)
+            runCatching { adapter.cancelDiscovery() }
+            val uuid = UUID.fromString(profile.sppUuid)
+            val rfcomm = try {
+                device.createRfcommSocketToServiceRecord(uuid).apply { connect() }
+            } catch (_: IOException) {
+                device.createInsecureRfcommSocketToServiceRecord(uuid).apply { connect() }
+            }
+            socket = rfcomm
+            inputStream = rfcomm.inputStream
+            outputStream = rfcomm.outputStream
+            connected = true
+            if (!ObdProtocolEngine.initializeElm327(::sendCommand)) {
+                disconnect()
+                return false
+            }
+            true
+        }.getOrElse {
+            disconnect()
+            false
+        }
+    }
+
+    override fun sendCommand(command: String): String {
+        val out = outputStream ?: return ""
+        val inp = inputStream ?: return ""
+        if (!connected) return ""
+        return try {
+            out.write("${command.trim()}\r".toByteArray(Charsets.US_ASCII))
+            out.flush()
+            ObdProtocolEngine.readUntilPrompt(inp, timeoutMs = 2500L)
+        } catch (_: IOException) {
+            disconnect()
+            ""
+        }
+    }
+
+    override fun disconnect() {
+        connected = false
+        runCatching { inputStream?.close() }
+        runCatching { outputStream?.close() }
+        runCatching { socket?.close() }
+        inputStream = null
+        outputStream = null
+        socket = null
+    }
+}
+
+class WifiTcpObdAdapter(
+    override val profile: ObdConnectionProfile,
+) : ObdAdapterTransport {
+
+    private var socket: Socket? = null
+    private var inputStream: InputStream? = null
+    private var outputStream: OutputStream? = null
+    private var connected: Boolean = false
+
+    override fun connect(): Boolean {
+        if (connected && socket?.isConnected == true && socket?.isClosed == false) return true
+        disconnect()
+
+        val (host, port) = ObdProtocolEngine.parseWifiHostPort(profile.address, profile.tcpPort)
+        return runCatching {
+            val tcp = Socket()
+            tcp.connect(InetSocketAddress(host, port), 4000)
+            tcp.soTimeout = 3000
+            socket = tcp
+            inputStream = tcp.getInputStream()
+            outputStream = tcp.getOutputStream()
+            connected = true
+            if (!ObdProtocolEngine.initializeElm327(::sendCommand)) {
+                disconnect()
+                return false
+            }
+            true
+        }.getOrElse {
+            disconnect()
+            false
+        }
+    }
+
+    override fun sendCommand(command: String): String {
+        val out = outputStream ?: return ""
+        val inp = inputStream ?: return ""
+        if (!connected) return ""
+        return try {
+            out.write("${command.trim()}\r".toByteArray(Charsets.US_ASCII))
+            out.flush()
+            ObdProtocolEngine.readUntilPrompt(inp, timeoutMs = 2500L)
+        } catch (_: IOException) {
+            disconnect()
+            ""
+        }
+    }
+
+    override fun disconnect() {
+        connected = false
+        runCatching { inputStream?.close() }
+        runCatching { outputStream?.close() }
+        runCatching { socket?.close() }
+        inputStream = null
+        outputStream = null
+        socket = null
+    }
+}
+
+class DisconnectedObdAdapter(
+    override val profile: ObdConnectionProfile,
+) : ObdAdapterTransport {
+    override fun connect(): Boolean = false
+    override fun sendCommand(command: String): String = ""
+    override fun disconnect() = Unit
 }

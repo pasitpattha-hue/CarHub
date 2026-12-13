@@ -31,6 +31,7 @@ enum class TriggerSource {
     BT_STEREO,
     ANDROID_AUTO,
     OBD_AUTO,
+    HEAD_UNIT,
     MANUAL,
     UNLOGGED_BUCKET,
 }

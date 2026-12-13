@@ -6,8 +6,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.location.Location
@@ -32,7 +34,7 @@ import com.carhub.app.data.model.TriggerSource
 import com.carhub.app.data.model.formatMoney2Dec
 import com.carhub.app.data.model.roundMoney
 import com.carhub.app.data.remote.CarHubCloudSyncClient
-import com.carhub.app.domain.MockObdAdapter
+import com.carhub.app.domain.ObdConnectionProfile
 import com.carhub.app.domain.ObdProtocolEngine
 import com.carhub.app.domain.OdoReconciliationEngine
 import com.carhub.app.domain.ParkingAndGeofenceEngine
@@ -112,10 +114,14 @@ class CarTripForegroundService : Service() {
     private var activeVehicleRatio: Double = 1.0
     private var primaryTriggerSource: TriggerSource = TriggerSource.BT_STEREO
     private var tripStartIso: String = Instant.now().toString()
+    private var tripStartEpochMs: Long = System.currentTimeMillis()
     private var lastLat: Double? = null
     private var lastLng: Double? = null
     private var hasFix = false
     private var rawGpsKm = 0.0
+    private var currentSpeedKmh = 0.0
+    private var lastCheckpointKm = 0.0
+    private var lastCheckpointTimeMs = 0L
     private var sessionBaselineOdoKm = 0.0
     private var lastSessionResetId = 0L
     private val obdSpeedSamples = mutableListOf<Pair<Long, Double>>()
@@ -125,6 +131,24 @@ class CarTripForegroundService : Service() {
     private var hasDrivenOutsideHome = false
     private var hasPromptedHomeThisTrip = false
     private var arrivedHomeFenceName: String? = null
+
+    private val accPowerReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (!isTripActive) return
+            when (intent.action) {
+                Intent.ACTION_SHUTDOWN -> {
+                    persistActiveCheckpoint(force = true)
+                    finishTripAndSaveParking(saveParking = true)
+                }
+                Intent.ACTION_SCREEN_OFF -> {
+                    persistActiveCheckpoint(force = true)
+                    if (activeTriggers == setOf(TriggerSource.HEAD_UNIT)) {
+                        finishTripAndSaveParking(saveParking = true)
+                    }
+                }
+            }
+        }
+    }
 
     private val locationCallback = object : LocationCallback() {
         override fun onLocationResult(result: LocationResult) {
@@ -141,7 +165,11 @@ class CarTripForegroundService : Service() {
             lastLat = loc.latitude
             lastLng = loc.longitude
             hasFix = true
+            if (loc.hasSpeed()) {
+                currentSpeedKmh = roundMoney((loc.speed * 3.6).coerceAtLeast(0.0))
+            }
             evaluateHomeGeofenceArrival(loc.latitude, loc.longitude)
+            persistActiveCheckpoint(force = false)
             publishLiveSnapshot()
             updateTripNotification()
         }
@@ -176,6 +204,16 @@ class CarTripForegroundService : Service() {
         super.onCreate()
         fusedLocationClient = LocationServices.getFusedLocationProviderClient(this)
         ensureChannel()
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SHUTDOWN)
+            addAction(Intent.ACTION_SCREEN_OFF)
+        }
+        ContextCompat.registerReceiver(
+            this,
+            accPowerReceiver,
+            filter,
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -264,6 +302,11 @@ class CarTripForegroundService : Service() {
                 return@launch
             }
 
+            // Recover any unfinished trip checkpoint left behind by an abrupt ACC power cut
+            if (!isTripActive) {
+                recoverAbandonedCheckpointIfAny(dao)
+            }
+
             // Fresh trip start
             isTripActive = true
             activeVehicleId = targetVehicle.id
@@ -273,7 +316,11 @@ class CarTripForegroundService : Service() {
             activeTriggers.clear()
             activeTriggers.add(incomingTrigger)
             tripStartIso = Instant.now().toString()
+            tripStartEpochMs = System.currentTimeMillis()
             rawGpsKm = 0.0
+            currentSpeedKmh = 0.0
+            lastCheckpointKm = 0.0
+            lastCheckpointTimeMs = tripStartEpochMs
             sessionBaselineOdoKm = 0.0
             lastSessionResetId = 0L
             hasFix = false
@@ -291,7 +338,7 @@ class CarTripForegroundService : Service() {
             val shouldPollObd = targetVehicle.obdConnectionType != ObdConnectionType.MOCK &&
                 targetVehicle.obdAddress.isNotBlank()
             if (shouldPollObd) {
-                startObdTelemetryLoop(targetVehicle.id)
+                startObdTelemetryLoop(targetVehicle)
             } else {
                 obdPollJob?.cancel()
             }
@@ -343,40 +390,72 @@ class CarTripForegroundService : Service() {
         }
     }
 
-    private fun startObdTelemetryLoop(vehicleId: String) {
+    private fun startObdTelemetryLoop(vehicle: VehicleEntity) {
         obdPollJob?.cancel()
         obdPollJob = scope.launch {
-            val adapter = MockObdAdapter()
-            adapter.connect()
+            val transport = ObdProtocolEngine.createTransport(
+                context = this@CarTripForegroundService,
+                profile = ObdConnectionProfile(
+                    type = vehicle.obdConnectionType,
+                    address = vehicle.obdAddress,
+                ),
+            )
             val dao = CarHubDatabase.getInstance(this@CarTripForegroundService).carHubDao()
-            while (isActive) {
-                val snap = ObdProtocolEngine.pollSnapshot(adapter)
-                val nowMs = System.currentTimeMillis()
-                obdSpeedSamples.add(nowMs to snap.speedKmh)
-                val worstAlert = snap.alerts.maxByOrNull { it.severity.ordinal }
-                dao.insertObdTelemetry(
-                    ObdTelemetryEntity(
-                        id = "obd_${UUID.randomUUID().toString().take(8)}",
-                        vehicleId = vehicleId,
-                        year = LocalDate.now().year,
-                        timestamp = Instant.now().toString(),
-                        pidMask = snap.supportedPids.take(8).joinToString(","),
-                        rpm = snap.rpm,
-                        speedKmh = snap.speedKmh,
-                        coolantTempC = snap.coolantTempC,
-                        batteryVoltage = snap.batteryVoltage,
-                        fuelLevelPercent = snap.fuelLevelPercent,
-                        fuelTicks = snap.fuelTicks,
-                        engineLoadPercent = snap.engineLoadPercent,
-                        shortTermFuelTrim = snap.shortTermFuelTrim,
-                        longTermFuelTrim = snap.longTermFuelTrim,
-                        mafGramsPerSec = snap.mafGramsPerSec,
-                        obdOdometerKm = snap.obdOdometerKm,
-                        alertMessage = worstAlert?.message,
-                        alertSeverity = worstAlert?.severity ?: ObdAlertSeverity.INFO,
+            var isConnected = false
+            try {
+                while (isActive) {
+                    if (!isConnected) {
+                        isConnected = runCatching { transport.connect() }.getOrDefault(false)
+                        if (!isConnected) {
+                            delay(15_000L)
+                            continue
+                        }
+                    }
+
+                    val snap = runCatching {
+                        ObdProtocolEngine.pollSnapshot(transport, vehicle.gaugeTotalTicks)
+                    }.getOrNull()
+
+                    if (snap == null || (snap.supportedPids.isEmpty() && snap.batteryVoltage <= 0.0 && snap.rpm <= 0.0)) {
+                        isConnected = false
+                        runCatching { transport.disconnect() }
+                        delay(15_000L)
+                        continue
+                    }
+
+                    val nowMs = System.currentTimeMillis()
+                    obdSpeedSamples.add(nowMs to snap.speedKmh)
+                    if (snap.speedKmh > 0.0) {
+                        currentSpeedKmh = roundMoney(snap.speedKmh)
+                        publishLiveSnapshot()
+                    }
+                    val worstAlert = snap.alerts.maxByOrNull { it.severity.ordinal }
+                    dao.insertObdTelemetry(
+                        ObdTelemetryEntity(
+                            id = "obd_${UUID.randomUUID().toString().take(8)}",
+                            vehicleId = vehicle.id,
+                            year = LocalDate.now().year,
+                            timestamp = Instant.now().toString(),
+                            pidMask = snap.supportedPids.take(8).joinToString(","),
+                            rpm = snap.rpm,
+                            speedKmh = snap.speedKmh,
+                            coolantTempC = snap.coolantTempC,
+                            batteryVoltage = snap.batteryVoltage,
+                            fuelLevelPercent = snap.fuelLevelPercent,
+                            fuelTicks = snap.fuelTicks,
+                            engineLoadPercent = snap.engineLoadPercent,
+                            shortTermFuelTrim = snap.shortTermFuelTrim,
+                            longTermFuelTrim = snap.longTermFuelTrim,
+                            mafGramsPerSec = snap.mafGramsPerSec,
+                            obdOdometerKm = snap.obdOdometerKm,
+                            alertMessage = worstAlert?.message,
+                            alertSeverity = worstAlert?.severity ?: ObdAlertSeverity.INFO,
+                        )
                     )
-                )
-                delay(15_000L)
+                    delay(15_000L)
+                }
+            } finally {
+                runCatching { transport.disconnect() }
             }
         }
     }
@@ -468,8 +547,10 @@ class CarTripForegroundService : Service() {
                 CarHubCloudSyncClient.autoPushIfConfigured(this@CarTripForegroundService, dao, vehicle.year)
             }
 
+            CarHubAutomationPrefs.setActiveTripCheckpoint(this@CarTripForegroundService, null)
             isTripActive = false
             activeTriggers.clear()
+            currentSpeedKmh = 0.0
             sessionBaselineOdoKm = 0.0
             lastSessionResetId = 0L
             LiveDriveBus.activeDrive.value = ActiveDriveSnapshot()
@@ -528,10 +609,79 @@ class CarTripForegroundService : Service() {
         if (!isTripActive || !live.isRecording) return
         if (live.sessionResetId <= lastSessionResetId) return
         rawGpsKm = 0.0
+        lastCheckpointKm = 0.0
         obdSpeedSamples.clear()
         tripStartIso = live.startedAtIso.ifBlank { Instant.now().toString() }
+        tripStartEpochMs = live.startedAtEpochMs.takeIf { it > 0L } ?: System.currentTimeMillis()
         sessionBaselineOdoKm = live.baselineOdoKm
         lastSessionResetId = live.sessionResetId
+        persistActiveCheckpoint(force = true)
+    }
+
+    private fun persistActiveCheckpoint(force: Boolean) {
+        if (!isTripActive || activeVehicleId.isBlank()) return
+        val nowMs = System.currentTimeMillis()
+        if (!force && (rawGpsKm - lastCheckpointKm) < 0.05 && (nowMs - lastCheckpointTimeMs) < 20_000L) {
+            return
+        }
+        lastCheckpointKm = rawGpsKm
+        lastCheckpointTimeMs = nowMs
+        CarHubAutomationPrefs.setActiveTripCheckpoint(
+            this,
+            ActiveTripCheckpoint(
+                vehicleId = activeVehicleId,
+                vehicleName = activeVehicleName,
+                tripStartIso = tripStartIso,
+                startedAtEpochMs = tripStartEpochMs,
+                rawGpsKm = roundMoney(rawGpsKm),
+                odoScaleRatio = activeVehicleRatio,
+                baselineOdoKm = sessionBaselineOdoKm,
+                lastLat = lastLat,
+                lastLng = lastLng,
+                triggerSource = primaryTriggerSource,
+                updatedAtMs = nowMs,
+            ),
+        )
+    }
+
+    private suspend fun recoverAbandonedCheckpointIfAny(dao: CarHubDao) {
+        val cp = CarHubAutomationPrefs.getActiveTripCheckpoint(this) ?: return
+        CarHubAutomationPrefs.setActiveTripCheckpoint(this, null)
+        if (cp.rawGpsKm <= 0.05) return
+
+        val vehicle = dao.getVehicleById(cp.vehicleId) ?: return
+        val ratio = vehicle.odoScaleRatio.takeIf { it > 0.0 } ?: cp.odoScaleRatio
+        val effectiveKm = OdoReconciliationEngine.estimateAdjustedDistanceKm(
+            rawGpsKm = cp.rawGpsKm,
+            obdDistanceKm = 0.0,
+            odoScaleRatio = ratio,
+        )
+        if (effectiveKm <= 0.05) return
+
+        val nowIso = Instant.now().toString()
+        val endIso = if (cp.updatedAtMs > 0L) Instant.ofEpochMilli(cp.updatedAtMs).toString() else nowIso
+        val startOdo = if (cp.baselineOdoKm > 0.0) cp.baselineOdoKm else vehicle.currentOdoKm
+        val endOdo = roundMoney(startOdo + effectiveKm)
+        dao.upsertTrip(
+            TripLogEntity(
+                id = "trip_rec_${UUID.randomUUID().toString().take(8)}",
+                vehicleId = vehicle.id,
+                year = vehicle.year,
+                startTime = cp.tripStartIso.ifBlank { nowIso },
+                endTime = endIso,
+                rawGpsKm = roundMoney(cp.rawGpsKm),
+                obdDistanceKm = 0.0,
+                adjustedOdoKm = effectiveKm,
+                scaleFactor = ratio,
+                checkpointStart = startOdo,
+                checkpointEnd = endOdo,
+                triggerSource = cp.triggerSource,
+                isReconciled = false,
+                note = "Recovered after power cut (ACC OFF) • Ratio ×${"%.4f".format(ratio)}",
+                updatedAt = nowIso,
+            )
+        )
+        dao.upsertVehicle(vehicle.copy(currentOdoKm = endOdo, updatedAt = nowIso))
     }
 
     private fun publishLiveSnapshot() {
@@ -548,7 +698,9 @@ class CarTripForegroundService : Service() {
             rawGpsKm = roundMoney(rawGpsKm),
             estimatedOdoKmDelta = estDelta,
             odoScaleRatio = activeVehicleRatio,
+            liveSpeedKmh = currentSpeedKmh,
             startedAtIso = tripStartIso,
+            startedAtEpochMs = tripStartEpochMs,
             lastLat = lastLat,
             lastLng = lastLng,
             arrivedHomeGeofenceName = arrivedHomeFenceName,
@@ -561,6 +713,7 @@ class CarTripForegroundService : Service() {
         TriggerSource.ANDROID_AUTO -> "Android Auto"
         TriggerSource.BT_STEREO -> "Bluetooth"
         TriggerSource.OBD_AUTO -> "OBD"
+        TriggerSource.HEAD_UNIT -> "จอแอนดรอยด์รถ"
         TriggerSource.MANUAL -> "Manual"
         TriggerSource.UNLOGGED_BUCKET -> "Unlogged"
     }
@@ -631,10 +784,12 @@ class CarTripForegroundService : Service() {
     }
 
     override fun onDestroy() {
+        runCatching { unregisterReceiver(accPowerReceiver) }
         obdPollJob?.cancel()
         runCatching { fusedLocationClient.removeLocationUpdates(locationCallback) }
         isTripActive = false
         activeTriggers.clear()
+        currentSpeedKmh = 0.0
         sessionBaselineOdoKm = 0.0
         lastSessionResetId = 0L
         LiveDriveBus.activeDrive.value = ActiveDriveSnapshot()

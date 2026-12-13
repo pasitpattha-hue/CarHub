@@ -17,9 +17,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -37,6 +39,7 @@ import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Monitor
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.Star
@@ -77,7 +80,11 @@ import com.carhub.app.data.model.ObdConnectionType
 import com.carhub.app.data.model.VehicleFuelMode
 import com.carhub.app.data.model.roundMoney
 import com.carhub.app.data.remote.CarHubAppsScriptTemplate
+import com.carhub.app.data.remote.CarHubGeminiService
 import com.carhub.app.service.AndroidAutoStatus
+import com.carhub.app.service.HeadUnitDisplayMode
+import com.carhub.app.service.HeadUnitRailSide
+import com.carhub.app.ui.adaptive.CarHubWindowSpec
 import com.carhub.app.ui.components.BluetoothDevicePickerDialog
 import com.carhub.app.ui.components.BluetoothPickerMode
 import com.carhub.app.ui.components.GeofenceMapPickerDialog
@@ -87,6 +94,7 @@ import java.util.Locale
 @Composable
 fun SettingsScreen(
     state: CarHubUiState,
+    windowSpec: CarHubWindowSpec,
     onSelectYear: (Int) -> Unit,
     onRolloverYear: (Int) -> Unit,
     onSetAutoTripOnBluetooth: (Boolean) -> Unit,
@@ -108,11 +116,17 @@ fun SettingsScreen(
     onApplyFuelioImport: () -> Unit,
     onCancelFuelioImport: () -> Unit,
     onExportDriveSyncJson: () -> Unit,
+    onSetHeadUnitDisplayMode: (HeadUnitDisplayMode) -> Unit,
+    onSetHeadUnitRailSide: (HeadUnitRailSide) -> Unit,
+    onSetAvoidRightEdgeOverlays: (Boolean) -> Unit,
+    onSetKeepScreenOnInCar: (Boolean) -> Unit,
+    onSetAutoTripOnHeadUnitBoot: (Boolean) -> Unit,
 ) {
     val context = LocalContext.current
     var sheetIdDraft by remember(state.cloudSpreadsheetId) { mutableStateOf(state.cloudSpreadsheetId) }
     var gasUrlDraft by remember(state.cloudGasUrl) { mutableStateOf(state.cloudGasUrl) }
     var autoSyncDraft by remember(state.autoCloudSyncEnabled) { mutableStateOf(state.autoCloudSyncEnabled) }
+    var geminiKeyDraft by remember { mutableStateOf(CarHubGeminiService.getConfiguredApiKey(context)) }
     var permissionRefreshNonce by remember { mutableIntStateOf(0) }
 
     val missingPermissionsLauncher = rememberLauncherForActivityResult(
@@ -161,10 +175,392 @@ fun SettingsScreen(
         }
     }
 
+    @Composable
+    fun HeadUnitSettingsCard() {
+        Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Monitor, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "โหมดจอแอนดรอยด์ในรถ (In-Car Head Unit • 2000×1200)",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                Text(
+                    text = "ความละเอียดหน้าจอปัจจุบัน: ${windowSpec.widthDp}×${windowSpec.heightDp} dp (${windowSpec.layoutClass.name})",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+
+                Text("รูปแบบการแสดงผล (Display Mode)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    listOf(
+                        HeadUnitDisplayMode.AUTO to "อัตโนมัติ (Auto)",
+                        HeadUnitDisplayMode.HEAD_UNIT to "จอรถ (2000×1200)",
+                        HeadUnitDisplayMode.PHONE to "มือถือ (Phone)",
+                    ).forEach { (mode, label) ->
+                        FilterChip(
+                            selected = state.headUnitDisplayMode == mode,
+                            onClick = { onSetHeadUnitDisplayMode(mode) },
+                            label = { Text(label, fontWeight = FontWeight.SemiBold) },
+                        )
+                    }
+                }
+
+                Text("ตำแหน่งแถบเมนูจอรถ (Navigation Rail)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(
+                        selected = state.headUnitRailSide == HeadUnitRailSide.RIGHT,
+                        onClick = { onSetHeadUnitRailSide(HeadUnitRailSide.RIGHT) },
+                        label = { Text("ขวา (ใกล้คนขับ RHD • แนะนำ)") },
+                    )
+                    FilterChip(
+                        selected = state.headUnitRailSide == HeadUnitRailSide.LEFT,
+                        onClick = { onSetHeadUnitRailSide(HeadUnitRailSide.LEFT) },
+                        label = { Text("ซ้าย (ฝั่งผู้โดยสาร)") },
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "เว้นระยะขอบขวา 28dp หลบปุ่มลอย 360° / แถบลัดจอรถ",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                    )
+                    Switch(checked = state.avoidRightEdgeOverlays, onCheckedChange = onSetAvoidRightEdgeOverlays)
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "เปิดหน้าจอค้างไว้ตลอดเมื่อใช้งานในรถ (Keep Screen On)",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                    )
+                    Switch(checked = state.keepScreenOnInCar, onCheckedChange = onSetKeepScreenOnInCar)
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "เริ่มจับทริป GPS อัตโนมัติเมื่อเปิดจอรถ / สตาร์ทเครื่อง (ACC ON + เซฟระยะกันไฟดับ)",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                    )
+                    Switch(checked = state.autoTripOnHeadUnitBoot, onCheckedChange = onSetAutoTripOnHeadUnitBoot)
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedTextField(
+                        value = geminiKeyDraft,
+                        onValueChange = { geminiKeyDraft = it },
+                        label = { Text("Gemini API Key (สำหรับวิเคราะห์ OBD บนจอรถ)") },
+                        placeholder = { Text("AIza...") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Button(
+                        onClick = {
+                            CarHubGeminiService.setRuntimeApiKey(context, geminiKeyDraft)
+                            Toast.makeText(context, "บันทึก Gemini API Key แล้ว", Toast.LENGTH_SHORT).show()
+                        },
+                        modifier = Modifier.heightIn(min = 52.dp),
+                    ) {
+                        Text("บันทึก")
+                    }
+                }
+            }
+        }
+    }
+
+    if (windowSpec.isTwoPane) {
+        Row(
+            modifier = Modifier.fillMaxSize().padding(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            LazyColumn(
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                item { HeadUnitSettingsCard() }
+                if (state.hasDemoData) {
+                    item {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = "กำลังมีข้อมูลตัวอย่าง (Demo Data)",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                )
+                                Text(
+                                    text = "ลบข้อมูล Demo ทั้งหมด (รถ, พื้นที่, เอกสาร, ประวัติ) เพื่อเริ่มใช้งานจริง",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                )
+                                Button(
+                                    onClick = { showClearDemoConfirm = true },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.error,
+                                        contentColor = MaterialTheme.colorScheme.onError,
+                                    ),
+                                ) {
+                                    Icon(Icons.Default.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("ลบ Demo ทั้งหมด")
+                                }
+                            }
+                        }
+                    }
+                }
+                item {
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.CloudSync, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("ซิงค์ Google Sheets & Money Expense Hub", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            }
+                            Text(
+                                text = if (state.lastCloudSyncTime.isNotBlank()) {
+                                    "ซิงค์ล่าสุด: ${state.lastCloudSyncTime} (${state.activeYear}_CarHub 12 แท็บ)"
+                                } else {
+                                    "ซิงค์ข้อมูล 2 ทาง มือถือ <-> จอรถ <-> คอมพิวเตอร์"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (state.lastCloudSyncTime.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            OutlinedTextField(
+                                value = gasUrlDraft,
+                                onValueChange = { gasUrlDraft = it },
+                                label = { Text("Apps Script Web App URL (ซิงค์ 2 ทาง Push & Pull)") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            OutlinedTextField(
+                                value = sheetIdDraft,
+                                onValueChange = { sheetIdDraft = it },
+                                label = { Text("Google Spreadsheet ID หรือ URL") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("ซิงค์ขึ้น Google Sheets อัตโนมัติเมื่อบันทึกข้อมูล", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                                Switch(
+                                    checked = autoSyncDraft,
+                                    onCheckedChange = {
+                                        autoSyncDraft = it
+                                        onSaveCloudSyncSettings(sheetIdDraft, gasUrlDraft, it)
+                                    },
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                Button(
+                                    enabled = !state.isCloudSyncing,
+                                    onClick = { onSaveCloudSyncSettings(sheetIdDraft, gasUrlDraft, autoSyncDraft) },
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                ) {
+                                    Text(if (state.isCloudSyncing) "กำลังซิงค์..." else "บันทึก & ซิงค์ทันที")
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                        cm?.setPrimaryClip(ClipData.newPlainText("CarHub Apps Script", CarHubAppsScriptTemplate.getCode()))
+                                        Toast.makeText(context, "คัดลอกโค้ด Apps Script แล้ว", Toast.LENGTH_LONG).show()
+                                    },
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                ) {
+                                    Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("คัดลอกสคริปต์")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            LazyColumn(
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                item {
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Bluetooth, Android Auto & เขตบ้าน", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("เชื่อม Bluetooth รถเสร็จให้เริ่มจับระยะ GPS ทันที", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                                Switch(checked = state.autoTripOnBluetooth, onCheckedChange = onSetAutoTripOnBluetooth)
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("เริ่มบันทึกทริปอัตโนมัติเมื่อต่อ Android Auto", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                                Switch(checked = state.autoTripOnAndroidAuto, onCheckedChange = onSetAutoTripOnAndroidAuto)
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("บันทึกที่จอดอัตโนมัติเมื่อถอด Bluetooth / AA", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                                Switch(checked = state.autoParkingOnAndroidAuto, onCheckedChange = onSetAutoParkingOnAndroidAuto)
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("เข้าเขตบ้าน (HOME) ให้เตือนใส่เลขไมล์ ODO", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                                Switch(checked = state.homeOdoPromptEnabled, onCheckedChange = onSetHomeOdoPromptEnabled)
+                            }
+                            FilledTonalButton(
+                                onClick = onTriggerHomeOdoPrompt,
+                                enabled = state.activeVehicle != null,
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                            ) {
+                                Text("กรอกเลขไมล์ ODO ถึงบ้านตอนนี้ (×${"%.4f".format(state.activeVehicle?.odoScaleRatio ?: 1.0)})")
+                            }
+                        }
+                    }
+                }
+                item {
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Year Switcher & Fuelio CSV Importer", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                state.availableYears.forEach { yr ->
+                                    FilterChip(
+                                        selected = state.activeYear == yr,
+                                        onClick = { onSelectYear(yr) },
+                                        label = { Text("${yr}_CarHub") },
+                                    )
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(onClick = { csvPickerLauncher.launch(arrayOf("text/*", "application/csv", "*/*")) }, modifier = Modifier.weight(1f)) {
+                                    Text("Pick Fuelio CSV")
+                                }
+                                OutlinedButton(onClick = onExportDriveSyncJson, modifier = Modifier.weight(1f)) {
+                                    Text("Export 12-Tab JSON")
+                                }
+                            }
+                            Button(onClick = { onRolloverYear(state.activeYear + 1) }, modifier = Modifier.fillMaxWidth()) {
+                                Text("1-Click Rollover -> ${state.activeYear + 1}_CarHub")
+                            }
+                        }
+                    }
+                }
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Vehicles & BT/OBD Binding (${state.vehicles.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        TextButton(onClick = { editingVehicle = null; showVehicleDialog = true }) { Text("+ Vehicle") }
+                    }
+                }
+                items(state.vehicles, key = { it.id }) { v ->
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Row(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("${v.name} (${v.plateNumber.ifBlank { "-" }})", fontWeight = FontWeight.Bold)
+                                Text("${v.makeModel.ifBlank { "-" }} • ${v.fuelMode.name} • ODO ${roundMoney(v.currentOdoKm)} km", style = MaterialTheme.typography.bodySmall)
+                                Text("OBD: ${v.obdConnectionType.name} ${v.obdAddress}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            if (state.vehicles.size > 1) {
+                                IconButton(onClick = { onSetPrimaryVehicle(v.id) }) {
+                                    Icon(
+                                        imageVector = if (v.isPrimary) Icons.Default.Star else Icons.Outlined.StarBorder,
+                                        contentDescription = "ตั้งเป็นรถหลัก",
+                                        tint = if (v.isPrimary) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            IconButton(onClick = { editingVehicle = v; showVehicleDialog = true }) {
+                                Icon(Icons.Default.Edit, contentDescription = "แก้ไขรถ")
+                            }
+                            IconButton(onClick = { deletingVehicle = v }) {
+                                Icon(Icons.Default.Delete, contentDescription = "ลบรถ", tint = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    }
+                }
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Home / Work Geofences (${state.geofences.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        TextButton(onClick = { editingGeofence = null; showGeofenceDialog = true }) { Text("+ Geofence") }
+                    }
+                }
+                items(state.geofences, key = { it.id }) { g ->
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Row(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("${g.name} [${g.labelType.name}]", fontWeight = FontWeight.Bold)
+                                Text("รัศมี ${g.radiusMeters.toInt()}m • (${String.format(Locale.US, "%.4f, %.4f", g.lat, g.lng)})", style = MaterialTheme.typography.bodySmall)
+                            }
+                            IconButton(onClick = { editingGeofence = g; showGeofenceDialog = true }) {
+                                Icon(Icons.Default.Edit, contentDescription = "แก้ไข Geofence")
+                            }
+                            IconButton(onClick = { deletingGeofence = g }) {
+                                Icon(Icons.Default.Delete, contentDescription = "ลบ Geofence", tint = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    } else {
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        item { HeadUnitSettingsCard() }
         if (state.hasDemoData) {
             item {
                 Card(
@@ -773,6 +1169,7 @@ fun SettingsScreen(
                 }
             }
         }
+    }
     }
 
     state.pendingFuelioImport?.let { preview ->

@@ -106,7 +106,7 @@ object HomeArrivalOdoPrompter {
         val remoteInput = RemoteInput.Builder(KEY_HOME_ODO_INPUT)
             .setLabel("เลขไมล์หน้าปัดตอนนี้ (คาดการณ์ ${formatMoney2Dec(prompt.estimatedOdoKm)} km)")
             .build()
-        val submitIntent = Intent(context, BluetoothCarReceiver::class.java).apply {
+        val submitIntent = Intent(context, CarHubNotificationActionReceiver::class.java).apply {
             action = ACTION_SUBMIT_HOME_ODO
             putExtra(EXTRA_VEHICLE_ID, prompt.vehicleId)
         }

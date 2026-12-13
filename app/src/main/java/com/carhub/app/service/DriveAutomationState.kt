@@ -11,6 +11,27 @@ enum class AndroidAutoStatus {
     NATIVE,
 }
 
+enum class HeadUnitDisplayMode(val prefValue: String) {
+    AUTO("auto"),
+    HEAD_UNIT("head_unit"),
+    PHONE("phone");
+
+    companion object {
+        fun fromPref(raw: String?): HeadUnitDisplayMode =
+            entries.firstOrNull { it.prefValue.equals(raw, ignoreCase = true) } ?: AUTO
+    }
+}
+
+enum class HeadUnitRailSide(val prefValue: String) {
+    LEFT("left"),
+    RIGHT("right");
+
+    companion object {
+        fun fromPref(raw: String?): HeadUnitRailSide =
+            entries.firstOrNull { it.prefValue.equals(raw, ignoreCase = true) } ?: RIGHT
+    }
+}
+
 data class ActiveDriveSnapshot(
     val isRecording: Boolean = false,
     val vehicleId: String = "",
@@ -19,13 +40,69 @@ data class ActiveDriveSnapshot(
     val rawGpsKm: Double = 0.0,
     val estimatedOdoKmDelta: Double = 0.0,
     val odoScaleRatio: Double = 1.0,
+    val liveSpeedKmh: Double = 0.0,
     val startedAtIso: String = "",
+    val startedAtEpochMs: Long = 0L,
     val lastLat: Double? = null,
     val lastLng: Double? = null,
     val arrivedHomeGeofenceName: String? = null,
     val baselineOdoKm: Double = 0.0,
     val sessionResetId: Long = 0L,
 )
+
+data class ActiveTripCheckpoint(
+    val vehicleId: String,
+    val vehicleName: String,
+    val tripStartIso: String,
+    val startedAtEpochMs: Long,
+    val rawGpsKm: Double,
+    val odoScaleRatio: Double,
+    val baselineOdoKm: Double,
+    val lastLat: Double?,
+    val lastLng: Double?,
+    val triggerSource: TriggerSource,
+    val updatedAtMs: Long,
+) {
+    fun toJsonString(): String = JSONObject().apply {
+        put("vehicleId", vehicleId)
+        put("vehicleName", vehicleName)
+        put("tripStartIso", tripStartIso)
+        put("startedAtEpochMs", startedAtEpochMs)
+        put("rawGpsKm", rawGpsKm)
+        put("odoScaleRatio", odoScaleRatio)
+        put("baselineOdoKm", baselineOdoKm)
+        if (lastLat != null) put("lastLat", lastLat)
+        if (lastLng != null) put("lastLng", lastLng)
+        put("triggerSource", triggerSource.name)
+        put("updatedAtMs", updatedAtMs)
+    }.toString()
+
+    companion object {
+        fun fromJsonString(raw: String?): ActiveTripCheckpoint? {
+            if (raw.isNullOrBlank()) return null
+            return runCatching {
+                val obj = JSONObject(raw)
+                val vid = obj.optString("vehicleId", "")
+                if (vid.isBlank()) return null
+                val trigName = obj.optString("triggerSource", TriggerSource.HEAD_UNIT.name)
+                val trig = runCatching { TriggerSource.valueOf(trigName) }.getOrDefault(TriggerSource.HEAD_UNIT)
+                ActiveTripCheckpoint(
+                    vehicleId = vid,
+                    vehicleName = obj.optString("vehicleName", ""),
+                    tripStartIso = obj.optString("tripStartIso", ""),
+                    startedAtEpochMs = obj.optLong("startedAtEpochMs", 0L),
+                    rawGpsKm = obj.optDouble("rawGpsKm", 0.0),
+                    odoScaleRatio = obj.optDouble("odoScaleRatio", 1.0).takeIf { it > 0.0 } ?: 1.0,
+                    baselineOdoKm = obj.optDouble("baselineOdoKm", 0.0),
+                    lastLat = if (obj.has("lastLat") && !obj.isNull("lastLat")) obj.optDouble("lastLat") else null,
+                    lastLng = if (obj.has("lastLng") && !obj.isNull("lastLng")) obj.optDouble("lastLng") else null,
+                    triggerSource = trig,
+                    updatedAtMs = obj.optLong("updatedAtMs", 0L),
+                )
+            }.getOrNull()
+        }
+    }
+}
 
 data class PendingHomeOdoPrompt(
     val vehicleId: String,
@@ -90,6 +167,12 @@ object CarHubAutomationPrefs {
     const val KEY_AUTO_CLOUD_SYNC = "cloud_auto_sync_enabled"
     const val KEY_LAST_CLOUD_SYNC_TIME = "cloud_last_sync_time"
     const val KEY_THEME_MODE = "ui_theme_mode" // "system" | "light" | "dark"
+    const val KEY_HEAD_UNIT_DISPLAY_MODE = "head_unit_display_mode"
+    const val KEY_HEAD_UNIT_RAIL_SIDE = "head_unit_rail_side"
+    const val KEY_AVOID_RIGHT_EDGE_OVERLAYS = "head_unit_avoid_right_overlays"
+    const val KEY_KEEP_SCREEN_ON_IN_CAR = "head_unit_keep_screen_on"
+    const val KEY_AUTO_TRIP_ON_HEAD_UNIT_BOOT = "head_unit_auto_trip_boot"
+    const val KEY_ACTIVE_TRIP_CHECKPOINT_JSON = "active_trip_checkpoint_json"
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -175,6 +258,52 @@ object CarHubAutomationPrefs {
     fun setThemeMode(context: Context, mode: String) {
         prefs(context).edit().putString(KEY_THEME_MODE, mode).apply()
     }
+
+    fun getHeadUnitDisplayMode(context: Context): HeadUnitDisplayMode =
+        HeadUnitDisplayMode.fromPref(prefs(context).getString(KEY_HEAD_UNIT_DISPLAY_MODE, null))
+
+    fun setHeadUnitDisplayMode(context: Context, mode: HeadUnitDisplayMode) {
+        prefs(context).edit().putString(KEY_HEAD_UNIT_DISPLAY_MODE, mode.prefValue).apply()
+    }
+
+    fun getHeadUnitRailSide(context: Context): HeadUnitRailSide =
+        HeadUnitRailSide.fromPref(prefs(context).getString(KEY_HEAD_UNIT_RAIL_SIDE, null))
+
+    fun setHeadUnitRailSide(context: Context, side: HeadUnitRailSide) {
+        prefs(context).edit().putString(KEY_HEAD_UNIT_RAIL_SIDE, side.prefValue).apply()
+    }
+
+    fun isAvoidRightEdgeOverlays(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_AVOID_RIGHT_EDGE_OVERLAYS, true)
+
+    fun setAvoidRightEdgeOverlays(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_AVOID_RIGHT_EDGE_OVERLAYS, enabled).apply()
+    }
+
+    fun isKeepScreenOnInCar(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_KEEP_SCREEN_ON_IN_CAR, true)
+
+    fun setKeepScreenOnInCar(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_KEEP_SCREEN_ON_IN_CAR, enabled).apply()
+    }
+
+    fun isAutoTripOnHeadUnitBoot(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_AUTO_TRIP_ON_HEAD_UNIT_BOOT, false)
+
+    fun setAutoTripOnHeadUnitBoot(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_AUTO_TRIP_ON_HEAD_UNIT_BOOT, enabled).apply()
+    }
+
+    fun getActiveTripCheckpoint(context: Context): ActiveTripCheckpoint? =
+        ActiveTripCheckpoint.fromJsonString(prefs(context).getString(KEY_ACTIVE_TRIP_CHECKPOINT_JSON, null))
+
+    fun setActiveTripCheckpoint(context: Context, checkpoint: ActiveTripCheckpoint?) {
+        if (checkpoint == null) {
+            prefs(context).edit().remove(KEY_ACTIVE_TRIP_CHECKPOINT_JSON).apply()
+        } else {
+            prefs(context).edit().putString(KEY_ACTIVE_TRIP_CHECKPOINT_JSON, checkpoint.toJsonString()).apply()
+        }
+    }
 }
 
 object LiveDriveBus {
@@ -197,6 +326,7 @@ object LiveDriveBus {
             rawGpsKm = 0.0,
             estimatedOdoKmDelta = 0.0,
             startedAtIso = nowIso,
+            startedAtEpochMs = System.currentTimeMillis(),
             baselineOdoKm = actualOdoKm,
             sessionResetId = current.sessionResetId + 1,
         )

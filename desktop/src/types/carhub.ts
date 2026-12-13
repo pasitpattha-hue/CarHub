@@ -73,7 +73,7 @@ export interface TripLog {
   scaleFactor: number;
   checkpointStartOdo: number;
   checkpointEndOdo?: number;
-  triggerSource: 'bt_stereo' | 'obd' | 'manual' | 'unlogged_gap';
+  triggerSource: 'bt_stereo' | 'obd' | 'android_auto' | 'head_unit' | 'manual' | 'unlogged_gap';
   isReconciled: boolean;
 }
 

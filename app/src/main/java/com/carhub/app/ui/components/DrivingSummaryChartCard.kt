@@ -49,6 +49,7 @@ private enum class DrivingChartPeriod(val label: String) {
 @Composable
 fun DrivingSummaryChartCard(
     summary: DrivingSummaryStats,
+    isAutomotive: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     var selectedPeriod by remember { mutableStateOf(DrivingChartPeriod.DAILY) }
@@ -120,6 +121,7 @@ fun DrivingSummaryChartCard(
                 DrivingBarChartCanvas(
                     points = points,
                     avgReferenceKm = periodAvgKm,
+                    isAutomotive = isAutomotive,
                 )
             }
         }
@@ -157,11 +159,13 @@ private fun DrivingAvgTile(
 private fun DrivingBarChartCanvas(
     points: List<DrivingChartPoint>,
     avgReferenceKm: Double,
+    isAutomotive: Boolean = false,
 ) {
     val labelColorArgb = MaterialTheme.colorScheme.onSurface.toArgb()
     val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
     val density = LocalDensity.current
-    val textPx = with(density) { 10.sp.toPx() }
+    val textPx = with(density) { (if (isAutomotive) 12.sp else 10.sp).toPx() }
+    val chartHeightDp = if (isAutomotive) 172.dp else 148.dp
 
     val maxKm = maxOf(
         points.maxOfOrNull { it.km } ?: 0.0,
@@ -173,9 +177,9 @@ private fun DrivingBarChartCanvas(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(148.dp),
+                .height(chartHeightDp),
         ) {
-            Canvas(modifier = Modifier.fillMaxWidth().height(148.dp)) {
+            Canvas(modifier = Modifier.fillMaxWidth().height(chartHeightDp)) {
                 val topPad = textPx + 10.dp.toPx()
                 val bottomPad = 4.dp.toPx()
                 val chartHeight = (size.height - topPad - bottomPad).coerceAtLeast(10f)

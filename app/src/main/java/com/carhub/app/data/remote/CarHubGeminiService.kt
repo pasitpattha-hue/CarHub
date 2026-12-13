@@ -16,14 +16,14 @@ import java.util.concurrent.TimeUnit
 /**
  * Google AI Studio (Gemini API) integration for CarHub Android:
  * - Resolves API key from user preferences first, then local `.env`-injected BuildConfig.GEMINI_API_KEY.
- * - Uses `gemini-3.8-flash` with automatic fallback to `gemini-2.5-flash`.
+ * - Uses `gemini-2.5-flash` with automatic fallback to `gemini-2.5-flash-lite`.
  * - Analyzes OBD-II DTC fault codes, symptoms, and upcoming maintenance TCO in plain Thai.
  */
 object CarHubGeminiService {
     private const val PREFS_NAME = "carhub_gemini_prefs"
     private const val KEY_RUNTIME_API_KEY = "gemini_api_key"
-    private const val PRIMARY_MODEL = "gemini-3.8-flash"
-    private const val FALLBACK_MODEL = "gemini-2.5-flash"
+    private const val PRIMARY_MODEL = "gemini-2.5-flash"
+    private const val FALLBACK_MODEL = "gemini-2.5-flash-lite"
 
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()

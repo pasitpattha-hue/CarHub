@@ -68,7 +68,11 @@ Because CarHub is sideloaded via APK (not installed from Google Play Store), And
 3. Enable **Unknown sources** (`ไม่รู้จักแหล่งที่มา`).
 4. Connect to your car head unit; **CarHub** will appear in the Android Auto launcher with Live Trip/ODO, 1-Tap Save Parking & Navigate to Car, Maintenance/PSI alerts, Quick Fuel/Wash marker, and OBD Live Health.
 
-> **Real Car Head Unit Note (Play Store Ownership Check):** Modern Android Auto (`PlayGearheadService`) hides plain sideloaded `CarAppService` APKs on real car screens even with *Unknown sources* enabled (whereas the Desktop Head Unit simulator shows them). To show CarHub on a real car head unit, either install via **Google Play Console → Internal Testing**, or test via ADB with Play Store installer attribution (`adb install -i com.android.vending CarHub-v1.0.0-android.apk`).
+> **Real Car Head Unit Note (Play Store Ownership Check):** Modern Android Auto (`PlayGearheadService`) hides plain sideloaded `CarAppService` APKs on real car screens even with *Unknown sources* enabled (whereas the Desktop Head Unit simulator shows them). To show CarHub on a real car head unit / Xlink, either install via **Google Play Console → Internal Testing**, or run `Install-AndroidAuto-APK.bat` (builds debug APK and installs with `adb install -r -i "com.android.vending"`).
+
+### In-Car Android Head Unit (`2000×1200` Cockpit & 50/50 Split-Screen)
+- Automatically switches to a **2-Pane Landscape Cockpit** with a Vertical Navigation Rail (`56dp+` touch targets), live Speedometer/Trip Timer cluster, **In-App Touch Numpad** (no fullscreen landscape soft keyboard blocking the road), right-edge `28dp` safe margin for floating `360°`/PIP buttons, and **ACC Power-Cut Trip Checkpointing** (`BOOT_COMPLETED`, `ACTION_SHUTDOWN`, and periodic GPS trip persistence).
+- Supports 50/50 split-screen alongside Google Maps (`~1000×1200` px) as well as regular smartphones (`Settings → โหมดจอแอนดรอยด์ในรถ`).
 
 ### OBD-II Pairing & Dual-Bluetooth / GPS
 - **Supported OBD-II Transports**: Bluetooth Classic SPP (`00001101-0000-1000-8000-00805F9B34FB`), BLE GATT, Wi-Fi TCP (`192.168.0.10:35000`), and built-in **Mock Simulator**.

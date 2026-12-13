@@ -1,19 +1,28 @@
 package com.carhub.app.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Build
@@ -21,18 +30,25 @@ import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Emergency
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.LocalGasStation
+import androidx.compose.material.icons.filled.Monitor
+import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -40,25 +56,32 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -66,17 +89,46 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.carhub.app.data.model.TollOtherCategory
 import com.carhub.app.data.model.formatMoney2Dec
 import com.carhub.app.domain.OdoReconciliationEngine
+import com.carhub.app.service.HeadUnitDisplayMode
+import com.carhub.app.service.HeadUnitRailSide
+import com.carhub.app.ui.adaptive.CarHubWindowSpec
+import com.carhub.app.ui.adaptive.rememberCarHubWindowSpec
+import com.carhub.app.ui.components.CarTouchNumpadDialog
+import com.carhub.app.ui.components.NumpadPreset
+import com.carhub.app.ui.components.resolveCurrentGpsLocation
 import com.carhub.app.ui.viewmodel.CarHubTab
+import com.carhub.app.ui.viewmodel.CarHubUiState
 import com.carhub.app.ui.viewmodel.CarHubViewModel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.time.LocalDate
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
+
+private data class RailDestination(
+    val tab: CarHubTab,
+    val icon: ImageVector,
+    val label: String,
+    val badgeCount: Int = 0,
+    val isAlertBadge: Boolean = false,
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CarHubMainScreen(
     viewModel: CarHubViewModel,
+    windowSpec: CarHubWindowSpec? = null,
     initialTab: CarHubTab = CarHubTab.DASHBOARD,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val resolvedSpec = windowSpec ?: rememberCarHubWindowSpec(
+        displayMode = state.headUnitDisplayMode,
+        railSide = state.headUnitRailSide,
+        avoidRightOverlays = state.avoidRightEdgeOverlays,
+    )
+
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var currentTab by remember(initialTab) { mutableStateOf(initialTab) }
     var showVehicleMenu by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -90,148 +142,33 @@ fun CarHubMainScreen(
     }
 
     val isCloudConfigured = state.cloudGasUrl.isNotBlank() || state.cloudSpreadsheetId.isNotBlank()
+    val urgentMaintCount = state.forecasts.count { it.isOverdue || it.isDueSoon }
+    val activeDtcCount = state.dtcLogs.count { !it.isCleared } + (state.liveObdSnapshot?.alerts?.size ?: 0)
 
-    Scaffold(
-        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-        floatingActionButton = {
-            if (currentTab == CarHubTab.DASHBOARD) {
-                FloatingActionButton(
-                    onClick = { currentTab = CarHubTab.FUEL },
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = "บันทึกเติมเชื้อเพลิง")
-                }
-            }
-        },
-        topBar = {
-            TopAppBar(
-                title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(32.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(MaterialTheme.colorScheme.primary),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.DirectionsCar,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Column {
-                            Text("CarHub", fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1)
-                            val ratioStr = state.activeVehicle?.odoScaleRatio?.let { "×${"%.3f".format(it)}" } ?: ""
-                            Text(
-                                text = "ปี ${state.activeYear} • ${state.activeVehicle?.plateNumber?.ifBlank { state.activeVehicle?.name } ?: "เพิ่มรถ"} $ratioStr",
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.primary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                },
-                actions = {
-                    IconButton(onClick = { viewModel.toggleThemeMode() }) {
-                        Icon(
-                            imageVector = if (state.themeMode == "dark") Icons.Default.LightMode else Icons.Default.DarkMode,
-                            contentDescription = "สลับโหมดมืด/สว่าง",
-                            tint = if (state.themeMode == "dark") Color(0xFFFBBF24) else LocalContentColor.current,
-                        )
-                    }
-                    IconButton(
-                        onClick = {
-                            if (isCloudConfigured) {
-                                viewModel.syncCloudNow()
-                            } else {
-                                currentTab = CarHubTab.SETTINGS
-                            }
-                        }
-                    ) {
-                        Icon(
-                            imageVector = when {
-                                state.isCloudSyncing -> Icons.Default.CloudSync
-                                isCloudConfigured -> Icons.Default.CloudDone
-                                else -> Icons.Default.CloudOff
-                            },
-                            contentDescription = "ซิงค์ Google Sheets",
-                            tint = if (isCloudConfigured) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    IconButton(onClick = { currentTab = CarHubTab.OBD }) {
-                        Icon(
-                            imageVector = Icons.Default.Sensors,
-                            contentDescription = "OBD & DTC",
-                            tint = if (currentTab == CarHubTab.OBD) MaterialTheme.colorScheme.primary else LocalContentColor.current,
-                        )
-                    }
-                    IconButton(onClick = { currentTab = CarHubTab.EMERGENCY }) {
-                        Icon(
-                            imageVector = Icons.Default.Emergency,
-                            contentDescription = "บัตรฉุกเฉิน 2 วินาที",
-                            tint = if (currentTab == CarHubTab.EMERGENCY) Color(0xFFEF4444) else Color(0xFFF87171),
-                        )
-                    }
-                    Box {
-                        TextButton(
-                            onClick = { showVehicleMenu = true },
-                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp),
-                        ) {
-                            Text("${state.activeYear}", maxLines = 1, softWrap = false, fontWeight = FontWeight.SemiBold)
-                        }
-                        DropdownMenu(expanded = showVehicleMenu, onDismissRequest = { showVehicleMenu = false }) {
-                            state.vehicles.forEach { v ->
-                                DropdownMenuItem(
-                                    text = { Text("${v.name} (${v.plateNumber})") },
-                                    onClick = {
-                                        viewModel.selectVehicle(v.id)
-                                        showVehicleMenu = false
-                                    },
-                                )
-                            }
-                            state.availableYears.forEach { yr ->
-                                DropdownMenuItem(
-                                    text = { Text("สมุดงาน: ${yr}_CarHub") },
-                                    onClick = {
-                                        viewModel.selectYear(yr)
-                                        showVehicleMenu = false
-                                    },
-                                )
-                            }
-                        }
-                    }
-                },
-            )
-        },
-        bottomBar = {
-            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                val navItems = listOf(
-                    Triple(CarHubTab.DASHBOARD, Icons.Default.Home, "ภาพรวม"),
-                    Triple(CarHubTab.FUEL, Icons.Default.LocalGasStation, "เชื้อเพลิง"),
-                    Triple(CarHubTab.MAINTENANCE, Icons.Default.Build, "ซ่อมบำรุง"),
-                    Triple(CarHubTab.TRIPS_PARKING, Icons.Default.DirectionsCar, "ทริป & จอด"),
-                    Triple(CarHubTab.SETTINGS, Icons.Default.Settings, "ตั้งค่า"),
+    val saveRealGpsParking: () -> Unit = {
+        scope.launch {
+            val loc = resolveCurrentGpsLocation(context)
+            if (loc != null) {
+                viewModel.saveManualParkingSpot(
+                    lat = loc.latitude,
+                    lng = loc.longitude,
+                    floorZonePillar = "จุดจอด GPS",
+                    timerMinutes = 120,
                 )
-                navItems.forEach { (tab, icon, label) ->
-                    NavigationBarItem(
-                        selected = currentTab == tab,
-                        onClick = { currentTab = tab },
-                        icon = { Icon(icon, contentDescription = label) },
-                        label = { Text(label, maxLines = 1, softWrap = false, fontSize = 11.sp) },
-                    )
-                }
+            } else {
+                currentTab = CarHubTab.TRIPS_PARKING
+                snackbarHostState.showSnackbar("ไม่พบสัญญาณ GPS — กรุณาเปิดตำแหน่งหรือกรอกพิกัดในหน้า ทริป & จอด")
             }
-        },
-    ) { innerPadding ->
-        Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+        }
+    }
+
+    @Composable
+    fun renderCurrentTab(modifier: Modifier = Modifier) {
+        Box(modifier = modifier.fillMaxSize()) {
             when (currentTab) {
                 CarHubTab.DASHBOARD -> DashboardScreen(
                     state = state,
+                    windowSpec = resolvedSpec,
                     onNavigate = { currentTab = it },
                     onRolloverYear = viewModel::performYearlyRollover,
                     onStartDriveTrip = viewModel::startManualDriveTrip,
@@ -245,19 +182,22 @@ fun CarHubMainScreen(
                             note = "Quick logged from Dashboard",
                         )
                     },
-                    onQuickSaveParking = {
-                        viewModel.saveManualParkingSpot(13.7465, 100.5347, "Quick Saved Spot", 120)
-                    },
+                    onQuickSaveParking = saveRealGpsParking,
+                    onReconcileTrips = viewModel::reconcilePendingTrips,
+                    onLogQuickToll = viewModel::logTollOrOther,
+                    onEnableHeadUnitAutoTrip = { viewModel.setAutoTripOnHeadUnitBoot(true) },
                 )
 
                 CarHubTab.FUEL -> FuelLogScreen(
                     state = state,
+                    windowSpec = resolvedSpec,
                     onReadObdFuelTicks = { viewModel.pollObdSnapshot() },
                     onAddFuelLog = viewModel::addFuelLog,
                 )
 
                 CarHubTab.MAINTENANCE -> MaintenanceScreen(
                     state = state,
+                    windowSpec = resolvedSpec,
                     onLogSplitMaintenance = viewModel::logSplitMaintenance,
                     onLogTollOrWash = viewModel::logTollOrOther,
                     onDeleteSchedule = viewModel::deleteMaintenanceSchedule,
@@ -265,6 +205,7 @@ fun CarHubMainScreen(
 
                 CarHubTab.TRIPS_PARKING -> TripsParkingScreen(
                     state = state,
+                    windowSpec = resolvedSpec,
                     onStartDriveTrip = viewModel::startManualDriveTrip,
                     onStopDriveTrip = { viewModel.stopActiveDriveTrip(saveParking = true) },
                     onReconcileTrips = viewModel::reconcilePendingTrips,
@@ -274,6 +215,7 @@ fun CarHubMainScreen(
 
                 CarHubTab.OBD -> ObdDiagnosticsScreen(
                     state = state,
+                    windowSpec = resolvedSpec,
                     onPollObd = viewModel::pollObdSnapshot,
                     onScanDtcs = viewModel::scanDtcCodes,
                     onRequestClearDtc = viewModel::requestDtcClearToken,
@@ -283,12 +225,14 @@ fun CarHubMainScreen(
 
                 CarHubTab.EMERGENCY -> EmergencyWalletScreen(
                     state = state,
+                    windowSpec = resolvedSpec,
                     onAddDoc = viewModel::addEmergencyDoc,
                     onDeleteDoc = viewModel::deleteEmergencyDoc,
                 )
 
                 CarHubTab.SETTINGS -> SettingsScreen(
                     state = state,
+                    windowSpec = resolvedSpec,
                     onSelectYear = viewModel::selectYear,
                     onRolloverYear = viewModel::performYearlyRollover,
                     onSetAutoTripOnBluetooth = viewModel::setAutoTripOnBluetooth,
@@ -310,8 +254,234 @@ fun CarHubMainScreen(
                     onApplyFuelioImport = viewModel::applyPendingFuelioImport,
                     onCancelFuelioImport = viewModel::cancelFuelioImport,
                     onExportDriveSyncJson = viewModel::exportDriveSyncJson,
+                    onSetHeadUnitDisplayMode = viewModel::setHeadUnitDisplayMode,
+                    onSetHeadUnitRailSide = viewModel::setHeadUnitRailSide,
+                    onSetAvoidRightEdgeOverlays = viewModel::setAvoidRightEdgeOverlays,
+                    onSetKeepScreenOnInCar = viewModel::setKeepScreenOnInCar,
+                    onSetAutoTripOnHeadUnitBoot = viewModel::setAutoTripOnHeadUnitBoot,
                 )
             }
+        }
+    }
+
+    if (resolvedSpec.useSideRail) {
+        val railDestinations = listOf(
+            RailDestination(CarHubTab.DASHBOARD, Icons.Default.Home, "ค็อกพิท"),
+            RailDestination(CarHubTab.FUEL, Icons.Default.LocalGasStation, "เชื้อเพลิง"),
+            RailDestination(CarHubTab.TRIPS_PARKING, Icons.Default.DirectionsCar, "ทริป & จอด"),
+            RailDestination(
+                tab = CarHubTab.OBD,
+                icon = Icons.Default.Sensors,
+                label = "OBD & AI",
+                badgeCount = activeDtcCount,
+                isAlertBadge = activeDtcCount > 0,
+            ),
+            RailDestination(
+                tab = CarHubTab.MAINTENANCE,
+                icon = Icons.Default.Build,
+                label = "ซ่อมบำรุง",
+                badgeCount = urgentMaintCount,
+                isAlertBadge = urgentMaintCount > 0,
+            ),
+            RailDestination(CarHubTab.EMERGENCY, Icons.Default.Emergency, "ฉุกเฉิน"),
+            RailDestination(CarHubTab.SETTINGS, Icons.Default.Settings, "ตั้งค่า"),
+        )
+
+        Scaffold(
+            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .systemBarsPadding()
+                .padding(end = resolvedSpec.rightOverlaySafePaddingDp.dp),
+        ) { innerPadding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+            ) {
+                AutomotiveTopStatusStrip(
+                    state = state,
+                    isCloudConfigured = isCloudConfigured,
+                    showVehicleMenu = showVehicleMenu,
+                    onShowVehicleMenuChange = { showVehicleMenu = it },
+                    onSelectVehicle = viewModel::selectVehicle,
+                    onSelectYear = viewModel::selectYear,
+                    onToggleTheme = viewModel::toggleThemeMode,
+                    onCloudAction = {
+                        if (isCloudConfigured) viewModel.syncCloudNow() else currentTab = CarHubTab.SETTINGS
+                    },
+                    onCycleDisplayMode = viewModel::cycleHeadUnitDisplayMode,
+                )
+
+                Row(modifier = Modifier.fillMaxSize()) {
+                    if (resolvedSpec.railSide == HeadUnitRailSide.LEFT) {
+                        AutomotiveNavigationRail(
+                            destinations = railDestinations,
+                            currentTab = currentTab,
+                            onSelectTab = { currentTab = it },
+                        )
+                        VerticalDivider()
+                        renderCurrentTab(modifier = Modifier.weight(1f).fillMaxHeight())
+                    } else {
+                        renderCurrentTab(modifier = Modifier.weight(1f).fillMaxHeight())
+                        VerticalDivider()
+                        AutomotiveNavigationRail(
+                            destinations = railDestinations,
+                            currentTab = currentTab,
+                            onSelectTab = { currentTab = it },
+                        )
+                    }
+                }
+            }
+        }
+    } else {
+        Scaffold(
+            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+            floatingActionButton = {
+                if (currentTab == CarHubTab.DASHBOARD && !resolvedSpec.isAutomotiveSizing) {
+                    FloatingActionButton(
+                        onClick = { currentTab = CarHubTab.FUEL },
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = "บันทึกเติมเชื้อเพลิง")
+                    }
+                }
+            },
+            topBar = {
+                TopAppBar(
+                    title = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(MaterialTheme.colorScheme.primary),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.DirectionsCar,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column {
+                                Text("CarHub", fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1)
+                                val ratioStr = state.activeVehicle?.odoScaleRatio?.let { "×${"%.3f".format(it)}" } ?: ""
+                                Text(
+                                    text = "ปี ${state.activeYear} • ${state.activeVehicle?.plateNumber?.ifBlank { state.activeVehicle?.name } ?: "เพิ่มรถ"} $ratioStr",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    },
+                    actions = {
+                        IconButton(onClick = viewModel::cycleHeadUnitDisplayMode) {
+                            Icon(
+                                imageVector = if (state.headUnitDisplayMode == HeadUnitDisplayMode.HEAD_UNIT) {
+                                    Icons.Default.Monitor
+                                } else {
+                                    Icons.Default.PhoneAndroid
+                                },
+                                contentDescription = "สลับโหมดจอรถ / มือถือ",
+                                tint = if (resolvedSpec.isAutomotiveSizing) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    LocalContentColor.current
+                                },
+                            )
+                        }
+                        IconButton(onClick = { viewModel.toggleThemeMode() }) {
+                            Icon(
+                                imageVector = if (state.themeMode == "dark") Icons.Default.LightMode else Icons.Default.DarkMode,
+                                contentDescription = "สลับโหมดมืด/สว่าง",
+                                tint = if (state.themeMode == "dark") Color(0xFFFBBF24) else LocalContentColor.current,
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                if (isCloudConfigured) {
+                                    viewModel.syncCloudNow()
+                                } else {
+                                    currentTab = CarHubTab.SETTINGS
+                                }
+                            }
+                        ) {
+                            Icon(
+                                imageVector = when {
+                                    state.isCloudSyncing -> Icons.Default.CloudSync
+                                    isCloudConfigured -> Icons.Default.CloudDone
+                                    else -> Icons.Default.CloudOff
+                                },
+                                contentDescription = "ซิงค์ Google Sheets",
+                                tint = if (isCloudConfigured) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        IconButton(onClick = { currentTab = CarHubTab.OBD }) {
+                            Icon(
+                                imageVector = Icons.Default.Sensors,
+                                contentDescription = "OBD & DTC",
+                                tint = if (currentTab == CarHubTab.OBD) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                            )
+                        }
+                        IconButton(onClick = { currentTab = CarHubTab.EMERGENCY }) {
+                            Icon(
+                                imageVector = Icons.Default.Emergency,
+                                contentDescription = "บัตรฉุกเฉิน 2 วินาที",
+                                tint = if (currentTab == CarHubTab.EMERGENCY) Color(0xFFEF4444) else Color(0xFFF87171),
+                            )
+                        }
+                        Box {
+                            TextButton(
+                                onClick = { showVehicleMenu = true },
+                                contentPadding = PaddingValues(horizontal = 6.dp),
+                            ) {
+                                Text("${state.activeYear}", maxLines = 1, softWrap = false, fontWeight = FontWeight.SemiBold)
+                            }
+                            VehicleYearDropdown(
+                                expanded = showVehicleMenu,
+                                state = state,
+                                onDismiss = { showVehicleMenu = false },
+                                onSelectVehicle = {
+                                    viewModel.selectVehicle(it)
+                                    showVehicleMenu = false
+                                },
+                                onSelectYear = {
+                                    viewModel.selectYear(it)
+                                    showVehicleMenu = false
+                                },
+                            )
+                        }
+                    },
+                )
+            },
+            bottomBar = {
+                NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                    val navItems = listOf(
+                        Triple(CarHubTab.DASHBOARD, Icons.Default.Home, "ภาพรวม"),
+                        Triple(CarHubTab.FUEL, Icons.Default.LocalGasStation, "เชื้อเพลิง"),
+                        Triple(CarHubTab.MAINTENANCE, Icons.Default.Build, "ซ่อมบำรุง"),
+                        Triple(CarHubTab.TRIPS_PARKING, Icons.Default.DirectionsCar, "ทริป & จอด"),
+                        Triple(CarHubTab.SETTINGS, Icons.Default.Settings, "ตั้งค่า"),
+                    )
+                    navItems.forEach { (tab, icon, label) ->
+                        NavigationBarItem(
+                            selected = currentTab == tab,
+                            onClick = { currentTab = tab },
+                            icon = { Icon(icon, contentDescription = label) },
+                            label = { Text(label, maxLines = 1, softWrap = false, fontSize = 11.sp) },
+                        )
+                    }
+                }
+            },
+        ) { innerPadding ->
+            renderCurrentTab(modifier = Modifier.padding(innerPadding))
         }
     }
 
@@ -322,6 +492,7 @@ fun CarHubMainScreen(
                 else formatMoney2Dec(prompt.estimatedOdoKm)
             )
         }
+        var showHomeOdoNumpad by remember { mutableStateOf(false) }
         val parsedOdo = odoInput.replace(",", "").toDoubleOrNull()
         val previewRatio = remember(parsedOdo, prompt) {
             if (parsedOdo != null && parsedOdo > prompt.lastConfirmedOdoKm && prompt.pendingRawGpsKm >= 0.5) {
@@ -352,14 +523,43 @@ fun CarHubMainScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    OutlinedTextField(
-                        value = odoInput,
-                        onValueChange = { odoInput = it },
-                        label = { Text("เลขไมล์หน้าปัดรถจริง (km)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        singleLine = true,
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        listOf(-5, -1, +1, +5).forEach { delta ->
+                            val label = if (delta > 0) "+$delta km" else "$delta km"
+                            FilterChip(
+                                selected = false,
+                                onClick = {
+                                    val base = parsedOdo ?: prompt.estimatedOdoKm
+                                    val next = (base + delta).coerceAtLeast(prompt.lastConfirmedOdoKm)
+                                    odoInput = if (next % 1.0 == 0.0) next.toInt().toString() else formatMoney2Dec(next)
+                                },
+                                label = { Text(label, fontWeight = FontWeight.SemiBold) },
+                            )
+                        }
+                    }
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
-                    )
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OutlinedTextField(
+                            value = odoInput,
+                            onValueChange = { odoInput = it },
+                            label = { Text("เลขไมล์หน้าปัดรถจริง (km)") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        FilledTonalButton(
+                            onClick = { showHomeOdoNumpad = true },
+                            modifier = Modifier.heightIn(min = 54.dp),
+                        ) {
+                            Icon(Icons.Default.Dialpad, contentDescription = "แป้นตัวเลข")
+                        }
+                    }
                     Text(
                         text = "Ratio ใหม่ที่จะปรับเทียบ: ×${"%.4f".format(previewRatio)}",
                         style = MaterialTheme.typography.labelMedium,
@@ -372,15 +572,353 @@ fun CarHubMainScreen(
                 Button(
                     enabled = parsedOdo != null && parsedOdo >= prompt.lastConfirmedOdoKm,
                     onClick = { parsedOdo?.let(viewModel::submitHomeArrivalOdo) },
+                    modifier = Modifier.heightIn(min = resolvedSpec.minTouchHeightDp.dp),
                 ) {
                     Text("บันทึก ODO & ปรับ Ratio")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { viewModel.dismissHomeArrivalOdoPrompt() }) {
+                TextButton(
+                    onClick = { viewModel.dismissHomeArrivalOdoPrompt() },
+                    modifier = Modifier.heightIn(min = resolvedSpec.minTouchHeightDp.dp),
+                ) {
                     Text("ไว้ทีหลัง")
                 }
             },
         )
+
+        if (showHomeOdoNumpad) {
+            CarTouchNumpadDialog(
+                title = "เลขไมล์ ODO ถึง ${prompt.homeGeofenceName}",
+                initialValue = odoInput,
+                unitLabel = "km",
+                isLandscapeWide = resolvedSpec.isTwoPane,
+                presets = listOf(
+                    NumpadPreset("-5 km", delta = -5.0),
+                    NumpadPreset("-1 km", delta = -1.0),
+                    NumpadPreset("+1 km", delta = +1.0),
+                    NumpadPreset("+5 km", delta = +5.0),
+                ),
+                previewProvider = { typed ->
+                    if (typed != null && typed > prompt.lastConfirmedOdoKm && prompt.pendingRawGpsKm >= 0.5) {
+                        val segScale = (typed - prompt.lastConfirmedOdoKm) / prompt.pendingRawGpsKm
+                        val nextRatio = OdoReconciliationEngine.computeCalibratedOdoRatio(
+                            previousRatio = prompt.currentRatio,
+                            segmentScaleFactor = segScale,
+                            sumRawGpsKm = prompt.pendingRawGpsKm,
+                        )
+                        "Ratio ใหม่: ×${"%.4f".format(nextRatio)}"
+                    } else {
+                        "ไมล์ล่าสุด ${formatMoney2Dec(prompt.lastConfirmedOdoKm)} km"
+                    }
+                },
+                confirmLabel = "ใช้เลขไมล์นี้",
+                onDismiss = { showHomeOdoNumpad = false },
+                onConfirm = { picked ->
+                    odoInput = if (picked % 1.0 == 0.0) picked.toInt().toString() else formatMoney2Dec(picked)
+                    showHomeOdoNumpad = false
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun AutomotiveTopStatusStrip(
+    state: CarHubUiState,
+    isCloudConfigured: Boolean,
+    showVehicleMenu: Boolean,
+    onShowVehicleMenuChange: (Boolean) -> Unit,
+    onSelectVehicle: (String) -> Unit,
+    onSelectYear: (Int) -> Unit,
+    onToggleTheme: () -> Unit,
+    onCloudAction: () -> Unit,
+    onCycleDisplayMode: () -> Unit,
+) {
+    var clockText by remember {
+        mutableStateOf(LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm")))
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            clockText = LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"))
+            delay(15_000L)
+        }
+    }
+
+    Surface(
+        tonalElevation = 2.dp,
+        color = MaterialTheme.colorScheme.surface,
+        modifier = Modifier.fillMaxWidth().height(58.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f),
+            ) {
+                Text(
+                    text = clockText,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.primary),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.DirectionsCar,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+
+                Box {
+                    FilledTonalButton(
+                        onClick = { onShowVehicleMenuChange(true) },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.height(42.dp),
+                    ) {
+                        val vName = state.activeVehicle?.name ?: "เพิ่มรถยนต์"
+                        val plate = state.activeVehicle?.plateNumber?.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
+                        val ratio = state.activeVehicle?.odoScaleRatio?.let { " • ×${"%.3f".format(it)}" }.orEmpty()
+                        Text(
+                            text = "$vName$plate • ปี ${state.activeYear}$ratio",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    VehicleYearDropdown(
+                        expanded = showVehicleMenu,
+                        state = state,
+                        onDismiss = { onShowVehicleMenuChange(false) },
+                        onSelectVehicle = {
+                            onSelectVehicle(it)
+                            onShowVehicleMenuChange(false)
+                        },
+                        onSelectYear = {
+                            onSelectYear(it)
+                            onShowVehicleMenuChange(false)
+                        },
+                    )
+                }
+
+                if (state.activeDrive.isRecording) {
+                    Surface(
+                        color = Color(0xFF064E3B),
+                        shape = RoundedCornerShape(999.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(9.dp)
+                                    .background(Color(0xFF34D399), CircleShape),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "GPS REC • +${formatMoney2Dec(state.activeDrive.estimatedOdoKmDelta)} km • ${state.activeDrive.liveSpeedKmh.toInt()} km/h",
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                } else {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(999.dp),
+                    ) {
+                        Text(
+                            text = "ค็อกพิทจอรถ 2000×1200",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedButton(
+                    onClick = onCloudAction,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                    modifier = Modifier.height(42.dp),
+                ) {
+                    Icon(
+                        imageVector = when {
+                            state.isCloudSyncing -> Icons.Default.CloudSync
+                            isCloudConfigured -> Icons.Default.CloudDone
+                            else -> Icons.Default.CloudOff
+                        },
+                        contentDescription = "ซิงค์ Google Sheets",
+                        tint = if (isCloudConfigured) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (state.isCloudSyncing) "กำลังซิงค์..." else if (isCloudConfigured) "ซิงค์ชีต" else "ตั้งค่าซิงค์",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+
+                IconButton(
+                    onClick = onToggleTheme,
+                    modifier = Modifier.size(44.dp),
+                ) {
+                    Icon(
+                        imageVector = if (state.themeMode == "dark") Icons.Default.LightMode else Icons.Default.DarkMode,
+                        contentDescription = "สลับโหมดมืด/สว่าง",
+                        tint = if (state.themeMode == "dark") Color(0xFFFBBF24) else LocalContentColor.current,
+                    )
+                }
+
+                IconButton(
+                    onClick = onCycleDisplayMode,
+                    modifier = Modifier.size(44.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Monitor,
+                        contentDescription = "สลับโหมดจอรถ / มือถือ",
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AutomotiveNavigationRail(
+    destinations: List<RailDestination>,
+    currentTab: CarHubTab,
+    onSelectTab: (CarHubTab) -> Unit,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        modifier = Modifier
+            .width(116.dp)
+            .fillMaxHeight(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 8.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            destinations.forEach { dest ->
+                val selected = currentTab == dest.tab
+                val bgColor = if (selected) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    Color.Transparent
+                }
+                val fgColor = if (selected) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
+
+                Surface(
+                    color = bgColor,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 58.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { onSelectTab(dest.tab) },
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp),
+                    ) {
+                        if (dest.badgeCount > 0) {
+                            BadgedBox(
+                                badge = {
+                                    Badge(
+                                        containerColor = if (dest.isAlertBadge) {
+                                            MaterialTheme.colorScheme.error
+                                        } else {
+                                            MaterialTheme.colorScheme.primary
+                                        },
+                                    ) {
+                                        Text("${dest.badgeCount}", fontSize = 10.sp)
+                                    }
+                                },
+                            ) {
+                                Icon(
+                                    imageVector = dest.icon,
+                                    contentDescription = dest.label,
+                                    tint = fgColor,
+                                    modifier = Modifier.size(24.dp),
+                                )
+                            }
+                        } else {
+                            Icon(
+                                imageVector = dest.icon,
+                                contentDescription = dest.label,
+                                tint = fgColor,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = dest.label,
+                            fontSize = 12.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = fgColor,
+                            maxLines = 1,
+                            textAlign = TextAlign.Center,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VehicleYearDropdown(
+    expanded: Boolean,
+    state: CarHubUiState,
+    onDismiss: () -> Unit,
+    onSelectVehicle: (String) -> Unit,
+    onSelectYear: (Int) -> Unit,
+) {
+    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        state.vehicles.forEach { v ->
+            DropdownMenuItem(
+                text = { Text("${v.name} (${v.plateNumber})") },
+                onClick = { onSelectVehicle(v.id) },
+            )
+        }
+        state.availableYears.forEach { yr ->
+            DropdownMenuItem(
+                text = { Text("สมุดงาน: ${yr}_CarHub") },
+                onClick = { onSelectYear(yr) },
+            )
+        }
     }
 }

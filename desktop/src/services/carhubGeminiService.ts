@@ -1,6 +1,6 @@
 const GEMINI_KEY_STORAGE = 'carhub_desktop_gemini_api_key_v1';
-const PRIMARY_MODEL = 'gemini-3.8-flash';
-const FALLBACK_MODEL = 'gemini-2.5-flash';
+const PRIMARY_MODEL = 'gemini-2.5-flash';
+const FALLBACK_MODEL = 'gemini-2.5-flash-lite';
 
 export function getCarHubGeminiApiKey(): string {
   if (typeof window === 'undefined' || typeof localStorage === 'undefined') return '';

@@ -1,68 +1,112 @@
 package com.carhub.app.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.GpsNotFixed
+import androidx.compose.material.icons.filled.LocalCarWash
+import androidx.compose.material.icons.filled.LocalGasStation
+import androidx.compose.material.icons.filled.LocalParking
+import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Toll
 import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.carhub.app.data.model.TollOtherCategory
 import com.carhub.app.data.model.TriggerSource
 import com.carhub.app.data.model.VehicleFuelMode
 import com.carhub.app.data.model.formatCurrencyComma
 import com.carhub.app.data.model.formatMoney2Dec
+import com.carhub.app.domain.OdoReconciliationEngine
 import com.carhub.app.service.AndroidAutoStatus
+import com.carhub.app.ui.adaptive.CarHubLayoutClass
+import com.carhub.app.ui.adaptive.CarHubWindowSpec
+import com.carhub.app.ui.components.CarHubCockpitMapCard
+import com.carhub.app.ui.components.CarHubNowPlayingCard
+import com.carhub.app.ui.components.CarTouchNumpadDialog
 import com.carhub.app.ui.components.DrivingSummaryChartCard
+import com.carhub.app.ui.components.NumpadPreset
 import com.carhub.app.ui.viewmodel.CarHubTab
 import com.carhub.app.ui.viewmodel.CarHubUiState
+import kotlinx.coroutines.delay
 import java.time.LocalDate
 
 @Composable
 fun DashboardScreen(
     state: CarHubUiState,
+    windowSpec: CarHubWindowSpec,
     onNavigate: (CarHubTab) -> Unit,
     onRolloverYear: (Int) -> Unit,
     onStartDriveTrip: () -> Unit,
     onStopDriveTrip: () -> Unit,
     onQuickWash: () -> Unit,
     onQuickSaveParking: () -> Unit,
+    onReconcileTrips: (Double) -> Unit,
+    onLogQuickToll: (TollOtherCategory, String, Double, String, String) -> Unit,
+    onEnableHeadUnitAutoTrip: () -> Unit,
 ) {
+    val context = LocalContext.current
     val vehicle = state.activeVehicle
     val currentCalendarYear = LocalDate.now().year
     val nextRolloverYear = maxOf(state.activeYear + 1, currentCalendarYear)
@@ -71,245 +115,1280 @@ fun DashboardScreen(
     val urgentForecasts = state.forecasts.filter { it.isOverdue || it.isDueSoon }
     val hasOverdue = urgentForecasts.any { it.isOverdue }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        if (showRolloverBanner) {
-            item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Text(
-                            text = "Yearly Rollover (${state.activeYear}_CarHub -> ${nextRolloverYear}_CarHub)",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "1-click carry over Vehicles (latest ODO), active Maintenance/PSI/Renewal schedules, Geofences & EmergencyDocs; starts fresh ${nextRolloverYear} logs.",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Button(onClick = { onRolloverYear(nextRolloverYear) }) {
-                            Text("Rollover to ${nextRolloverYear}_CarHub")
-                        }
-                    }
-                }
+    var showOdoNumpad by remember { mutableStateOf(false) }
+    var showQuickTollDialog by remember { mutableStateOf(false) }
+    var showAnalyticsOnRight by remember { mutableStateOf(false) }
+    var elapsedSec by remember { mutableLongStateOf(0L) }
+
+    LaunchedEffect(state.activeDrive.isRecording, state.activeDrive.startedAtEpochMs) {
+        if (!state.activeDrive.isRecording || state.activeDrive.startedAtEpochMs <= 0L) {
+            elapsedSec = 0L
+        } else {
+            while (true) {
+                elapsedSec = ((System.currentTimeMillis() - state.activeDrive.startedAtEpochMs) / 1000L).coerceAtLeast(0L)
+                delay(1000L)
             }
         }
+    }
 
-        // 1. Live GPS / App Active Indicator
-        item {
-            LiveTrackingStatusBanner(
-                state = state,
-                hasVehicle = vehicle != null,
-                onStartDriveTrip = onStartDriveTrip,
-                onStopDriveTrip = onStopDriveTrip,
-            )
+    val openMapsAction: () -> Unit = {
+        val gmmIntent = Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=")).apply {
+            setPackage("com.google.android.apps.maps")
         }
-
-        // 2. Active Vehicle KPI Card
-        item {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    if (vehicle == null) {
-                        Text(
-                            text = "ยังไม่มีรถยนต์ในระบบ",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "เพิ่มรถคันแรกและเลือก Bluetooth เครื่องเสียงรถเพื่อให้ CarHub จับทริปและบันทึกที่จอดอัตโนมัติ",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Button(onClick = { onNavigate(CarHubTab.SETTINGS) }) {
-                            Text("+ เพิ่มรถยนต์คันแรก (Setup)")
-                        }
-                    } else {
-                        Text(
-                            text = "${vehicle.name} • ${vehicle.plateNumber}",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Text(
-                            text = "${vehicle.makeModel} (${vehicle.fuelMode.name})",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            MetricTile(
-                                label = "Live Est. ODO",
-                                value = "${"%,.1f".format(state.liveEstimatedOdoKm)} km",
-                                modifier = Modifier.weight(1f),
-                            )
-                            MetricTile(
-                                label = if (vehicle.fuelMode == VehicleFuelMode.EV) "Avg km/kWh" else "Avg กม./ลิตร",
-                                value = formatMoney2Dec(state.avgKmPerUnit),
-                                modifier = Modifier.weight(1f),
-                            )
-                            MetricTile(
-                                label = "Cost (฿/กม.)",
-                                value = "฿${formatMoney2Dec(state.avgCostPerKm)}",
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                    }
-                }
+        runCatching { context.startActivity(gmmIntent) }.onFailure {
+            runCatching {
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://maps.google.com")))
             }
         }
+    }
 
-        // 3. Maintenance Due-Soon / Overdue Alert Banner
-        if (urgentForecasts.isNotEmpty()) {
-            item {
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (hasOverdue) {
-                            MaterialTheme.colorScheme.errorContainer
-                        } else {
-                            MaterialTheme.colorScheme.tertiaryContainer
-                        }
-                    ),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+    if (windowSpec.isTwoPane) {
+        val activeSpot = state.parkingLogs.firstOrNull { it.isActive } ?: state.parkingLogs.firstOrNull()
+        val liveSpeed = if (state.activeDrive.isRecording) {
+            state.activeDrive.liveSpeedKmh
+        } else {
+            state.liveObdSnapshot?.speedKmh ?: state.obdTelemetry.firstOrNull()?.speedKmh ?: 0.0
+        }
+
+        // RHD Coolwalk 3-Zone Layout:
+        // Left Top = Values & Telemetry | Left Bottom = Now Playing Music | Right = Live Map (closest to RHD driver)
+        Row(
+            modifier = Modifier.fillMaxSize().padding(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            // Left Column (43%): Top-Left Telemetry/Values + Bottom-Left Music Player
+            Column(
+                modifier = Modifier.weight(0.43f).fillMaxHeight(),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                TopLeftTelemetryPanelCard(
+                    state = state,
+                    elapsedSeconds = elapsedSec,
+                    urgentForecasts = urgentForecasts,
+                    hasOverdue = hasOverdue,
+                    onNavigateSettings = { onNavigate(CarHubTab.SETTINGS) },
+                    onNavigateObd = { onNavigate(CarHubTab.OBD) },
+                    onNavigateMaintenance = { onNavigate(CarHubTab.MAINTENANCE) },
+                    onNavigateFuel = { onNavigate(CarHubTab.FUEL) },
+                    onStartDriveTrip = onStartDriveTrip,
+                    onStopDriveTrip = onStopDriveTrip,
+                    onOdoCalibrateClick = { showOdoNumpad = true },
+                    onParkClick = onQuickSaveParking,
+                    onTollClick = { showQuickTollDialog = true },
+                    onWashClick = onQuickWash,
+                    onEnableHeadUnitAutoTrip = onEnableHeadUnitAutoTrip,
+                    modifier = Modifier.weight(0.56f).fillMaxWidth(),
+                )
+
+                CarHubNowPlayingCard(
+                    modifier = Modifier.weight(0.44f).fillMaxWidth(),
+                )
+            }
+
+            // Right Column (57%, closest to RHD driver): Live Map by default, toggleable to Analytics
+            Box(modifier = Modifier.weight(0.57f).fillMaxHeight()) {
+                if (!showAnalyticsOnRight) {
+                    CarHubCockpitMapCard(
+                        liveLat = state.activeDrive.lastLat,
+                        liveLng = state.activeDrive.lastLng,
+                        activeParkingLat = activeSpot?.lat,
+                        activeParkingLng = activeSpot?.lng,
+                        activeParkingLabel = activeSpot?.floorZonePillar,
+                        speedKmh = liveSpeed,
+                        onSwitchToAnalytics = { showAnalyticsOnRight = true },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                Icon(
-                                    imageVector = if (hasOverdue) Icons.Default.WarningAmber else Icons.Default.Build,
-                                    contentDescription = null,
-                                    tint = if (hasOverdue) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.tertiary,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
+                        item {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                FilledTonalButton(
+                                    onClick = { showAnalyticsOnRight = false },
+                                    modifier = Modifier.heightIn(min = 48.dp),
+                                ) {
+                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("กลับไปหน้าแผนที่ (ขวา)", fontWeight = FontWeight.Bold)
+                                }
                                 Text(
-                                    text = if (hasOverdue) {
-                                        "เลยกำหนด / ใกล้ถึงรอบซ่อมบำรุง (${urgentForecasts.size} รายการ)"
-                                    } else {
-                                        "ใกล้ถึงรอบซ่อมบำรุงแล้ว (${urgentForecasts.size} รายการ)"
-                                    },
+                                    text = "สถิติขับขี่ & งบซ่อมบำรุง",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
                                 )
                             }
-                            TextButton(onClick = { onNavigate(CarHubTab.MAINTENANCE) }) {
-                                Text("ดูทั้งหมด")
+                        }
+                        if (showRolloverBanner) {
+                            item {
+                                YearlyRolloverCard(
+                                    activeYear = state.activeYear,
+                                    nextYear = nextRolloverYear,
+                                    onRollover = { onRolloverYear(nextRolloverYear) },
+                                )
                             }
                         }
+                        if (urgentForecasts.isNotEmpty()) {
+                            item {
+                                MaintenanceAlertCard(
+                                    urgentForecasts = urgentForecasts,
+                                    hasOverdue = hasOverdue,
+                                    onViewAll = { onNavigate(CarHubTab.MAINTENANCE) },
+                                )
+                            }
+                        }
+                        item {
+                            DrivingSummaryChartCard(
+                                summary = state.drivingSummary,
+                                isAutomotive = true,
+                            )
+                        }
+                        item {
+                            ForecastHeaderRow(state = state)
+                        }
+                        items(state.upcomingObligations.take(5)) { obl ->
+                            ObligationItemCard(obl = obl)
+                        }
+                        item {
+                            HubOutboxSummaryCard(state = state)
+                        }
+                    }
+                }
+            }
+        }
+    } else {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(if (windowSpec.isAutomotiveSizing) 14.dp else 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (showRolloverBanner) {
+                item {
+                    YearlyRolloverCard(
+                        activeYear = state.activeYear,
+                        nextYear = nextRolloverYear,
+                        onRollover = { onRolloverYear(nextRolloverYear) },
+                    )
+                }
+            }
 
-                        urgentForecasts.take(3).forEach { f ->
-                            val remKmText = f.remainingKm?.let { rem ->
-                                if (rem <= 0.0) "เลย ${-rem.toInt()} km" else "อีก ${rem.toInt()} km"
+            if (windowSpec.layoutClass == CarHubLayoutClass.HEAD_UNIT_SPLIT) {
+                item {
+                    InCarInstrumentClusterCard(
+                        state = state,
+                        elapsedSeconds = elapsedSec,
+                        isAutomotive = true,
+                        onNavigateSettings = { onNavigate(CarHubTab.SETTINGS) },
+                        onNavigateObd = { onNavigate(CarHubTab.OBD) },
+                        onStartDriveTrip = onStartDriveTrip,
+                        onStopDriveTrip = onStopDriveTrip,
+                    )
+                }
+                item {
+                    InCarQuickActionsGrid(
+                        hasVehicle = vehicle != null,
+                        buttonHeightDp = 58,
+                        onFuelClick = { onNavigate(CarHubTab.FUEL) },
+                        onParkClick = onQuickSaveParking,
+                        onOdoCalibrateClick = { showOdoNumpad = true },
+                        onTollClick = { showQuickTollDialog = true },
+                        onWashClick = onQuickWash,
+                        onMapsClick = openMapsAction,
+                    )
+                }
+                item {
+                    CarHubNowPlayingCard(modifier = Modifier.fillMaxWidth().height(210.dp))
+                }
+            } else {
+                item {
+                    LiveTrackingStatusBanner(
+                        state = state,
+                        hasVehicle = vehicle != null,
+                        onStartDriveTrip = onStartDriveTrip,
+                        onStopDriveTrip = onStopDriveTrip,
+                    )
+                }
+
+                item {
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            if (vehicle == null) {
+                                Text("ยังไม่มีรถยนต์ในระบบ", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "เพิ่มรถคันแรกและเลือก Bluetooth เครื่องเสียงรถเพื่อให้ CarHub จับทริปและบันทึกที่จอดอัตโนมัติ",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Button(onClick = { onNavigate(CarHubTab.SETTINGS) }) {
+                                    Text("+ เพิ่มรถยนต์คันแรก (Setup)")
+                                }
+                            } else {
+                                Text("${vehicle.name} • ${vehicle.plateNumber}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Text(
+                                    text = "${vehicle.makeModel} (${vehicle.fuelMode.name})",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    MetricTile(
+                                        label = "Live Est. ODO",
+                                        value = "${"%,.1f".format(state.liveEstimatedOdoKm)} km",
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    MetricTile(
+                                        label = if (vehicle.fuelMode == VehicleFuelMode.EV) "Avg km/kWh" else "Avg กม./ลิตร",
+                                        value = formatMoney2Dec(state.avgKmPerUnit),
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    MetricTile(
+                                        label = "Cost (฿/กม.)",
+                                        value = "฿${formatMoney2Dec(state.avgCostPerKm)}",
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
                             }
-                            val remDaysText = f.remainingDays?.let { d ->
-                                if (d <= 0L) "เลย ${-d} วัน" else "อีก $d วัน"
-                            }
-                            val dueDetail = listOfNotNull(remKmText, remDaysText).joinToString(" / ")
+                        }
+                    }
+                }
+
+                item {
+                    Text("Quick Actions", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilledTonalButton(onClick = { onNavigate(CarHubTab.FUEL) }, modifier = Modifier.weight(1f)) {
+                            Text("+ เติมน้ำมัน", maxLines = 1)
+                        }
+                        FilledTonalButton(onClick = onQuickWash, modifier = Modifier.weight(1f)) {
+                            Text("+ ล้างรถ", maxLines = 1)
+                        }
+                        OutlinedButton(onClick = onQuickSaveParking, modifier = Modifier.weight(1f)) {
+                            Text("จุดจอด GPS", maxLines = 1)
+                        }
+                    }
+                }
+            }
+
+            if (urgentForecasts.isNotEmpty()) {
+                item {
+                    MaintenanceAlertCard(
+                        urgentForecasts = urgentForecasts,
+                        hasOverdue = hasOverdue,
+                        onViewAll = { onNavigate(CarHubTab.MAINTENANCE) },
+                    )
+                }
+            }
+
+            item {
+                DrivingSummaryChartCard(
+                    summary = state.drivingSummary,
+                    isAutomotive = windowSpec.isAutomotiveSizing,
+                )
+            }
+
+            item {
+                ForecastHeaderRow(state = state)
+            }
+
+            items(state.upcomingObligations.take(6)) { obl ->
+                ObligationItemCard(obl = obl)
+            }
+
+            item {
+                HubOutboxSummaryCard(state = state)
+            }
+        }
+    }
+
+    if (showOdoNumpad && vehicle != null) {
+        val initialOdo = if (state.liveEstimatedOdoKm % 1.0 == 0.0) {
+            state.liveEstimatedOdoKm.toInt().toString()
+        } else {
+            formatMoney2Dec(state.liveEstimatedOdoKm)
+        }
+        val pendingRawKm = state.tripLogs.filter { !it.isReconciled }.sumOf { it.rawGpsKm } +
+            if (state.activeDrive.isRecording && state.activeDrive.vehicleId == vehicle.id) state.activeDrive.rawGpsKm else 0.0
+        CarTouchNumpadDialog(
+            title = "เทียบเลขไมล์หน้าปัดรถ (${vehicle.name})",
+            initialValue = initialOdo,
+            unitLabel = "km",
+            isLandscapeWide = windowSpec.isTwoPane,
+            presets = listOf(
+                NumpadPreset("-5", delta = -5.0),
+                NumpadPreset("-1", delta = -1.0),
+                NumpadPreset("+1", delta = +1.0),
+                NumpadPreset("+5", delta = +5.0),
+            ),
+            previewProvider = { typed ->
+                if (typed != null && typed > vehicle.lastConfirmedOdoKm && pendingRawKm >= 0.5) {
+                    val segScale = (typed - vehicle.lastConfirmedOdoKm) / pendingRawKm
+                    val newRatio = OdoReconciliationEngine.computeCalibratedOdoRatio(
+                        previousRatio = vehicle.odoScaleRatio,
+                        segmentScaleFactor = segScale,
+                        sumRawGpsKm = pendingRawKm,
+                    )
+                    "ปรับ GPS Ratio เป็น ×${"%.4f".format(newRatio)}"
+                } else {
+                    "ไมล์ยืนยันล่าสุด ${formatMoney2Dec(vehicle.lastConfirmedOdoKm)} km"
+                }
+            },
+            confirmLabel = "บันทึก & ปรับ Ratio",
+            onDismiss = { showOdoNumpad = false },
+            onConfirm = { newOdo ->
+                onReconcileTrips(newOdo)
+                showOdoNumpad = false
+            },
+        )
+    }
+
+    if (showQuickTollDialog) {
+        QuickTollPresetDialog(
+            isLandscapeWide = windowSpec.isTwoPane,
+            onDismiss = { showQuickTollDialog = false },
+            onSubmit = { cat, title, amount ->
+                onLogQuickToll(cat, title, amount, LocalDate.now().toString(), "Quick logged from Cockpit")
+                showQuickTollDialog = false
+            },
+        )
+    }
+}
+
+@Composable
+private fun TopLeftTelemetryPanelCard(
+    state: CarHubUiState,
+    elapsedSeconds: Long,
+    urgentForecasts: List<com.carhub.app.domain.ScheduleForecast>,
+    hasOverdue: Boolean,
+    onNavigateSettings: () -> Unit,
+    onNavigateObd: () -> Unit,
+    onNavigateMaintenance: () -> Unit,
+    onNavigateFuel: () -> Unit,
+    onStartDriveTrip: () -> Unit,
+    onStopDriveTrip: () -> Unit,
+    onOdoCalibrateClick: () -> Unit,
+    onParkClick: () -> Unit,
+    onTollClick: () -> Unit,
+    onWashClick: () -> Unit,
+    onEnableHeadUnitAutoTrip: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val vehicle = state.activeVehicle
+    val drive = state.activeDrive
+    val latestObd = state.obdTelemetry.firstOrNull()
+    val snap = state.liveObdSnapshot
+    val coolantC = snap?.coolantTempC ?: latestObd?.coolantTempC
+    val batteryV = snap?.batteryVoltage ?: latestObd?.batteryVoltage
+    val displaySpeed = if (drive.isRecording) {
+        drive.liveSpeedKmh.toInt()
+    } else {
+        (snap?.speedKmh ?: latestObd?.speedKmh ?: 0.0).toInt()
+    }
+    val psiSchedule = state.schedules.firstOrNull { it.itemKey == "tire_pressure" }
+    val psiText = if (psiSchedule?.frontPsiTarget != null) {
+        "${psiSchedule.frontPsiTarget.toInt()}/${psiSchedule.rearPsiTarget?.toInt() ?: psiSchedule.frontPsiTarget.toInt()}"
+    } else {
+        "33/32"
+    }
+
+    val pulseTransition = rememberInfiniteTransition(label = "topLeftPulse")
+    val pulseAlpha by pulseTransition.animateFloat(
+        initialValue = 0.4f,
+        targetValue = 1.0f,
+        animationSpec = infiniteRepeatable(animation = tween(850), repeatMode = RepeatMode.Reverse),
+        label = "topLeftPulseAlpha",
+    )
+
+    Card(
+        shape = RoundedCornerShape(22.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+        colors = CardDefaults.cardColors(
+            containerColor = if (drive.isRecording) Color(0xFF042F2E) else MaterialTheme.colorScheme.surface,
+        ),
+        modifier = modifier,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (vehicle == null) {
+                Text("ยังไม่มีรถยนต์ในระบบ", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(
+                    text = "เพิ่มรถคันแรกเพื่อแสดงค่าความเร็ว ODO และบันทึกทริป",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Button(
+                    onClick = onNavigateSettings,
+                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                ) {
+                    Text("+ เพิ่มรถยนต์คันแรก", fontWeight = FontWeight.Bold)
+                }
+                return@Column
+            }
+
+            // Header: Vehicle + Status + Compact Start/Stop button
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .alpha(if (drive.isRecording) pulseAlpha else 1f)
+                                .background(
+                                    if (drive.isRecording) Color(0xFF34D399) else MaterialTheme.colorScheme.primary,
+                                    CircleShape,
+                                ),
+                        )
+                        Text(
+                            text = "${vehicle.name} • ${vehicle.plateNumber.ifBlank { vehicle.makeModel }}",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (drive.isRecording) Color.White else MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Text(
+                        text = if (drive.isRecording) {
+                            val triggerNames = drive.activeTriggers.joinToString("+") { triggerShortLabel(it) }
+                            "GPS REC ($triggerNames) • ${formatDuration(elapsedSeconds)}"
+                        } else {
+                            "Ratio ×${"%.3f".format(vehicle.odoScaleRatio)} • พร้อมจับทริป"
+                        },
+                        fontSize = 11.sp,
+                        color = if (drive.isRecording) Color(0xFFA7F3D0) else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                }
+
+                if (drive.isRecording) {
+                    Button(
+                        onClick = onStopDriveTrip,
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        modifier = Modifier.height(42.dp),
+                    ) {
+                        Text("จบทริป", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    }
+                } else {
+                    Button(
+                        onClick = onStartDriveTrip,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        modifier = Modifier.height(42.dp),
+                    ) {
+                        Text("จับทริป GPS", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            // Primary Speed + Live ODO Row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Surface(
+                    color = if (drive.isRecording) Color(0xFF064E3B) else MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.weight(0.85f),
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                        Text(
+                            text = "ความเร็ว",
+                            fontSize = 11.sp,
+                            color = if (drive.isRecording) Color(0xFFA7F3D0) else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Row(verticalAlignment = Alignment.Bottom) {
                             Text(
-                                text = "• ${f.schedule.titleTh}: $dueDetail",
-                                style = MaterialTheme.typography.bodySmall,
+                                text = "$displaySpeed",
+                                fontSize = 30.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (drive.isRecording) Color.White else MaterialTheme.colorScheme.onSurface,
+                            )
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text(
+                                text = "km/h",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (drive.isRecording) Color(0xFF6EE7B7) else MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(bottom = 5.dp),
+                            )
+                        }
+                    }
+                }
+
+                Surface(
+                    color = if (drive.isRecording) Color(0xFF064E3B) else MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.weight(1.15f),
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                        Text(
+                            text = if (drive.isRecording) "ทริป +${formatMoney2Dec(drive.estimatedOdoKmDelta)} km" else "เลขไมล์ ODO",
+                            fontSize = 11.sp,
+                            color = if (drive.isRecording) Color(0xFF34D399) else MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = if (drive.isRecording) FontWeight.Bold else FontWeight.Normal,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = "${"%,.1f".format(state.liveEstimatedOdoKm)} km",
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = if (drive.isRecording) Color.White else MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+
+            // 4 Compact Telemetry Sub-Tiles
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                InstrumentSubTile(
+                    label = "หม้อน้ำ",
+                    value = coolantC?.let { "${it.toInt()}°C" } ?: "-",
+                    isRecording = drive.isRecording,
+                    isAlert = coolantC != null && coolantC >= 105.0,
+                    onClick = onNavigateObd,
+                    modifier = Modifier.weight(1f),
+                )
+                InstrumentSubTile(
+                    label = "แบต",
+                    value = batteryV?.let { "${formatMoney2Dec(it)}V" } ?: "-",
+                    isRecording = drive.isRecording,
+                    isAlert = batteryV != null && (batteryV < 12.1 || batteryV > 14.8),
+                    onClick = onNavigateObd,
+                    modifier = Modifier.weight(1f),
+                )
+                InstrumentSubTile(
+                    label = if (vehicle.fuelMode == VehicleFuelMode.EV) "km/kWh" else "กม./ล.",
+                    value = formatMoney2Dec(state.avgKmPerUnit),
+                    isRecording = drive.isRecording,
+                    isAlert = false,
+                    onClick = onNavigateFuel,
+                    modifier = Modifier.weight(1f),
+                )
+                InstrumentSubTile(
+                    label = "PSI • ฿/กม.",
+                    value = "$psiText • ฿${formatMoney2Dec(state.avgCostPerKm)}",
+                    isRecording = drive.isRecording,
+                    isAlert = false,
+                    onClick = onNavigateMaintenance,
+                    modifier = Modifier.weight(1.35f),
+                )
+            }
+
+            if (urgentForecasts.isNotEmpty()) {
+                Surface(
+                    onClick = onNavigateMaintenance,
+                    color = if (hasOverdue) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.tertiaryContainer,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    val top = urgentForecasts.first()
+                    Text(
+                        text = "⚠ ${top.schedule.titleTh} (${urgentForecasts.size} รายการ) • แตะดู",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (hasOverdue) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onTertiaryContainer,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            // Quick Action Chips Row (all reachable in 1 tap from Top-Left)
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                FilterChip(
+                    selected = false,
+                    onClick = onOdoCalibrateClick,
+                    label = { Text("เทียบไมล์ ODO", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) },
+                )
+                FilterChip(
+                    selected = false,
+                    onClick = onNavigateFuel,
+                    label = { Text("+ น้ำมัน/EV", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) },
+                )
+                FilterChip(
+                    selected = false,
+                    onClick = onParkClick,
+                    label = { Text("จุดจอด GPS", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) },
+                )
+                FilterChip(
+                    selected = false,
+                    onClick = onTollClick,
+                    label = { Text("+ ทางด่วน", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) },
+                )
+                FilterChip(
+                    selected = false,
+                    onClick = onWashClick,
+                    label = { Text("+ ล้างรถ", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) },
+                )
+                if (!state.autoTripOnHeadUnitBoot) {
+                    FilterChip(
+                        selected = true,
+                        onClick = onEnableHeadUnitAutoTrip,
+                        label = { Text("เปิด Auto-Trip จอรถ", fontSize = 12.sp, fontWeight = FontWeight.Bold) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InCarInstrumentClusterCard(
+    state: CarHubUiState,
+    elapsedSeconds: Long,
+    isAutomotive: Boolean,
+    onNavigateSettings: () -> Unit,
+    onNavigateObd: () -> Unit,
+    onStartDriveTrip: () -> Unit,
+    onStopDriveTrip: () -> Unit,
+) {
+    val vehicle = state.activeVehicle
+    val drive = state.activeDrive
+    val latestObd = state.obdTelemetry.firstOrNull()
+    val snap = state.liveObdSnapshot
+    val coolantC = snap?.coolantTempC ?: latestObd?.coolantTempC
+    val batteryV = snap?.batteryVoltage ?: latestObd?.batteryVoltage
+    val displaySpeed = if (drive.isRecording) {
+        drive.liveSpeedKmh.toInt()
+    } else {
+        (snap?.speedKmh ?: latestObd?.speedKmh ?: 0.0).toInt()
+    }
+    val psiSchedule = state.schedules.firstOrNull { it.itemKey == "tire_pressure" }
+    val psiText = if (psiSchedule?.frontPsiTarget != null) {
+        "${psiSchedule.frontPsiTarget.toInt()}/${psiSchedule.rearPsiTarget?.toInt() ?: psiSchedule.frontPsiTarget.toInt()}"
+    } else {
+        "33/32"
+    }
+
+    val pulseTransition = rememberInfiniteTransition(label = "cockpitPulse")
+    val pulseAlpha by pulseTransition.animateFloat(
+        initialValue = 0.4f,
+        targetValue = 1.0f,
+        animationSpec = infiniteRepeatable(animation = tween(850), repeatMode = RepeatMode.Reverse),
+        label = "cockpitPulseAlpha",
+    )
+
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (drive.isRecording) Color(0xFF042F2E) else MaterialTheme.colorScheme.surface,
+        ),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (vehicle == null) {
+                Text("ยังไม่มีรถยนต์ในระบบ", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text(
+                    text = "เพิ่มรถยนต์คันแรกเพื่อเปิดใช้งานค็อกพิทจอรถ จับทริป GPS และบันทึกที่จอดอัตโนมัติ",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Button(
+                    onClick = onNavigateSettings,
+                    modifier = Modifier.fillMaxWidth().height(58.dp),
+                ) {
+                    Text("+ เพิ่มรถยนต์คันแรก", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                }
+                return@Column
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "${vehicle.name} • ${vehicle.plateNumber.ifBlank { vehicle.makeModel }}",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = if (drive.isRecording) Color.White else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "${vehicle.makeModel} (${vehicle.fuelMode.name}) • Ratio ×${"%.3f".format(vehicle.odoScaleRatio)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (drive.isRecording) Color(0xFFA7F3D0) else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                Surface(
+                    color = if (drive.isRecording) Color(0xFF065F46) else MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(999.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(9.dp)
+                                .alpha(if (drive.isRecording) pulseAlpha else 1f)
+                                .background(
+                                    if (drive.isRecording) Color(0xFF34D399) else MaterialTheme.colorScheme.primary,
+                                    CircleShape,
+                                ),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        val triggerNames = drive.activeTriggers.joinToString("+") { triggerShortLabel(it) }
+                        Text(
+                            text = if (drive.isRecording) "REC ($triggerNames)" else "STANDBY",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (drive.isRecording) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Surface(
+                    color = if (drive.isRecording) Color(0xFF064E3B) else MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                        Text(
+                            text = "ความเร็ว (GPS/OBD)",
+                            fontSize = 11.sp,
+                            color = if (drive.isRecording) Color(0xFFA7F3D0) else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Row(verticalAlignment = Alignment.Bottom) {
+                            Text(
+                                text = "$displaySpeed",
+                                fontSize = if (isAutomotive) 38.sp else 32.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (drive.isRecording) Color.White else MaterialTheme.colorScheme.onSurface,
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "km/h",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (drive.isRecording) Color(0xFF6EE7B7) else MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(bottom = 6.dp),
+                            )
+                        }
+                    }
+                }
+
+                Surface(
+                    color = if (drive.isRecording) Color(0xFF064E3B) else MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.weight(1.1f),
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                        Text(
+                            text = if (drive.isRecording) "ระยะทริปนี้ • ${formatDuration(elapsedSeconds)}" else "ไมล์ประเมินปัจจุบัน (ODO)",
+                            fontSize = 11.sp,
+                            color = if (drive.isRecording) Color(0xFFA7F3D0) else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = if (drive.isRecording) {
+                                "+${formatMoney2Dec(drive.estimatedOdoKmDelta)} km"
+                            } else {
+                                "${"%,.1f".format(state.liveEstimatedOdoKm)} km"
+                            },
+                            fontSize = if (isAutomotive) 26.sp else 24.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = if (drive.isRecording) Color(0xFF34D399) else MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                        )
+                        if (drive.isRecording) {
+                            Text(
+                                text = "ODO ${"%,.1f".format(state.liveEstimatedOdoKm)} km",
+                                fontSize = 12.sp,
+                                color = Color(0xFFD1FAE5),
                             )
                         }
                     }
                 }
             }
-        }
 
-        // 4. Driving Summary & Chart Card (Avg Day / Week / Month)
-        item {
-            DrivingSummaryChartCard(summary = state.drivingSummary)
-        }
-
-        // 5. Quick Actions
-        item {
-            Text("Quick Actions", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-            Spacer(modifier = Modifier.height(6.dp))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton(onClick = { onNavigate(CarHubTab.FUEL) }, modifier = Modifier.weight(1f)) {
-                    Text("+ Fuel", maxLines = 1)
-                }
-                FilledTonalButton(onClick = onQuickWash, modifier = Modifier.weight(1f)) {
-                    Text("+ Wash", maxLines = 1)
-                }
-                OutlinedButton(onClick = onQuickSaveParking, modifier = Modifier.weight(1f)) {
-                    Text("Park", maxLines = 1)
-                }
-            }
-        }
-
-        item {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(
-                    text = "30-90 Day Budget Forecast (${state.upcomingObligations.size})",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                InstrumentSubTile(
+                    label = "หม้อน้ำ",
+                    value = coolantC?.let { "${it.toInt()}°C" } ?: "-",
+                    isRecording = drive.isRecording,
+                    isAlert = coolantC != null && coolantC >= 105.0,
+                    onClick = onNavigateObd,
+                    modifier = Modifier.weight(1f),
                 )
-                Text(
-                    text = "Total ฿${formatCurrencyComma(state.upcomingObligations.sumOf { it.estimatedAmount })}",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.primary,
+                InstrumentSubTile(
+                    label = "แบต/ชาร์จ",
+                    value = batteryV?.let { "${formatMoney2Dec(it)}V" } ?: "-",
+                    isRecording = drive.isRecording,
+                    isAlert = batteryV != null && (batteryV < 12.1 || batteryV > 14.8),
+                    onClick = onNavigateObd,
+                    modifier = Modifier.weight(1f),
+                )
+                InstrumentSubTile(
+                    label = if (vehicle.fuelMode == VehicleFuelMode.EV) "km/kWh" else "กม./ลิตร",
+                    value = formatMoney2Dec(state.avgKmPerUnit),
+                    isRecording = drive.isRecording,
+                    isAlert = false,
+                    onClick = null,
+                    modifier = Modifier.weight(1f),
+                )
+                InstrumentSubTile(
+                    label = "฿/กม. • PSI",
+                    value = "฿${formatMoney2Dec(state.avgCostPerKm)} • $psiText",
+                    isRecording = drive.isRecording,
+                    isAlert = false,
+                    onClick = null,
+                    modifier = Modifier.weight(1.25f),
                 )
             }
-        }
 
-        items(state.upcomingObligations.take(6)) { obl ->
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+            if (drive.isRecording) {
+                Button(
+                    onClick = onStopDriveTrip,
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().height(58.dp),
                 ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                        Text(obl.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                        val daysText = obl.remainingDays?.let { d ->
-                            if (d < 0) "Overdue ${-d}d" else "${d}d"
-                        } ?: "-"
-                        val kmText = obl.remainingKm?.let { k ->
-                            if (k < 0) "Overdue ${-k.toInt()} km" else "${k.toInt()} km"
-                        } ?: "-"
-                        Text(
-                            text = "Due ${obl.dueDate} • $kmText / $daysText (${obl.confidence})",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    Text("จบทริป & บันทึกจุดจอดอัตโนมัติ", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                }
+            } else {
+                Button(
+                    onClick = onStartDriveTrip,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().height(58.dp),
+                ) {
+                    Icon(Icons.Default.GpsFixed, contentDescription = null, modifier = Modifier.size(22.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("เริ่มจับทริป GPS ทันที", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InstrumentSubTile(
+    label: String,
+    value: String,
+    isRecording: Boolean,
+    isAlert: Boolean,
+    onClick: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    val bg = when {
+        isAlert -> MaterialTheme.colorScheme.errorContainer
+        isRecording -> Color(0xFF065F46)
+        else -> MaterialTheme.colorScheme.surfaceVariant
+    }
+    val fg = when {
+        isAlert -> MaterialTheme.colorScheme.onErrorContainer
+        isRecording -> Color.White
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+    val subFg = when {
+        isAlert -> MaterialTheme.colorScheme.onErrorContainer
+        isRecording -> Color(0xFFA7F3D0)
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    Surface(
+        onClick = onClick ?: {},
+        enabled = onClick != null,
+        color = bg,
+        shape = RoundedCornerShape(12.dp),
+        modifier = modifier,
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp)) {
+            Text(text = label, fontSize = 10.sp, color = subFg, maxLines = 1)
+            Text(text = value, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = fg, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+private fun InCarQuickActionsGrid(
+    hasVehicle: Boolean,
+    buttonHeightDp: Int,
+    onFuelClick: () -> Unit,
+    onParkClick: () -> Unit,
+    onOdoCalibrateClick: () -> Unit,
+    onTollClick: () -> Unit,
+    onWashClick: () -> Unit,
+    onMapsClick: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = "ทางลัดสำหรับใช้งานในรถ (Quick Cockpit Actions)",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+        )
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            QuickCockpitTile(
+                icon = Icons.Default.LocalGasStation,
+                label = "เติมน้ำมัน / EV",
+                enabled = true,
+                heightDp = buttonHeightDp,
+                onClick = onFuelClick,
+                modifier = Modifier.weight(1f),
+            )
+            QuickCockpitTile(
+                icon = Icons.Default.LocalParking,
+                label = "บันทึกจุดจอด GPS",
+                enabled = hasVehicle,
+                heightDp = buttonHeightDp,
+                onClick = onParkClick,
+                modifier = Modifier.weight(1f),
+            )
+            QuickCockpitTile(
+                icon = Icons.Default.Speed,
+                label = "เทียบไมล์ ODO",
+                enabled = hasVehicle,
+                heightDp = buttonHeightDp,
+                onClick = onOdoCalibrateClick,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            QuickCockpitTile(
+                icon = Icons.Default.Toll,
+                label = "ทางด่วน / M-Flow",
+                enabled = hasVehicle,
+                heightDp = buttonHeightDp,
+                onClick = onTollClick,
+                modifier = Modifier.weight(1f),
+            )
+            QuickCockpitTile(
+                icon = Icons.Default.LocalCarWash,
+                label = "ล้างรถด่วน 280฿",
+                enabled = hasVehicle,
+                heightDp = buttonHeightDp,
+                onClick = onWashClick,
+                modifier = Modifier.weight(1f),
+            )
+            QuickCockpitTile(
+                icon = Icons.Default.Map,
+                label = "เปิด Google Maps",
+                enabled = true,
+                heightDp = buttonHeightDp,
+                onClick = onMapsClick,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun QuickCockpitTile(
+    icon: ImageVector,
+    label: String,
+    enabled: Boolean,
+    heightDp: Int,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    FilledTonalButton(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(14.dp),
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+        modifier = modifier.height(heightDp.dp),
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(22.dp))
+            Spacer(modifier = Modifier.height(3.dp))
+            Text(
+                text = label,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun QuickTollPresetDialog(
+    isLandscapeWide: Boolean,
+    onDismiss: () -> Unit,
+    onSubmit: (TollOtherCategory, String, Double) -> Unit,
+) {
+    var selectedCategory by remember { mutableStateOf(TollOtherCategory.EASY_PASS) }
+    var selectedAmount by remember { mutableStateOf("50") }
+    var showNumpad by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("บันทึกค่าทางด่วน / ที่จอดด่วน", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf(
+                        TollOtherCategory.EASY_PASS to "Easy Pass",
+                        TollOtherCategory.M_FLOW to "M-Flow",
+                        TollOtherCategory.PARKING to "ค่าจอดรถ",
+                    ).forEach { (cat, label) ->
+                        FilterChip(
+                            selected = selectedCategory == cat,
+                            onClick = { selectedCategory = cat },
+                            label = { Text(label, fontWeight = FontWeight.SemiBold) },
                         )
                     }
-                    Text(
-                        text = "฿${formatCurrencyComma(obl.estimatedAmount)}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.secondary,
-                    )
                 }
+                Text("เลือกยอดด่วน (฿):", style = MaterialTheme.typography.labelLarge)
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf(30, 50, 60, 80, 100, 300).forEach { amt ->
+                        FilterChip(
+                            selected = selectedAmount == amt.toString(),
+                            onClick = { selectedAmount = amt.toString() },
+                            label = { Text("${amt}฿", fontWeight = FontWeight.Bold) },
+                        )
+                    }
+                }
+                OutlinedButton(
+                    onClick = { showNumpad = true },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
+                ) {
+                    Icon(Icons.Default.Dialpad, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("กำหนดยอดเอง: ฿$selectedAmount", fontWeight = FontWeight.SemiBold)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val amt = selectedAmount.toDoubleOrNull() ?: 50.0
+                    val title = when (selectedCategory) {
+                        TollOtherCategory.M_FLOW -> "M-Flow Toll"
+                        TollOtherCategory.PARKING -> "Parking Fee"
+                        else -> "Easy Pass Toll"
+                    }
+                    onSubmit(selectedCategory, title, amt)
+                },
+                modifier = Modifier.heightIn(min = 50.dp),
+            ) {
+                Text("บันทึก ฿$selectedAmount", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("ยกเลิก") }
+        },
+    )
+
+    if (showNumpad) {
+        CarTouchNumpadDialog(
+            title = "ยอดค่าทางด่วน / ที่จอด (฿)",
+            initialValue = selectedAmount,
+            unitLabel = "฿",
+            isLandscapeWide = isLandscapeWide,
+            presets = listOf(
+                NumpadPreset("30฿", value = "30"),
+                NumpadPreset("50฿", value = "50"),
+                NumpadPreset("60฿", value = "60"),
+                NumpadPreset("80฿", value = "80"),
+                NumpadPreset("100฿", value = "100"),
+                NumpadPreset("300฿", value = "300"),
+            ),
+            onDismiss = { showNumpad = false },
+            onConfirm = { picked ->
+                selectedAmount = if (picked % 1.0 == 0.0) picked.toInt().toString() else formatMoney2Dec(picked)
+                showNumpad = false
+            },
+        )
+    }
+}
+
+@Composable
+private fun YearlyRolloverCard(
+    activeYear: Int,
+    nextYear: Int,
+    onRollover: () -> Unit,
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Text(
+                text = "Yearly Rollover (${activeYear}_CarHub -> ${nextYear}_CarHub)",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "1-click carry over Vehicles (latest ODO), active Maintenance/PSI/Renewal schedules, Geofences & EmergencyDocs; starts fresh $nextYear logs.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Button(onClick = onRollover, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Rollover to ${nextYear}_CarHub")
             }
         }
+    }
+}
 
-        item {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(12.dp)) {
-                    Text("HUB_OUTBOX Sync Queue", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                    val pending = state.hubOutbox.count { it.status == "pending_review" }
+@Composable
+private fun MaintenanceAlertCard(
+    urgentForecasts: List<com.carhub.app.domain.ScheduleForecast>,
+    hasOverdue: Boolean,
+    onViewAll: () -> Unit,
+) {
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = if (hasOverdue) {
+                MaterialTheme.colorScheme.errorContainer
+            } else {
+                MaterialTheme.colorScheme.tertiaryContainer
+            }
+        ),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    Icon(
+                        imageVector = if (hasOverdue) Icons.Default.WarningAmber else Icons.Default.Build,
+                        contentDescription = null,
+                        tint = if (hasOverdue) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.tertiary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "${state.hubOutbox.size} total events ($pending pending_review) • sourceApp: car_hub",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        text = if (hasOverdue) {
+                            "เลยกำหนด / ใกล้ถึงรอบซ่อมบำรุง (${urgentForecasts.size} รายการ)"
+                        } else {
+                            "ใกล้ถึงรอบซ่อมบำรุงแล้ว (${urgentForecasts.size} รายการ)"
+                        },
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
                     )
                 }
+                TextButton(onClick = onViewAll) {
+                    Text("ดูทั้งหมด")
+                }
             }
+
+            urgentForecasts.take(3).forEach { f ->
+                val remKmText = f.remainingKm?.let { rem ->
+                    if (rem <= 0.0) "เลย ${-rem.toInt()} km" else "อีก ${rem.toInt()} km"
+                }
+                val remDaysText = f.remainingDays?.let { d ->
+                    if (d <= 0L) "เลย ${-d} วัน" else "อีก $d วัน"
+                }
+                val dueDetail = listOfNotNull(remKmText, remDaysText).joinToString(" / ")
+                Text(
+                    text = "• ${f.schedule.titleTh}: $dueDetail",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ForecastHeaderRow(state: CarHubUiState) {
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(
+            text = "30-90 Day Budget Forecast (${state.upcomingObligations.size})",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+        )
+        Text(
+            text = "Total ฿${formatCurrencyComma(state.upcomingObligations.sumOf { it.estimatedAmount })}",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.primary,
+        )
+    }
+}
+
+@Composable
+private fun ObligationItemCard(obl: com.carhub.app.data.model.UpcomingObligation) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                Text(obl.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                val daysText = obl.remainingDays?.let { d ->
+                    if (d < 0) "Overdue ${-d}d" else "${d}d"
+                } ?: "-"
+                val kmText = obl.remainingKm?.let { k ->
+                    if (k < 0) "Overdue ${-k.toInt()} km" else "${k.toInt()} km"
+                } ?: "-"
+                Text(
+                    text = "Due ${obl.dueDate} • $kmText / $daysText (${obl.confidence})",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Text(
+                text = "฿${formatCurrencyComma(obl.estimatedAmount)}",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.secondary,
+            )
+        }
+    }
+}
+
+@Composable
+private fun HubOutboxSummaryCard(state: CarHubUiState) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text("HUB_OUTBOX Sync Queue", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            val pending = state.hubOutbox.count { it.status == "pending_review" }
+            Text(
+                text = "${state.hubOutbox.size} total events ($pending pending_review) • sourceApp: car_hub",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
@@ -374,20 +1453,12 @@ private fun LiveTrackingStatusBanner(
                 }
                 Spacer(modifier = Modifier.width(8.dp))
                 Column {
-                    val triggerNames = drive.activeTriggers.joinToString("+") {
-                        when (it) {
-                            TriggerSource.ANDROID_AUTO -> "AA"
-                            TriggerSource.BT_STEREO -> "BT"
-                            TriggerSource.OBD_AUTO -> "OBD"
-                            TriggerSource.MANUAL -> "Manual"
-                            TriggerSource.UNLOGGED_BUCKET -> "Auto"
-                        }
-                    }
+                    val triggerNames = drive.activeTriggers.joinToString("+") { triggerShortLabel(it) }
                     Text(
                         text = when {
                             drive.isRecording -> "App ทำงานอยู่ • จับ GPS ($triggerNames)"
                             aaConnected -> "เชื่อมต่อ Android Auto อยู่ • พร้อมจับ GPS"
-                            else -> "พร้อมทำงาน • รอจับ GPS อัตโนมัติ (BT / AA)"
+                            else -> "พร้อมทำงาน • รอจับ GPS อัตโนมัติ (BT / AA / จอรถ)"
                         },
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
@@ -396,7 +1467,7 @@ private fun LiveTrackingStatusBanner(
                     Text(
                         text = if (drive.isRecording) {
                             val gpsFixStr = if (drive.lastLat != null) "ล็อกพิกัด GPS แล้ว" else "กำลังหาพิกัด GPS..."
-                            "${formatMoney2Dec(drive.rawGpsKm)} km • $gpsFixStr"
+                            "${formatMoney2Dec(drive.rawGpsKm)} km • ${drive.liveSpeedKmh.toInt()} km/h • $gpsFixStr"
                         } else {
                             "เริ่มบันทึกอัตโนมัติทันทีเมื่อเชื่อม Bluetooth รถ หรือ Android Auto"
                         },
@@ -422,6 +1493,26 @@ private fun LiveTrackingStatusBanner(
                 }
             }
         }
+    }
+}
+
+private fun triggerShortLabel(trigger: TriggerSource): String = when (trigger) {
+    TriggerSource.ANDROID_AUTO -> "AA"
+    TriggerSource.BT_STEREO -> "BT"
+    TriggerSource.OBD_AUTO -> "OBD"
+    TriggerSource.HEAD_UNIT -> "จอรถ"
+    TriggerSource.MANUAL -> "Manual"
+    TriggerSource.UNLOGGED_BUCKET -> "Auto"
+}
+
+private fun formatDuration(totalSec: Long): String {
+    val hrs = totalSec / 3600L
+    val mins = (totalSec % 3600L) / 60L
+    val secs = totalSec % 60L
+    return if (hrs > 0L) {
+        String.format(java.util.Locale.US, "%d:%02d:%02d", hrs, mins, secs)
+    } else {
+        String.format(java.util.Locale.US, "%02d:%02d", mins, secs)
     }
 }
 

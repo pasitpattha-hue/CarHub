@@ -1,21 +1,20 @@
 package com.carhub.app.ui.screens
 
 import android.Manifest
-import android.annotation.SuppressLint
-import android.content.Context
 import android.content.pm.PackageManager
-import android.location.Location
-import android.location.LocationManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -24,6 +23,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -36,6 +36,7 @@ import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
@@ -56,6 +57,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.carhub.app.data.model.VehicleFuelMode
 import com.carhub.app.data.model.formatCurrencyComma
@@ -65,23 +67,28 @@ import com.carhub.app.domain.NearbyStationResult
 import com.carhub.app.domain.OdoSanityGuard
 import com.carhub.app.domain.ThaiFuelStationCatalog
 import com.carhub.app.domain.ThaiStationBrand
+import com.carhub.app.ui.adaptive.CarHubWindowSpec
+import com.carhub.app.ui.components.CarTouchNumpadDialog
+import com.carhub.app.ui.components.NumpadPreset
+import com.carhub.app.ui.components.resolveCurrentGpsLocation
 import com.carhub.app.ui.viewmodel.CarHubUiState
-import com.google.android.gms.location.LocationServices
-import com.google.android.gms.location.Priority
-import com.google.android.gms.tasks.CancellationTokenSource
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withTimeoutOrNull
 import java.time.LocalDate
-import kotlin.coroutines.resume
 import kotlin.math.roundToInt
 
 private val QUICK_AMOUNT_PRESETS = listOf(300, 500, 800, 1000, 1500)
+
+private enum class FuelNumpadField {
+    ODO,
+    AMOUNT,
+    PRICE,
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FuelLogScreen(
     state: CarHubUiState,
+    windowSpec: CarHubWindowSpec,
     onReadObdFuelTicks: () -> Unit,
     onAddFuelLog: (
         date: String,
@@ -121,7 +128,7 @@ fun FuelLogScreen(
             if (state.liveEstimatedOdoKm % 1.0 == 0.0) {
                 state.liveEstimatedOdoKm.toInt().toString()
             } else {
-                state.liveEstimatedOdoKm.toString()
+                formatMoney2Dec(state.liveEstimatedOdoKm)
             }
         )
     }
@@ -157,6 +164,7 @@ fun FuelLogScreen(
     var isFullTank by remember { mutableStateOf(true) }
     var ticksBefore by remember { mutableDoubleStateOf(3.0) }
     var ticksAfter by remember(totalTicks) { mutableDoubleStateOf(totalTicks.toDouble()) }
+    var activeNumpadField by remember { mutableStateOf<FuelNumpadField?>(null) }
 
     val obdTicks = state.liveObdSnapshot?.fuelTicks
     val enteredOdo = odoText.toDoubleOrNull() ?: 0.0
@@ -180,7 +188,7 @@ fun FuelLogScreen(
         isFindingStation = true
         nearbyStatusText = "กำลังค้นหาปั๊มจากพิกัด GPS ปัจจุบัน..."
         scope.launch {
-            val loc = resolveFuelGpsLocation(context)
+            val loc = resolveCurrentGpsLocation(context)
             if (loc == null) {
                 isFindingStation = false
                 nearbyStatusText = "ไม่พบสัญญาณ GPS — เลือกปั๊มจากรายการด้านล่างได้เลย"
@@ -215,407 +223,561 @@ fun FuelLogScreen(
         }
     }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        item {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = if (isEv) "บันทึกชาร์จไฟ EV" else "บันทึกเติมน้ำมัน",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        FilledTonalButton(
-                            onClick = {
-                                val fine = ContextCompat.checkSelfPermission(
-                                    context,
-                                    Manifest.permission.ACCESS_FINE_LOCATION,
-                                ) == PackageManager.PERMISSION_GRANTED
-                                val coarse = ContextCompat.checkSelfPermission(
-                                    context,
-                                    Manifest.permission.ACCESS_COARSE_LOCATION,
-                                ) == PackageManager.PERMISSION_GRANTED
-                                if (fine || coarse) {
-                                    fetchNearbyStationsFromGps()
-                                } else {
-                                    gpsPermissionLauncher.launch(
-                                        arrayOf(
-                                            Manifest.permission.ACCESS_FINE_LOCATION,
-                                            Manifest.permission.ACCESS_COARSE_LOCATION,
-                                        )
-                                    )
-                                }
-                            },
-                            enabled = !isFindingStation,
-                        ) {
-                            if (isFindingStation) {
-                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+    @Composable
+    fun FuelEntryFormCard() {
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = if (isEv) "บันทึกชาร์จไฟ EV" else "บันทึกเติมน้ำมัน",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    FilledTonalButton(
+                        onClick = {
+                            val fine = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                            ) == PackageManager.PERMISSION_GRANTED
+                            val coarse = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.ACCESS_COARSE_LOCATION,
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (fine || coarse) {
+                                fetchNearbyStationsFromGps()
                             } else {
-                                Icon(Icons.Default.MyLocation, contentDescription = null, modifier = Modifier.size(16.dp))
-                            }
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(if (isEv) "หาสถานี EV ใกล้ฉัน" else "หาปั๊มใกล้ฉัน")
-                        }
-                    }
-
-                    nearbyStatusText?.let { status ->
-                        Text(
-                            text = status,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-
-                    if (nearbyStations.isNotEmpty()) {
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            nearbyStations.forEach { st ->
-                                val isSelected = customBranchText == st.displayName && selectedBrand == st.brand
-                                FilterChip(
-                                    selected = isSelected,
-                                    onClick = { selectStationResult(st) },
-                                    label = { Text("${st.brand.shortName} (${st.distanceMeters.roundToInt()}ม.)") },
+                                gpsPermissionLauncher.launch(
+                                    arrayOf(
+                                        Manifest.permission.ACCESS_FINE_LOCATION,
+                                        Manifest.permission.ACCESS_COARSE_LOCATION,
+                                    )
                                 )
                             }
+                        },
+                        enabled = !isFindingStation,
+                        modifier = Modifier.heightIn(min = if (windowSpec.isAutomotiveSizing) 48.dp else 40.dp),
+                    ) {
+                        if (isFindingStation) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Default.MyLocation, contentDescription = null, modifier = Modifier.size(16.dp))
                         }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(if (isEv) "หาสถานี EV ใกล้ฉัน" else "หาปั๊มใกล้ฉัน")
                     }
+                }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = dateText,
-                            onValueChange = { dateText = it },
-                            label = { Text("วันที่") },
-                            modifier = Modifier.weight(1f),
-                            singleLine = true,
-                        )
-                        OutlinedTextField(
-                            value = odoText,
-                            onValueChange = { odoText = it },
-                            label = { Text("เลขไมล์ ODO (km)") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            modifier = Modifier.weight(1f),
-                            singleLine = true,
-                        )
-                    }
+                nearbyStatusText?.let { status ->
+                    Text(
+                        text = status,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = amountText,
-                            onValueChange = { amountText = it },
-                            label = { Text("จำนวนเงินที่เติม (฿)") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            modifier = Modifier.weight(1f),
-                            singleLine = true,
-                        )
-                        OutlinedTextField(
-                            value = priceText,
-                            onValueChange = { priceText = it },
-                            label = { Text(if (isEv) "ราคา (฿/kWh)" else "ราคาน้ำมัน (฿/ลิตร)") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            modifier = Modifier.weight(1f),
-                            singleLine = true,
-                        )
-                    }
-
+                if (nearbyStations.isNotEmpty()) {
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        QUICK_AMOUNT_PRESETS.forEach { preset ->
+                        nearbyStations.forEach { st ->
+                            val isSelected = customBranchText == st.displayName && selectedBrand == st.brand
                             FilterChip(
-                                selected = amountText == preset.toString(),
-                                onClick = { amountText = preset.toString() },
-                                label = { Text("${"%,d".format(preset)}฿") },
+                                selected = isSelected,
+                                onClick = { selectStationResult(st) },
+                                label = { Text("${st.brand.shortName} (${st.distanceMeters.roundToInt()}ม.)") },
                             )
                         }
                     }
+                }
 
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            text = if (computedUnits > 0.0) {
-                                "ปริมาณที่คำนวณได้: ${formatMoney2Dec(computedUnits)} $unitLabel (จาก ฿${formatCurrencyComma(enteredAmount)} ÷ ฿${formatMoney2Dec(enteredPrice)})"
-                            } else {
-                                "กรอกจำนวนเงินและราคาต่อหน่วย เพื่อคำนวณปริมาณอัตโนมัติ"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        )
-                    }
-
-                    // Thai Station Brand Dropdown
-                    ExposedDropdownMenuBox(
-                        expanded = brandDropdownExpanded,
-                        onExpandedChange = { brandDropdownExpanded = it },
-                    ) {
-                        OutlinedTextField(
-                            value = if (customBranchText.isNotBlank() && selectedBrand != ThaiStationBrand.OTHER) {
-                                "${selectedBrand.displayNameTh} • $customBranchText"
-                            } else {
-                                selectedBrand.displayNameTh
-                            },
-                            onValueChange = {},
-                            readOnly = true,
-                            label = { Text(if (isEv) "สถานีชาร์จ EV" else "ปั๊มน้ำมัน (ไทย)") },
-                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = brandDropdownExpanded) },
-                            modifier = Modifier
-                                .menuAnchor(MenuAnchorType.PrimaryNotEditable)
-                                .fillMaxWidth(),
-                            singleLine = true,
-                        )
-                        ExposedDropdownMenu(
-                            expanded = brandDropdownExpanded,
-                            onDismissRequest = { brandDropdownExpanded = false },
-                        ) {
-                            brandOptions.forEach { brand ->
-                                DropdownMenuItem(
-                                    text = { Text(brand.displayNameTh) },
-                                    onClick = {
-                                        selectedBrand = brand
-                                        if (brand != ThaiStationBrand.OTHER) {
-                                            customBranchText = ""
-                                        }
-                                        gradeText = ThaiFuelStationCatalog.pickBestMatchingGrade(
-                                            currentGrade = gradeText,
-                                            targetBrand = brand,
-                                            fuelMode = fuelMode,
-                                        )
-                                        brandDropdownExpanded = false
-                                    },
-                                )
-                            }
-                        }
-                    }
-
-                    if (selectedBrand == ThaiStationBrand.OTHER) {
-                        OutlinedTextField(
-                            value = customBranchText,
-                            onValueChange = { customBranchText = it },
-                            label = { Text("ระบุชื่อปั๊ม / สาขา (ถ้ามี)") },
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true,
-                        )
-                    }
-
-                    // Brand-Aware Fuel Grade Dropdown
-                    ExposedDropdownMenuBox(
-                        expanded = gradeDropdownExpanded,
-                        onExpandedChange = { gradeDropdownExpanded = it },
-                    ) {
-                        OutlinedTextField(
-                            value = gradeText,
-                            onValueChange = {},
-                            readOnly = true,
-                            label = { Text(if (isEv) "หัวชาร์จ / เครือข่าย" else "ชนิดน้ำมัน (${selectedBrand.shortName})") },
-                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = gradeDropdownExpanded) },
-                            modifier = Modifier
-                                .menuAnchor(MenuAnchorType.PrimaryNotEditable)
-                                .fillMaxWidth(),
-                            singleLine = true,
-                        )
-                        ExposedDropdownMenu(
-                            expanded = gradeDropdownExpanded,
-                            onDismissRequest = { gradeDropdownExpanded = false },
-                        ) {
-                            gradeOptions.forEach { option ->
-                                DropdownMenuItem(
-                                    text = { Text(option) },
-                                    onClick = {
-                                        gradeText = option
-                                        gradeDropdownExpanded = false
-                                    },
-                                )
-                            }
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(if (isEv) "ชาร์จเต็ม (Full)" else "เติมเต็มถัง (Full Tank)", style = MaterialTheme.typography.bodyMedium)
-                        Switch(checked = isFullTank, onCheckedChange = {
-                            isFullTank = it
-                            if (it) ticksAfter = totalTicks.toDouble()
-                        })
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "เกจก่อนเติม: $ticksBefore/$totalTicks ขีด",
-                            style = MaterialTheme.typography.labelLarge,
-                            modifier = Modifier.weight(1f),
-                        )
-                        OutlinedButton(onClick = {
-                            onReadObdFuelTicks()
-                            if (obdTicks != null) ticksBefore = obdTicks
-                        }) {
-                            Text(
-                                text = if (obdTicks != null) "OBD: $obdTicks" else "OBD 012F",
-                                maxLines = 1,
-                                softWrap = false,
-                            )
-                        }
-                    }
-                    Slider(
-                        value = ticksBefore.toFloat(),
-                        onValueChange = {
-                            ticksBefore = FuelConsumptionEngine.snapTicks(it.toDouble(), totalTicks)
-                        },
-                        valueRange = 0f..totalTicks.toFloat(),
-                        steps = (totalTicks * 2) - 1,
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = dateText,
+                        onValueChange = { dateText = it },
+                        label = { Text("วันที่") },
+                        modifier = Modifier.weight(0.95f),
+                        singleLine = true,
                     )
+                    OutlinedTextField(
+                        value = odoText,
+                        onValueChange = { odoText = it },
+                        label = { Text("เลขไมล์ ODO (km)") },
+                        trailingIcon = {
+                            IconButton(onClick = { activeNumpadField = FuelNumpadField.ODO }) {
+                                Icon(Icons.Default.Dialpad, contentDescription = "แป้นตัวเลข ODO")
+                            }
+                        },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1.15f),
+                        singleLine = true,
+                    )
+                }
 
-                    if (!isFullTank) {
-                        Text("เกจหลังเติม: $ticksAfter/$totalTicks ขีด", style = MaterialTheme.typography.labelLarge)
-                        Slider(
-                            value = ticksAfter.toFloat(),
-                            onValueChange = {
-                                ticksAfter = FuelConsumptionEngine.snapTicks(it.toDouble(), totalTicks)
-                            },
-                            valueRange = 0f..totalTicks.toFloat(),
-                            steps = (totalTicks * 2) - 1,
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = amountText,
+                        onValueChange = { amountText = it },
+                        label = { Text("จำนวนเงินที่เติม (฿)") },
+                        trailingIcon = {
+                            IconButton(onClick = { activeNumpadField = FuelNumpadField.AMOUNT }) {
+                                Icon(Icons.Default.Dialpad, contentDescription = "แป้นตัวเลขจำนวนเงิน")
+                            }
+                        },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f),
+                        singleLine = true,
+                    )
+                    OutlinedTextField(
+                        value = priceText,
+                        onValueChange = { priceText = it },
+                        label = { Text(if (isEv) "ราคา (฿/kWh)" else "ราคาน้ำมัน (฿/ลิตร)") },
+                        trailingIcon = {
+                            IconButton(onClick = { activeNumpadField = FuelNumpadField.PRICE }) {
+                                Icon(Icons.Default.Dialpad, contentDescription = "แป้นตัวเลขราคาต่อหน่วย")
+                            }
+                        },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f),
+                        singleLine = true,
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    QUICK_AMOUNT_PRESETS.forEach { preset ->
+                        FilterChip(
+                            selected = amountText == preset.toString(),
+                            onClick = { amountText = preset.toString() },
+                            label = { Text("${"%,d".format(preset)}฿", fontWeight = FontWeight.SemiBold) },
                         )
                     }
+                }
 
-                    if (sanityPreview.isNotEmpty()) {
-                        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
-                            Column(modifier = Modifier.padding(10.dp)) {
-                                Text("ODO Sanity Guard Alert", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
-                                sanityPreview.forEach { issue ->
-                                    Text("• ${issue.message}", style = MaterialTheme.typography.bodySmall)
-                                }
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = if (computedUnits > 0.0) {
+                            "ปริมาณที่คำนวณได้: ${formatMoney2Dec(computedUnits)} $unitLabel (จาก ฿${formatCurrencyComma(enteredAmount)} ÷ ฿${formatMoney2Dec(enteredPrice)})"
+                        } else {
+                            "กรอกจำนวนเงินและราคาต่อหน่วย เพื่อคำนวณปริมาณอัตโนมัติ"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
+
+                ExposedDropdownMenuBox(
+                    expanded = brandDropdownExpanded,
+                    onExpandedChange = { brandDropdownExpanded = it },
+                ) {
+                    OutlinedTextField(
+                        value = if (customBranchText.isNotBlank() && selectedBrand != ThaiStationBrand.OTHER) {
+                            "${selectedBrand.displayNameTh} • $customBranchText"
+                        } else {
+                            selectedBrand.displayNameTh
+                        },
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text(if (isEv) "สถานีชาร์จ EV" else "ปั๊มน้ำมัน (ไทย)") },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = brandDropdownExpanded) },
+                        modifier = Modifier
+                            .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                            .fillMaxWidth(),
+                        singleLine = true,
+                    )
+                    ExposedDropdownMenu(
+                        expanded = brandDropdownExpanded,
+                        onDismissRequest = { brandDropdownExpanded = false },
+                    ) {
+                        brandOptions.forEach { brand ->
+                            DropdownMenuItem(
+                                text = { Text(brand.displayNameTh) },
+                                onClick = {
+                                    selectedBrand = brand
+                                    if (brand != ThaiStationBrand.OTHER) {
+                                        customBranchText = ""
+                                    }
+                                    gradeText = ThaiFuelStationCatalog.pickBestMatchingGrade(
+                                        currentGrade = gradeText,
+                                        targetBrand = brand,
+                                        fuelMode = fuelMode,
+                                    )
+                                    brandDropdownExpanded = false
+                                },
+                            )
+                        }
+                    }
+                }
+
+                if (selectedBrand == ThaiStationBrand.OTHER) {
+                    OutlinedTextField(
+                        value = customBranchText,
+                        onValueChange = { customBranchText = it },
+                        label = { Text("ระบุชื่อปั๊ม / สาขา (ถ้ามี)") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                    )
+                }
+
+                ExposedDropdownMenuBox(
+                    expanded = gradeDropdownExpanded,
+                    onExpandedChange = { gradeDropdownExpanded = it },
+                ) {
+                    OutlinedTextField(
+                        value = gradeText,
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text(if (isEv) "หัวชาร์จ / เครือข่าย" else "ชนิดน้ำมัน (${selectedBrand.shortName})") },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = gradeDropdownExpanded) },
+                        modifier = Modifier
+                            .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                            .fillMaxWidth(),
+                        singleLine = true,
+                    )
+                    ExposedDropdownMenu(
+                        expanded = gradeDropdownExpanded,
+                        onDismissRequest = { gradeDropdownExpanded = false },
+                    ) {
+                        gradeOptions.forEach { option ->
+                            DropdownMenuItem(
+                                text = { Text(option) },
+                                onClick = {
+                                    gradeText = option
+                                    gradeDropdownExpanded = false
+                                },
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(if (isEv) "ชาร์จเต็ม (Full)" else "เติมเต็มถัง (Full Tank)", style = MaterialTheme.typography.bodyMedium)
+                    Switch(checked = isFullTank, onCheckedChange = {
+                        isFullTank = it
+                        if (it) ticksAfter = totalTicks.toDouble()
+                    })
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "เกจก่อนเติม: $ticksBefore/$totalTicks ขีด",
+                        style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedButton(onClick = {
+                        onReadObdFuelTicks()
+                        if (obdTicks != null) ticksBefore = obdTicks
+                    }) {
+                        Text(
+                            text = if (obdTicks != null) "OBD: $obdTicks" else "OBD 012F",
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+
+                TickSliderWithStepButtons(
+                    value = ticksBefore,
+                    totalTicks = totalTicks,
+                    onValueChange = { ticksBefore = it },
+                )
+
+                if (!isFullTank) {
+                    Text("เกจหลังเติม: $ticksAfter/$totalTicks ขีด", style = MaterialTheme.typography.labelLarge)
+                    TickSliderWithStepButtons(
+                        value = ticksAfter,
+                        totalTicks = totalTicks,
+                        onValueChange = { ticksAfter = it },
+                    )
+                }
+
+                if (sanityPreview.isNotEmpty()) {
+                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+                        Column(modifier = Modifier.padding(10.dp)) {
+                            Text("ODO Sanity Guard Alert", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
+                            sanityPreview.forEach { issue ->
+                                Text("• ${issue.message}", style = MaterialTheme.typography.bodySmall)
                             }
                         }
                     }
+                }
 
-                    val finalStationLabel = when {
-                        customBranchText.isNotBlank() && selectedBrand != ThaiStationBrand.OTHER ->
-                            "${selectedBrand.shortName} - $customBranchText"
-                        customBranchText.isNotBlank() -> customBranchText.trim()
-                        else -> selectedBrand.displayNameTh
-                    }
+                val finalStationLabel = when {
+                    customBranchText.isNotBlank() && selectedBrand != ThaiStationBrand.OTHER ->
+                        "${selectedBrand.shortName} - $customBranchText"
+                    customBranchText.isNotBlank() -> customBranchText.trim()
+                    else -> selectedBrand.displayNameTh
+                }
 
-                    Button(
-                        onClick = {
-                            onAddFuelLog(
-                                dateText,
-                                enteredOdo,
-                                enteredAmount,
-                                enteredPrice,
-                                isFullTank,
-                                ticksBefore,
-                                if (isFullTank) totalTicks.toDouble() else ticksAfter,
-                                finalStationLabel,
-                                gradeText,
-                            )
-                        },
-                        enabled = enteredOdo > 0.0 && enteredAmount > 0.0 && enteredPrice > 0.0 && computedUnits > 0.0,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            text = if (computedUnits > 0.0) {
-                                "บันทึกเติมน้ำมัน ฿${formatCurrencyComma(enteredAmount)} (${formatMoney2Dec(computedUnits)} $unitLabel)"
-                            } else {
-                                "บันทึกเติมน้ำมัน"
-                            }
+                Button(
+                    onClick = {
+                        onAddFuelLog(
+                            dateText,
+                            enteredOdo,
+                            enteredAmount,
+                            enteredPrice,
+                            isFullTank,
+                            ticksBefore,
+                            if (isFullTank) totalTicks.toDouble() else ticksAfter,
+                            finalStationLabel,
+                            gradeText,
                         )
-                    }
+                    },
+                    enabled = enteredOdo > 0.0 && enteredAmount > 0.0 && enteredPrice > 0.0 && computedUnits > 0.0,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = windowSpec.minTouchHeightDp.dp),
+                ) {
+                    Text(
+                        text = if (computedUnits > 0.0) {
+                            "บันทึกเติมน้ำมัน ฿${formatCurrencyComma(enteredAmount)} (${formatMoney2Dec(computedUnits)} $unitLabel)"
+                        } else {
+                            "บันทึกเติมน้ำมัน"
+                        },
+                        fontWeight = FontWeight.Bold,
+                    )
                 }
             }
         }
+    }
 
-        item {
-            Text("Fuel History (${state.fuelLogs.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-        }
+    if (windowSpec.isTwoPane) {
+        Row(
+            modifier = Modifier.fillMaxSize().padding(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            LazyColumn(
+                modifier = Modifier.weight(1.1f).fillMaxHeight(),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                item { FuelEntryFormCard() }
+            }
 
-        items(state.fuelLogs) { log ->
-            val calc = state.fuelCalculations[log.id]
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(12.dp)) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("${log.date} • ${log.fuelGrade}", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                        Text("฿${formatCurrencyComma(log.totalCost)}", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-                    }
-                    if (log.stationName.isNotBlank()) {
-                        Text(
-                            text = "สถานี: ${log.stationName}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Text(
-                        text = "ODO ${"%,.1f".format(log.odometerKm)} km • ${formatMoney2Dec(log.litersOrKwh)} $unitLabel @ ฿${formatMoney2Dec(log.pricePerUnit)} • ขีด ${log.ticksBefore ?: "-"} -> ${log.ticksAfter ?: "-"}",
-                        style = MaterialTheme.typography.bodySmall,
+            LazyColumn(
+                modifier = Modifier.weight(0.9f).fillMaxHeight(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                item {
+                    FuelEfficiencySummaryCard(
+                        isEv = isEv,
+                        avgKmPerUnit = state.avgKmPerUnit,
+                        avgCostPerKm = state.avgCostPerKm,
+                        totalLogs = state.fuelLogs.size,
                     )
-                    val kmPerUnit = calc?.kmPerUnit ?: log.computedKmPerUnit
-                    val costPerKm = calc?.costPerKm ?: log.costPerKm
-                    Text(
-                        text = "Method: ${calc?.estimationMethod ?: "LOGGED"} • ${kmPerUnit?.let { "${formatMoney2Dec(it)} km/unit" } ?: "-"} • ${costPerKm?.let { "฿${formatMoney2Dec(it)}/km" } ?: ""}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.secondary,
-                    )
-                    if (!log.sanityWarning.isNullOrBlank()) {
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text("Warning: ${log.sanityWarning}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
-                    }
                 }
+                item {
+                    Text("Fuel History (${state.fuelLogs.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                }
+                items(state.fuelLogs) { log ->
+                    FuelLogItemCard(log = log, calc = state.fuelCalculations[log.id], unitLabel = unitLabel)
+                }
+            }
+        }
+    } else {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item { FuelEntryFormCard() }
+            item {
+                Text("Fuel History (${state.fuelLogs.size})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            }
+            items(state.fuelLogs) { log ->
+                FuelLogItemCard(log = log, calc = state.fuelCalculations[log.id], unitLabel = unitLabel)
+            }
+        }
+    }
+
+    activeNumpadField?.let { field ->
+        when (field) {
+            FuelNumpadField.ODO -> {
+                CarTouchNumpadDialog(
+                    title = "เลขไมล์หน้าปัด (ODO)",
+                    initialValue = odoText,
+                    unitLabel = "km",
+                    isLandscapeWide = windowSpec.isTwoPane,
+                    presets = listOf(
+                        NumpadPreset("-5", delta = -5.0),
+                        NumpadPreset("-1", delta = -1.0),
+                        NumpadPreset("+1", delta = +1.0),
+                        NumpadPreset("+5", delta = +5.0),
+                    ),
+                    onDismiss = { activeNumpadField = null },
+                    onConfirm = { picked ->
+                        odoText = if (picked % 1.0 == 0.0) picked.toInt().toString() else formatMoney2Dec(picked)
+                        activeNumpadField = null
+                    },
+                )
+            }
+            FuelNumpadField.AMOUNT -> {
+                CarTouchNumpadDialog(
+                    title = "จำนวนเงินที่เติม (฿)",
+                    initialValue = amountText,
+                    unitLabel = "฿",
+                    isLandscapeWide = windowSpec.isTwoPane,
+                    presets = QUICK_AMOUNT_PRESETS.map { NumpadPreset("${it}฿", value = it.toString()) },
+                    previewProvider = { typed ->
+                        if (typed != null && typed > 0.0 && enteredPrice > 0.0) {
+                            val u = FuelConsumptionEngine.computeUnitsFromAmount(typed, enteredPrice)
+                            "ประมาณ ${formatMoney2Dec(u)} $unitLabel"
+                        } else null
+                    },
+                    onDismiss = { activeNumpadField = null },
+                    onConfirm = { picked ->
+                        amountText = if (picked % 1.0 == 0.0) picked.toInt().toString() else formatMoney2Dec(picked)
+                        activeNumpadField = null
+                    },
+                )
+            }
+            FuelNumpadField.PRICE -> {
+                CarTouchNumpadDialog(
+                    title = if (isEv) "ราคาต่อหน่วย (฿/kWh)" else "ราคาน้ำมัน (฿/ลิตร)",
+                    initialValue = priceText,
+                    unitLabel = if (isEv) "฿/kWh" else "฿/L",
+                    isLandscapeWide = windowSpec.isTwoPane,
+                    previewProvider = { typed ->
+                        if (typed != null && typed > 0.0 && enteredAmount > 0.0) {
+                            val u = FuelConsumptionEngine.computeUnitsFromAmount(enteredAmount, typed)
+                            "ประมาณ ${formatMoney2Dec(u)} $unitLabel"
+                        } else null
+                    },
+                    onDismiss = { activeNumpadField = null },
+                    onConfirm = { picked ->
+                        priceText = formatMoney2Dec(picked)
+                        activeNumpadField = null
+                    },
+                )
             }
         }
     }
 }
 
-@SuppressLint("MissingPermission")
-private suspend fun resolveFuelGpsLocation(context: Context): Location? {
-    val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-    val coarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
-    if (!fine && !coarse) return null
-
-    val fused = withTimeoutOrNull(4500L) {
-        suspendCancellableCoroutine<Location?> { cont ->
-            val client = LocationServices.getFusedLocationProviderClient(context)
-            val cts = CancellationTokenSource()
-            cont.invokeOnCancellation { cts.cancel() }
-            client.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, cts.token)
-                .addOnSuccessListener { loc ->
-                    if (loc != null) {
-                        if (cont.isActive) cont.resume(loc)
-                    } else {
-                        client.lastLocation
-                            .addOnSuccessListener { last -> if (cont.isActive) cont.resume(last) }
-                            .addOnFailureListener { if (cont.isActive) cont.resume(null) }
-                    }
-                }
-                .addOnFailureListener {
-                    client.lastLocation
-                        .addOnSuccessListener { last -> if (cont.isActive) cont.resume(last) }
-                        .addOnFailureListener { if (cont.isActive) cont.resume(null) }
-                }
+@Composable
+private fun TickSliderWithStepButtons(
+    value: Double,
+    totalTicks: Int,
+    onValueChange: (Double) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        FilledTonalButton(
+            onClick = {
+                onValueChange(FuelConsumptionEngine.snapTicks((value - 0.5).coerceAtLeast(0.0), totalTicks))
+            },
+            contentPadding = PaddingValues(horizontal = 10.dp),
+            modifier = Modifier.height(48.dp),
+        ) {
+            Text("-0.5", fontWeight = FontWeight.Bold)
+        }
+        Slider(
+            value = value.toFloat(),
+            onValueChange = {
+                onValueChange(FuelConsumptionEngine.snapTicks(it.toDouble(), totalTicks))
+            },
+            valueRange = 0f..totalTicks.toFloat(),
+            steps = (totalTicks * 2) - 1,
+            modifier = Modifier.weight(1f),
+        )
+        FilledTonalButton(
+            onClick = {
+                onValueChange(FuelConsumptionEngine.snapTicks((value + 0.5).coerceAtMost(totalTicks.toDouble()), totalTicks))
+            },
+            contentPadding = PaddingValues(horizontal = 10.dp),
+            modifier = Modifier.height(48.dp),
+        ) {
+            Text("+0.5", fontWeight = FontWeight.Bold)
         }
     }
-    if (fused != null) return fused
+}
 
-    return runCatching {
-        val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return@runCatching null
-        lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
-            ?: lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
-    }.getOrNull()
+@Composable
+private fun FuelEfficiencySummaryCard(
+    isEv: Boolean,
+    avgKmPerUnit: Double,
+    avgCostPerKm: Double,
+    totalLogs: Int,
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(14.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column {
+                Text(
+                    text = if (isEv) "เฉลี่ย km/kWh" else "อัตราสิ้นเปลืองเฉลี่ย",
+                    style = MaterialTheme.typography.labelSmall,
+                )
+                Text(
+                    text = "${formatMoney2Dec(avgKmPerUnit)} ${if (isEv) "km/kWh" else "กม./ลิตร"}",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                Text("ต้นทุนเฉลี่ย ($totalLogs ครั้ง)", style = MaterialTheme.typography.labelSmall)
+                Text("฿${formatMoney2Dec(avgCostPerKm)} / กม.", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun FuelLogItemCard(
+    log: com.carhub.app.data.local.FuelLogEntity,
+    calc: com.carhub.app.domain.FuelCalculationResult?,
+    unitLabel: String,
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("${log.date} • ${log.fuelGrade}", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text("฿${formatCurrencyComma(log.totalCost)}", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+            }
+            if (log.stationName.isNotBlank()) {
+                Text(
+                    text = "สถานี: ${log.stationName}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Text(
+                text = "ODO ${"%,.1f".format(log.odometerKm)} km • ${formatMoney2Dec(log.litersOrKwh)} $unitLabel @ ฿${formatMoney2Dec(log.pricePerUnit)} • ขีด ${log.ticksBefore ?: "-"} -> ${log.ticksAfter ?: "-"}",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            val kmPerUnit = calc?.kmPerUnit ?: log.computedKmPerUnit
+            val costPerKm = calc?.costPerKm ?: log.costPerKm
+            Text(
+                text = "Method: ${calc?.estimationMethod ?: "LOGGED"} • ${kmPerUnit?.let { "${formatMoney2Dec(it)} km/unit" } ?: "-"} • ${costPerKm?.let { "฿${formatMoney2Dec(it)}/km" } ?: ""}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.secondary,
+            )
+            if (!log.sanityWarning.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Text("Warning: ${log.sanityWarning}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+            }
+        }
+    }
 }

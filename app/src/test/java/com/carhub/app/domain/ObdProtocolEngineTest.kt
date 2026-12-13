@@ -1,12 +1,20 @@
 package com.carhub.app.domain
 
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.carhub.app.data.model.ObdAlertSeverity
+import com.carhub.app.data.model.ObdConnectionType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
 
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [34])
 class ObdProtocolEngineTest {
 
     @Test
@@ -53,6 +61,46 @@ class ObdProtocolEngineTest {
 
         val overchargeAlerts = ObdProtocolEngine.evaluateHealthAlerts(rpm = 1800.0, coolantTempC = 90.0, batteryVoltage = 15.2)
         assertTrue(overchargeAlerts.any { it.code == "ALTERNATOR_OVERCHARGE" })
+
+        val warnAt1119 = ObdProtocolEngine.evaluateHealthAlerts(rpm = 1500.0, coolantTempC = 111.9, batteryVoltage = 14.0)
+        assertTrue(warnAt1119.any { it.code == "COOLANT_HIGH" && it.severity == ObdAlertSeverity.WARNING })
+        assertFalse(warnAt1119.any { it.code == "COOLANT_CRITICAL" })
+
+        val critAt1120 = ObdProtocolEngine.evaluateHealthAlerts(rpm = 1500.0, coolantTempC = 112.0, batteryVoltage = 14.0)
+        assertTrue(critAt1120.any { it.code == "COOLANT_CRITICAL" && it.severity == ObdAlertSeverity.CRITICAL })
+    }
+
+    @Test
+    fun `parseWifiHostPort and createTransport route OBD connection types accurately`() {
+        assertEquals("192.168.0.10" to 35000, ObdProtocolEngine.parseWifiHostPort(""))
+        assertEquals("192.168.1.50" to 35000, ObdProtocolEngine.parseWifiHostPort("192.168.1.50"))
+        assertEquals("192.168.0.15" to 23000, ObdProtocolEngine.parseWifiHostPort("192.168.0.15:23000"))
+
+        val context: Context = ApplicationProvider.getApplicationContext()
+        val bt = ObdProtocolEngine.createTransport(
+            context,
+            ObdConnectionProfile(ObdConnectionType.BLUETOOTH_SPP, "00:1D:A5:68:98:8A"),
+        )
+        assertTrue(bt is BluetoothSppObdAdapter)
+
+        val wifi = ObdProtocolEngine.createTransport(
+            context,
+            ObdConnectionProfile(ObdConnectionType.WIFI_TCP, "192.168.0.10:35000"),
+        )
+        assertTrue(wifi is WifiTcpObdAdapter)
+
+        val mock = ObdProtocolEngine.createTransport(
+            context,
+            ObdConnectionProfile(ObdConnectionType.MOCK, "MOCK-ELM327"),
+        )
+        assertTrue(mock is MockObdAdapter)
+
+        val ble = ObdProtocolEngine.createTransport(
+            context,
+            ObdConnectionProfile(ObdConnectionType.BLE_GATT, "AA:BB:CC:DD:EE:FF"),
+        )
+        assertTrue(ble is DisconnectedObdAdapter)
+        assertFalse(ble.connect())
     }
 
     @Test
