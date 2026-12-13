@@ -12,6 +12,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -512,146 +513,149 @@ private fun TopLeftTelemetryPanelCard(
         ),
         modifier = modifier,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            if (vehicle == null) {
-                Text("ยังไม่มีรถยนต์ในระบบ", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Text(
-                    text = "เพิ่มรถคันแรกเพื่อแสดงค่าความเร็ว ODO และบันทึกทริป",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Button(
-                    onClick = onNavigateSettings,
-                    modifier = Modifier.fillMaxWidth().height(52.dp),
-                ) {
-                    Text("+ เพิ่มรถยนต์คันแรก", fontWeight = FontWeight.Bold)
-                }
-                return@Column
-            }
-
-            // Header: Vehicle + Status + Compact Start/Stop button
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val compact = maxHeight < 215.dp
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(if (compact) 10.dp else 14.dp),
+                verticalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 8.dp),
             ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .alpha(if (drive.isRecording) pulseAlpha else 1f)
-                                .background(
-                                    if (drive.isRecording) Color(0xFF34D399) else MaterialTheme.colorScheme.primary,
-                                    CircleShape,
-                                ),
-                        )
-                        Text(
-                            text = "${vehicle.name} • ${vehicle.plateNumber.ifBlank { vehicle.makeModel }}",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (drive.isRecording) Color.White else MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+                if (vehicle == null) {
+                    Text("ยังไม่มีรถยนต์ในระบบ", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Text(
-                        text = if (drive.isRecording) {
-                            val triggerNames = drive.activeTriggers.joinToString("+") { triggerShortLabel(it) }
-                            "GPS REC ($triggerNames) • ${formatDuration(elapsedSeconds)}"
-                        } else {
-                            "Ratio ×${"%.3f".format(vehicle.odoScaleRatio)} • พร้อมจับทริป"
-                        },
-                        fontSize = 11.sp,
-                        color = if (drive.isRecording) Color(0xFFA7F3D0) else MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
+                        text = "เพิ่มรถคันแรกเพื่อแสดงค่าความเร็ว ODO และบันทึกทริป",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    Button(
+                        onClick = onNavigateSettings,
+                        modifier = Modifier.fillMaxWidth().height(52.dp),
+                    ) {
+                        Text("+ เพิ่มรถยนต์คันแรก", fontWeight = FontWeight.Bold)
+                    }
+                    return@Column
                 }
 
-                if (drive.isRecording) {
-                    Button(
-                        onClick = onStopDriveTrip,
-                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                        modifier = Modifier.height(42.dp),
-                    ) {
-                        Text("จบทริป", fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                    }
-                } else {
-                    Button(
-                        onClick = onStartDriveTrip,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                        modifier = Modifier.height(42.dp),
-                    ) {
-                        Text("จับทริป GPS", fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-
-            // Primary Speed + Live ODO Row
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Surface(
-                    color = if (drive.isRecording) Color(0xFF064E3B) else MaterialTheme.colorScheme.surfaceVariant,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.weight(0.85f),
+                // Header: Vehicle + Status + Compact Start/Stop button
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                        Text(
-                            text = "ความเร็ว",
-                            fontSize = 11.sp,
-                            color = if (drive.isRecording) Color(0xFFA7F3D0) else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Row(verticalAlignment = Alignment.Bottom) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .alpha(if (drive.isRecording) pulseAlpha else 1f)
+                                    .background(
+                                        if (drive.isRecording) Color(0xFF34D399) else MaterialTheme.colorScheme.primary,
+                                        CircleShape,
+                                    ),
+                            )
                             Text(
-                                text = "$displaySpeed",
-                                fontSize = 30.sp,
-                                fontWeight = FontWeight.ExtraBold,
+                                text = "${vehicle.name} • ${vehicle.plateNumber.ifBlank { vehicle.makeModel }}",
+                                fontSize = if (compact) 13.sp else 14.sp,
+                                fontWeight = FontWeight.Bold,
                                 color = if (drive.isRecording) Color.White else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
-                            Spacer(modifier = Modifier.width(3.dp))
-                            Text(
-                                text = "km/h",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (drive.isRecording) Color(0xFF6EE7B7) else MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(bottom = 5.dp),
-                            )
+                        }
+                        Text(
+                            text = if (drive.isRecording) {
+                                val triggerNames = drive.activeTriggers.joinToString("+") { triggerShortLabel(it) }
+                                "GPS REC ($triggerNames) • ${formatDuration(elapsedSeconds)}"
+                            } else {
+                                "Ratio ×${"%.3f".format(vehicle.odoScaleRatio)} • พร้อมจับทริป"
+                            },
+                            fontSize = if (compact) 10.sp else 11.sp,
+                            color = if (drive.isRecording) Color(0xFFA7F3D0) else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
+
+                    if (drive.isRecording) {
+                        Button(
+                            onClick = onStopDriveTrip,
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                            modifier = Modifier.height(if (compact) 36.dp else 42.dp),
+                        ) {
+                            Text("จบทริป", fontSize = if (compact) 12.sp else 13.sp, fontWeight = FontWeight.Bold)
+                        }
+                    } else {
+                        Button(
+                            onClick = onStartDriveTrip,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                            modifier = Modifier.height(if (compact) 36.dp else 42.dp),
+                        ) {
+                            Text("จับทริป GPS", fontSize = if (compact) 12.sp else 13.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
 
-                Surface(
-                    color = if (drive.isRecording) Color(0xFF064E3B) else MaterialTheme.colorScheme.surfaceVariant,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.weight(1.15f),
+                // Primary Speed + Live ODO Row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                        Text(
-                            text = if (drive.isRecording) "ทริป +${formatMoney2Dec(drive.estimatedOdoKmDelta)} km" else "เลขไมล์ ODO",
-                            fontSize = 11.sp,
-                            color = if (drive.isRecording) Color(0xFF34D399) else MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontWeight = if (drive.isRecording) FontWeight.Bold else FontWeight.Normal,
-                            maxLines = 1,
-                        )
-                        Text(
-                            text = "${"%,.1f".format(state.liveEstimatedOdoKm)} km",
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = if (drive.isRecording) Color.White else MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
-                        )
+                    Surface(
+                        color = if (drive.isRecording) Color(0xFF064E3B) else MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(0.85f),
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = if (compact) 5.dp else 8.dp)) {
+                            Text(
+                                text = "ความเร็ว",
+                                fontSize = if (compact) 10.sp else 11.sp,
+                                color = if (drive.isRecording) Color(0xFFA7F3D0) else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Row(verticalAlignment = Alignment.Bottom) {
+                                Text(
+                                    text = "$displaySpeed",
+                                    fontSize = if (compact) 22.sp else 30.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (drive.isRecording) Color.White else MaterialTheme.colorScheme.onSurface,
+                                )
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text(
+                                    text = "km/h",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (drive.isRecording) Color(0xFF6EE7B7) else MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(bottom = if (compact) 3.dp else 5.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    Surface(
+                        color = if (drive.isRecording) Color(0xFF064E3B) else MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1.15f),
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = if (compact) 5.dp else 8.dp)) {
+                            Text(
+                                text = if (drive.isRecording) "ทริป +${formatMoney2Dec(drive.estimatedOdoKmDelta)} km" else "เลขไมล์ ODO",
+                                fontSize = if (compact) 10.sp else 11.sp,
+                                color = if (drive.isRecording) Color(0xFF34D399) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = if (drive.isRecording) FontWeight.Bold else FontWeight.Normal,
+                                maxLines = 1,
+                            )
+                            Text(
+                                text = "${"%,.1f".format(state.liveEstimatedOdoKm)} km",
+                                fontSize = if (compact) 17.sp else 22.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (drive.isRecording) Color.White else MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
-            }
 
             // 4 Compact Telemetry Sub-Tiles
             Row(
@@ -752,6 +756,7 @@ private fun TopLeftTelemetryPanelCard(
             }
         }
     }
+}
 }
 
 @Composable

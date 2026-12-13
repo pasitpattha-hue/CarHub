@@ -239,7 +239,10 @@ fun SettingsScreen(
                 }
 
                 Text("ตำแหน่งแถบเมนูจอรถ (Navigation Rail)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     FilterChip(
                         selected = state.headUnitRailSide == HeadUnitRailSide.RIGHT,
                         onClick = { onSetHeadUnitRailSide(HeadUnitRailSide.RIGHT) },

@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.util.LruCache
 import android.view.MotionEvent
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
@@ -17,6 +18,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -28,6 +30,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -48,7 +51,6 @@ import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -63,8 +65,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -96,9 +100,11 @@ private val cockpitMapHttpClient: OkHttpClient by lazy {
         .build()
 }
 
+private val cockpitTileCache = LruCache<String, ByteArray>(96)
+
 /**
  * Full-height right-pane live GPS map card for the RHD Android Auto Coolwalk Cockpit
- * (closest to the right-hand-drive driver). Zero API key required (OSM / Carto dark tiles).
+ * (closest to the right-hand-drive driver). Zero API key required (OpenStreetMap tiles).
  */
 @Composable
 fun CarHubCockpitMapCard(
@@ -195,7 +201,9 @@ fun CarHubCockpitMapCard(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         modifier = modifier,
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val isCompactMap = maxHeight < 420.dp
+
             CockpitSlippyMapWebView(
                 initialLat = carLat,
                 initialLng = carLng,
@@ -209,47 +217,83 @@ fun CarHubCockpitMapCard(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
-                    .padding(10.dp),
+                    .padding(if (isCompactMap) 8.dp else 10.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
                     tonalElevation = 4.dp,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        OutlinedTextField(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it },
-                            placeholder = { Text("ค้นหาสถานที่ / ปั๊ม...", fontSize = 13.sp) },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                            keyboardActions = KeyboardActions(onSearch = { triggerSearch() }),
-                            trailingIcon = {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                            modifier = Modifier.weight(1f).height(40.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxSize().padding(start = 10.dp, end = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(
+                                    modifier = Modifier.weight(1f),
+                                    contentAlignment = Alignment.CenterStart,
+                                ) {
+                                    if (searchQuery.isEmpty()) {
+                                        Text(
+                                            text = "ค้นหาสถานที่ / ปั๊ม...",
+                                            fontSize = 13.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    BasicTextField(
+                                        value = searchQuery,
+                                        onValueChange = { searchQuery = it },
+                                        singleLine = true,
+                                        textStyle = TextStyle(
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            fontSize = 13.sp,
+                                        ),
+                                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                        keyboardActions = KeyboardActions(onSearch = { triggerSearch() }),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
                                 if (isSearching) {
-                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                    Box(
+                                        modifier = Modifier.size(36.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                    }
                                 } else {
-                                    IconButton(onClick = { triggerSearch() }) {
-                                        Icon(Icons.Default.Search, contentDescription = "ค้นหา")
+                                    IconButton(
+                                        onClick = { triggerSearch() },
+                                        modifier = Modifier.size(36.dp),
+                                    ) {
+                                        Icon(Icons.Default.Search, contentDescription = "ค้นหา", modifier = Modifier.size(18.dp))
                                     }
                                 }
-                            },
-                            modifier = Modifier.weight(1f),
-                        )
+                            }
+                        }
 
                         FilledTonalButton(
                             onClick = onSwitchToAnalytics,
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                            modifier = Modifier.height(48.dp),
+                            modifier = Modifier.height(40.dp),
                         ) {
-                            Icon(Icons.Default.BarChart, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Default.BarChart, contentDescription = null, modifier = Modifier.size(17.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("สถิติ", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Text("สถิติ", fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                         }
                     }
                 }
@@ -345,55 +389,62 @@ fun CarHubCockpitMapCard(
                 }
             }
 
-            // Bottom-Right Floating Touch Controls (closest to RHD driver)
+            // Bottom-Right Floating Touch Controls (closest to RHD driver, 2 compact rows)
+            val btnSize = if (isCompactMap) 40.dp else 46.dp
+            val iconSize = if (isCompactMap) 20.dp else 22.dp
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
                 horizontalAlignment = Alignment.End,
             ) {
-                FilledTonalIconButton(
-                    onClick = { mapWebViewRef?.evaluateJavascript("window.cockpitZoom && window.cockpitZoom(1);", null) },
-                    modifier = Modifier.size(48.dp),
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = "ซูมเข้า")
-                }
-                FilledTonalIconButton(
-                    onClick = { mapWebViewRef?.evaluateJavascript("window.cockpitZoom && window.cockpitZoom(-1);", null) },
-                    modifier = Modifier.size(48.dp),
-                ) {
-                    Icon(Icons.Default.Remove, contentDescription = "ซูมออก")
-                }
-                FilledTonalIconButton(
-                    onClick = {
-                        followCar = true
-                        mapWebViewRef?.evaluateJavascript(
-                            String.format(Locale.US, "window.focusCockpitPoint && window.focusCockpitPoint(%.6f, %.6f);", carLat, carLng),
-                            null,
-                        )
-                    },
-                    modifier = Modifier.size(48.dp),
-                ) {
-                    Icon(Icons.Default.CenterFocusStrong, contentDescription = "กลับตำแหน่งรถ")
-                }
-                if (activeParkingLat != null && activeParkingLng != null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     FilledTonalIconButton(
-                        onClick = { openExternalNavigation(activeParkingLat, activeParkingLng) },
-                        modifier = Modifier.size(48.dp),
+                        onClick = { mapWebViewRef?.evaluateJavascript("window.cockpitZoom && window.cockpitZoom(-1);", null) },
+                        modifier = Modifier.size(btnSize),
                     ) {
-                        Icon(
-                            Icons.Default.LocalParking,
-                            contentDescription = "นำทางไปจุดจอด ${activeParkingLabel ?: ""}",
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
+                        Icon(Icons.Default.Remove, contentDescription = "ซูมออก", modifier = Modifier.size(iconSize))
+                    }
+                    FilledTonalIconButton(
+                        onClick = { mapWebViewRef?.evaluateJavascript("window.cockpitZoom && window.cockpitZoom(1);", null) },
+                        modifier = Modifier.size(btnSize),
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = "ซูมเข้า", modifier = Modifier.size(iconSize))
                     }
                 }
-                FilledTonalIconButton(
-                    onClick = { openExternalNavigation(destLat ?: carLat, destLng ?: carLng) },
-                    modifier = Modifier.size(48.dp),
-                ) {
-                    Icon(Icons.Default.Map, contentDescription = "เปิด Google Maps")
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilledTonalIconButton(
+                        onClick = {
+                            followCar = true
+                            mapWebViewRef?.evaluateJavascript(
+                                String.format(Locale.US, "window.focusCockpitPoint && window.focusCockpitPoint(%.6f, %.6f);", carLat, carLng),
+                                null,
+                            )
+                        },
+                        modifier = Modifier.size(btnSize),
+                    ) {
+                        Icon(Icons.Default.CenterFocusStrong, contentDescription = "กลับตำแหน่งรถ", modifier = Modifier.size(iconSize))
+                    }
+                    if (activeParkingLat != null && activeParkingLng != null) {
+                        FilledTonalIconButton(
+                            onClick = { openExternalNavigation(activeParkingLat, activeParkingLng) },
+                            modifier = Modifier.size(btnSize),
+                        ) {
+                            Icon(
+                                Icons.Default.LocalParking,
+                                contentDescription = "นำทางไปจุดจอด ${activeParkingLabel ?: ""}",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(iconSize),
+                            )
+                        }
+                    }
+                    FilledTonalIconButton(
+                        onClick = { openExternalNavigation(destLat ?: carLat, destLng ?: carLng) },
+                        modifier = Modifier.size(btnSize),
+                    ) {
+                        Icon(Icons.Default.Map, contentDescription = "เปิด Google Maps", modifier = Modifier.size(iconSize))
+                    }
                 }
             }
         }
@@ -480,28 +531,26 @@ private fun CockpitSlippyMapWebView(
 }
 
 private fun fetchCockpitMapTile(z: String, x: String, yPng: String, dark: Boolean): WebResourceResponse? {
-    val urls = if (dark) {
-        listOf(
-            "https://basemaps.cartocdn.com/dark_all/$z/$x/$yPng",
-            "https://tile.openstreetmap.org/$z/$x/$yPng",
-        )
-    } else {
-        listOf(
-            "https://basemaps.cartocdn.com/rastertiles/voyager/$z/$x/$yPng",
-            "https://tile.openstreetmap.org/$z/$x/$yPng",
-        )
+    val cacheKey = "$z/$x/$yPng"
+    cockpitTileCache.get(cacheKey)?.let { cached ->
+        return WebResourceResponse("image/png", null, ByteArrayInputStream(cached))
     }
+    val urls = listOf(
+        "https://tile.openstreetmap.org/$z/$x/$yPng",
+        "https://a.tile.openstreetmap.fr/hot/$z/$x/$yPng",
+    )
     for (url in urls) {
         val bytes = runCatching {
             val req = Request.Builder()
                 .url(url)
-                .header("User-Agent", "CarHub-Android/1.0 (https://github.com/pasitpattha-hue/CarHub)")
+                .header("User-Agent", "CarHub-Android/1.0 (+https://github.com/pasitpattha-hue/CarHub)")
                 .build()
             cockpitMapHttpClient.newCall(req).execute().use { resp ->
                 if (resp.isSuccessful) resp.body?.bytes() else null
             }
         }.getOrNull()
         if (bytes != null && bytes.isNotEmpty()) {
+            cockpitTileCache.put(cacheKey, bytes)
             return WebResourceResponse("image/png", null, ByteArrayInputStream(bytes))
         }
     }
@@ -539,6 +588,11 @@ private suspend fun searchCockpitPlacesNominatim(query: String): List<CockpitPla
 private fun buildCockpitMapHtml(initLat: Double, initLng: Double, isDarkMap: Boolean): String {
     val bgHex = if (isDarkMap) "#0b1120" else "#dbe4ef"
     val gridStroke = if (isDarkMap) "rgba(56,189,248,0.10)" else "rgba(100,116,139,0.14)"
+    val tileFilterCss = if (isDarkMap) {
+        "filter: invert(0.92) hue-rotate(185deg) brightness(0.88) contrast(1.08) saturate(0.85);"
+    } else {
+        ""
+    }
     return String.format(
         Locale.US,
         """
@@ -552,7 +606,7 @@ private fun buildCockpitMapHtml(initLat: Double, initLng: Double, isDarkMap: Boo
             html, body { width: 100vw; height: 100vh; overflow: hidden; background: $bgHex; touch-action: none; }
             #map { position: relative; width: 100vw; height: 100vh; overflow: hidden; background: $bgHex; }
             #grid { position: absolute; inset: 0; background-image: linear-gradient(to right, $gridStroke 1px, transparent 1px), linear-gradient(to bottom, $gridStroke 1px, transparent 1px); background-size: 36px 36px; }
-            #tiles { position: absolute; inset: 0; overflow: hidden; }
+            #tiles { position: absolute; inset: 0; overflow: hidden; $tileFilterCss }
             .tile { position: absolute; width: 256px; height: 256px; pointer-events: none; }
             #overlay { position: absolute; inset: 0; pointer-events: none; z-index: 10; }
           </style>

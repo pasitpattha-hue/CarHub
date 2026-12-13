@@ -3,6 +3,7 @@ setlocal EnableExtensions
 
 set "SCRIPT_DIR=%~dp0"
 set "ADB_BIN="
+if not defined ADB_LIBUSB set "ADB_LIBUSB=0"
 
 if not defined JAVA_HOME (
     if exist "C:\Program Files\Android\Android Studio\jbr\bin\java.exe" (

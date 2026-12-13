@@ -355,8 +355,8 @@ fun CarHubMainScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(
                                 modifier = Modifier
-                                    .size(32.dp)
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .size(28.dp)
+                                    .clip(RoundedCornerShape(8.dp))
                                     .background(MaterialTheme.colorScheme.primary),
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -364,15 +364,16 @@ fun CarHubMainScreen(
                                     imageVector = Icons.Default.DirectionsCar,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.size(18.dp),
+                                    modifier = Modifier.size(16.dp),
                                 )
                             }
-                            Spacer(modifier = Modifier.width(8.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
                             Column {
-                                Text("CarHub", fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1)
+                                Text("CarHub", fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, softWrap = false)
                                 val ratioStr = state.activeVehicle?.odoScaleRatio?.let { "×${"%.3f".format(it)}" } ?: ""
+                                val plateOrName = state.activeVehicle?.plateNumber?.ifBlank { state.activeVehicle?.name } ?: "เพิ่มรถ"
                                 Text(
-                                    text = "ปี ${state.activeYear} • ${state.activeVehicle?.plateNumber?.ifBlank { state.activeVehicle?.name } ?: "เพิ่มรถ"} $ratioStr",
+                                    text = "$plateOrName $ratioStr".trim(),
                                     fontSize = 11.sp,
                                     color = MaterialTheme.colorScheme.primary,
                                     maxLines = 1,
@@ -382,7 +383,10 @@ fun CarHubMainScreen(
                         }
                     },
                     actions = {
-                        IconButton(onClick = viewModel::cycleHeadUnitDisplayMode) {
+                        IconButton(
+                            onClick = viewModel::cycleHeadUnitDisplayMode,
+                            modifier = Modifier.size(36.dp),
+                        ) {
                             Icon(
                                 imageVector = if (state.headUnitDisplayMode == HeadUnitDisplayMode.HEAD_UNIT) {
                                     Icons.Default.Monitor
@@ -397,7 +401,10 @@ fun CarHubMainScreen(
                                 },
                             )
                         }
-                        IconButton(onClick = { viewModel.toggleThemeMode() }) {
+                        IconButton(
+                            onClick = { viewModel.toggleThemeMode() },
+                            modifier = Modifier.size(36.dp),
+                        ) {
                             Icon(
                                 imageVector = if (state.themeMode == "dark") Icons.Default.LightMode else Icons.Default.DarkMode,
                                 contentDescription = "สลับโหมดมืด/สว่าง",
@@ -411,7 +418,8 @@ fun CarHubMainScreen(
                                 } else {
                                     currentTab = CarHubTab.SETTINGS
                                 }
-                            }
+                            },
+                            modifier = Modifier.size(36.dp),
                         ) {
                             Icon(
                                 imageVector = when {
@@ -423,14 +431,20 @@ fun CarHubMainScreen(
                                 tint = if (isCloudConfigured) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        IconButton(onClick = { currentTab = CarHubTab.OBD }) {
+                        IconButton(
+                            onClick = { currentTab = CarHubTab.OBD },
+                            modifier = Modifier.size(36.dp),
+                        ) {
                             Icon(
                                 imageVector = Icons.Default.Sensors,
                                 contentDescription = "OBD & DTC",
                                 tint = if (currentTab == CarHubTab.OBD) MaterialTheme.colorScheme.primary else LocalContentColor.current,
                             )
                         }
-                        IconButton(onClick = { currentTab = CarHubTab.EMERGENCY }) {
+                        IconButton(
+                            onClick = { currentTab = CarHubTab.EMERGENCY },
+                            modifier = Modifier.size(36.dp),
+                        ) {
                             Icon(
                                 imageVector = Icons.Default.Emergency,
                                 contentDescription = "บัตรฉุกเฉิน 2 วินาที",
@@ -749,6 +763,7 @@ private fun AutomotiveTopStatusStrip(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
