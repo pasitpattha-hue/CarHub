@@ -717,11 +717,12 @@ private fun AutomotiveTopStatusStrip(
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         modifier = Modifier.height(42.dp),
                     ) {
-                        val vName = state.activeVehicle?.name ?: "เพิ่มรถยนต์"
-                        val plate = state.activeVehicle?.plateNumber?.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
+                        val vName = state.activeVehicle?.plateNumber?.takeIf { it.isNotBlank() }
+                            ?: state.activeVehicle?.name
+                            ?: "เพิ่มรถยนต์"
                         val ratio = state.activeVehicle?.odoScaleRatio?.let { " • ×${"%.3f".format(it)}" }.orEmpty()
                         Text(
-                            text = "$vName$plate • ปี ${state.activeYear}$ratio",
+                            text = "$vName • ปี ${state.activeYear}$ratio",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
@@ -773,13 +774,12 @@ private fun AutomotiveTopStatusStrip(
                         shape = RoundedCornerShape(999.dp),
                     ) {
                         Text(
-                            text = "ค็อกพิทจอรถ 2000×1200",
+                            text = "โหมดจอรถ",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }

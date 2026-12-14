@@ -243,62 +243,74 @@ fun MaintenanceScreen(
                     }
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Button(
-                        onClick = { showAddDialog = true },
-                        modifier = Modifier.heightIn(min = windowSpec.minTouchHeightDp.dp),
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("เพิ่มชิ้นส่วน / ย้อนหลัง", fontWeight = FontWeight.Bold)
-                    }
-                    FilledTonalButton(
-                        onClick = {
-                            scannedReceipt = ScannedMaintenanceReceipt(
-                                date = LocalDate.now().toString(),
-                                odoKm = state.liveEstimatedOdoKm,
-                                workshop = "",
-                                items = listOf(
-                                    ScannedMaintenanceItem(
-                                        title = "",
-                                        category = MaintenanceCategory.PARTS_REPAIR,
-                                        partsCost = 0.0,
-                                        laborCost = 0.0,
-                                        suggestedIntervalKm = null,
-                                        suggestedIntervalMonths = null,
-                                        note = "",
-                                    )
-                                ),
-                            )
-                        },
-                        modifier = Modifier.heightIn(min = windowSpec.minTouchHeightDp.dp),
-                    ) {
-                        Text("+ บิลอู่หลายชิ้น", fontWeight = FontWeight.Bold)
-                    }
-                    FilledTonalButton(
-                        enabled = !isScanningAi,
-                        onClick = { receiptPickerLauncher.launch("image/*") },
-                        modifier = Modifier.heightIn(min = windowSpec.minTouchHeightDp.dp),
-                    ) {
-                        if (isScanningAi) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                        } else {
-                            Icon(Icons.Default.DocumentScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Button(
+                            onClick = { showAddDialog = true },
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier.weight(1f).heightIn(min = 44.dp),
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("เพิ่มชิ้นส่วน/ย้อนหลัง", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                         }
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("สแกนใบเสร็จ AI", fontWeight = FontWeight.SemiBold)
+                        FilledTonalButton(
+                            onClick = {
+                                scannedReceipt = ScannedMaintenanceReceipt(
+                                    date = LocalDate.now().toString(),
+                                    odoKm = state.liveEstimatedOdoKm,
+                                    workshop = "",
+                                    items = listOf(
+                                        ScannedMaintenanceItem(
+                                            title = "",
+                                            category = MaintenanceCategory.PARTS_REPAIR,
+                                            partsCost = 0.0,
+                                            laborCost = 0.0,
+                                            suggestedIntervalKm = null,
+                                            suggestedIntervalMonths = null,
+                                            note = "",
+                                        )
+                                    ),
+                                )
+                            },
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier.weight(1f).heightIn(min = 44.dp),
+                        ) {
+                            Text("+ บิลอู่หลายชิ้น", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
                     }
-                    OutlinedButton(
-                        enabled = !isScanningAi,
-                        onClick = { policyPickerLauncher.launch(arrayOf("image/*", "application/pdf")) },
-                        modifier = Modifier.heightIn(min = windowSpec.minTouchHeightDp.dp),
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Icon(Icons.Default.Shield, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("สแกนกรมธรรม์ AI", fontWeight = FontWeight.SemiBold)
+                        FilledTonalButton(
+                            enabled = !isScanningAi,
+                            onClick = { receiptPickerLauncher.launch("image/*") },
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier.weight(1f).heightIn(min = 42.dp),
+                        ) {
+                            if (isScanningAi) {
+                                CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Default.DocumentScanner, contentDescription = null, modifier = Modifier.size(16.dp))
+                            }
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("สแกนใบเสร็จ AI", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        }
+                        OutlinedButton(
+                            enabled = !isScanningAi,
+                            onClick = { policyPickerLauncher.launch(arrayOf("image/*", "application/pdf")) },
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier.weight(1f).heightIn(min = 42.dp),
+                        ) {
+                            Icon(Icons.Default.Shield, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("สแกนกรมธรรม์ AI", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        }
                     }
                 }
 

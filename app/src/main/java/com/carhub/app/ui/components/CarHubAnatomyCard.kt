@@ -55,9 +55,9 @@ import kotlin.math.roundToInt
 
 enum class AnatomySubsystem(val labelTh: String) {
     ALL("ทั้งคัน"),
-    ENGINE_FLUIDS("ห้องเครื่อง/ของเหลว"),
+    ENGINE_FLUIDS("ห้องเครื่อง"),
     AC_CABIN("ระบบแอร์"),
-    CHASSIS_BRAKES("ช่วงล่าง/เบรก/โช้ค"),
+    CHASSIS_BRAKES("ช่วงล่าง/เบรก"),
 }
 
 fun formatReadableServiceDate(raw: String): String {
@@ -352,7 +352,7 @@ fun CarHubAnatomyCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(if (compactMode) 120.dp else 152.dp)
+                    .height(if (compactMode) 114.dp else 128.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .background(Color(0xFF0A0F18)),
             ) {
