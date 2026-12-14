@@ -70,6 +70,7 @@ import com.carhub.app.data.remote.ScannedMaintenanceItem
 import com.carhub.app.data.remote.ScannedMaintenanceReceipt
 import com.carhub.app.domain.ScheduleForecast
 import com.carhub.app.ui.adaptive.CarHubWindowSpec
+import com.carhub.app.ui.components.CarHubAnatomyCard
 import com.carhub.app.ui.components.CarTouchNumpadDialog
 import com.carhub.app.ui.components.NumpadPreset
 import com.carhub.app.ui.components.ScannedPolicyReviewDialog
@@ -110,6 +111,7 @@ fun MaintenanceScreen(
         laborCost: Double,
         workshop: String,
         note: String,
+        sendToMoneyExpense: Boolean,
     ) -> Unit,
     onSaveReceiptItems: (
         date: String,
@@ -117,6 +119,7 @@ fun MaintenanceScreen(
         workshop: String,
         items: List<ScannedMaintenanceItem>,
         enableRecurrencePerItem: List<Boolean>,
+        sendToMoneyExpense: Boolean,
     ) -> Unit,
     onSaveScannedPolicy: (ScannedInsurancePolicy, Boolean, Boolean) -> Unit,
     onDeleteSchedule: (scheduleId: String, title: String) -> Unit,
@@ -250,7 +253,30 @@ fun MaintenanceScreen(
                     ) {
                         Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("เพิ่มรายการเอง", fontWeight = FontWeight.Bold)
+                        Text("เพิ่มชิ้นส่วน / ย้อนหลัง", fontWeight = FontWeight.Bold)
+                    }
+                    FilledTonalButton(
+                        onClick = {
+                            scannedReceipt = ScannedMaintenanceReceipt(
+                                date = LocalDate.now().toString(),
+                                odoKm = state.liveEstimatedOdoKm,
+                                workshop = "",
+                                items = listOf(
+                                    ScannedMaintenanceItem(
+                                        title = "",
+                                        category = MaintenanceCategory.PARTS_REPAIR,
+                                        partsCost = 0.0,
+                                        laborCost = 0.0,
+                                        suggestedIntervalKm = null,
+                                        suggestedIntervalMonths = null,
+                                        note = "",
+                                    )
+                                ),
+                            )
+                        },
+                        modifier = Modifier.heightIn(min = windowSpec.minTouchHeightDp.dp),
+                    ) {
+                        Text("+ บิลอู่หลายชิ้น", fontWeight = FontWeight.Bold)
                     }
                     FilledTonalButton(
                         enabled = !isScanningAi,
@@ -386,6 +412,12 @@ fun MaintenanceScreen(
         }
     }
 
+    val totalVehicleSpentBaht = remember(state.fuelLogs, state.maintenanceLogs, state.tollsOther) {
+        state.fuelLogs.sumOf { it.totalCost } +
+            state.maintenanceLogs.sumOf { it.totalCost } +
+            state.tollsOther.sumOf { it.amount }
+    }
+
     if (windowSpec.isTwoPane) {
         Row(
             modifier = Modifier.fillMaxSize().padding(14.dp),
@@ -395,6 +427,14 @@ fun MaintenanceScreen(
                 modifier = Modifier.weight(1.15f).fillMaxHeight(),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                item {
+                    CarHubAnatomyCard(
+                        forecasts = state.forecasts,
+                        maintenanceLogs = state.maintenanceLogs,
+                        totalSpentThisVehicleBaht = totalVehicleSpentBaht,
+                        onLogDoneForForecast = { activeModalForecast = it },
+                    )
+                }
                 item { ActionStripCard() }
                 item { CategoryChipsRow() }
                 if (filteredSchedules.isEmpty()) {
@@ -426,6 +466,14 @@ fun MaintenanceScreen(
             modifier = Modifier.fillMaxSize().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            item {
+                CarHubAnatomyCard(
+                    forecasts = state.forecasts,
+                    maintenanceLogs = state.maintenanceLogs,
+                    totalSpentThisVehicleBaht = totalVehicleSpentBaht,
+                    onLogDoneForForecast = { activeModalForecast = it },
+                )
+            }
             item { ActionStripCard() }
             item { CategoryChipsRow() }
             if (filteredSchedules.isEmpty()) {
@@ -452,8 +500,8 @@ fun MaintenanceScreen(
         AddCustomMaintenanceDialog(
             liveOdoKm = state.liveEstimatedOdoKm,
             onDismiss = { showAddDialog = false },
-            onSave = { title, cat, date, odo, recur, intKm, intMonths, parts, labor, shop, note ->
-                onAddCustomMaintenance(title, cat, date, odo, recur, intKm, intMonths, parts, labor, shop, note)
+            onSave = { title, cat, date, odo, recur, intKm, intMonths, parts, labor, shop, note, sendToMoney ->
+                onAddCustomMaintenance(title, cat, date, odo, recur, intKm, intMonths, parts, labor, shop, note, sendToMoney)
                 showAddDialog = false
             },
         )
@@ -464,8 +512,8 @@ fun MaintenanceScreen(
             receipt = receipt,
             defaultOdoKm = state.liveEstimatedOdoKm,
             onDismiss = { scannedReceipt = null },
-            onConfirm = { date, odo, workshop, items, recurFlags ->
-                onSaveReceiptItems(date, odo, workshop, items, recurFlags)
+            onConfirm = { date, odo, workshop, items, recurFlags, sendToMoney ->
+                onSaveReceiptItems(date, odo, workshop, items, recurFlags, sendToMoney)
                 scannedReceipt = null
             },
         )
@@ -625,6 +673,7 @@ private fun AddCustomMaintenanceDialog(
         laborCost: Double,
         workshop: String,
         note: String,
+        sendToMoneyExpense: Boolean,
     ) -> Unit,
 ) {
     var title by remember { mutableStateOf("") }
@@ -638,6 +687,7 @@ private fun AddCustomMaintenanceDialog(
     var laborCostText by remember { mutableStateOf("") }
     var workshopText by remember { mutableStateOf("") }
     var noteText by remember { mutableStateOf("") }
+    var sendToMoneyExpense by remember { mutableStateOf(true) }
     var showOdoNumpad by remember { mutableStateOf(false) }
 
     AlertDialog(
@@ -767,6 +817,17 @@ private fun AddCustomMaintenanceDialog(
                     OutlinedTextField(value = workshopText, onValueChange = { workshopText = it }, label = { Text("อู่ / ศูนย์") }, singleLine = true, modifier = Modifier.weight(1f))
                     OutlinedTextField(value = noteText, onValueChange = { noteText = it }, label = { Text("หมายเหตุ") }, singleLine = true, modifier = Modifier.weight(1f))
                 }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("ส่งไป \"รอบันทึก\" ใน Money Expense", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        Text("ปิดสวิตช์นี้หากลงประวัติซ่อมย้อนหลังก่อนเริ่มใช้แอป (จะไม่ไปกวนบัญชีปัจจุบัน)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Switch(checked = sendToMoneyExpense, onCheckedChange = { sendToMoneyExpense = it })
+                }
             }
         },
         confirmButton = {
@@ -785,10 +846,11 @@ private fun AddCustomMaintenanceDialog(
                         laborCostText.toDoubleOrNull() ?: 0.0,
                         workshopText.trim(),
                         noteText.trim(),
+                        sendToMoneyExpense,
                     )
                 },
             ) {
-                Text("บันทึกรายการ")
+                Text(if (sendToMoneyExpense) "บันทึก & ส่งรอยืนยัน" else "บันทึกประวัติย้อนหลัง")
             }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("ยกเลิก") } },
@@ -827,11 +889,13 @@ private fun ScannedReceiptReviewDialog(
         workshop: String,
         items: List<ScannedMaintenanceItem>,
         enableRecurrencePerItem: List<Boolean>,
+        sendToMoneyExpense: Boolean,
     ) -> Unit,
 ) {
     var dateText by remember(receipt) { mutableStateOf(receipt.date) }
     var odoText by remember(receipt) { mutableStateOf((receipt.odoKm ?: defaultOdoKm).toInt().toString()) }
     var workshopText by remember(receipt) { mutableStateOf(receipt.workshop) }
+    var sendToMoneyExpense by remember(receipt) { mutableStateOf(true) }
 
     val itemStates = remember(receipt) {
         mutableStateListOf<ScannedMaintenanceItem>().apply { addAll(receipt.items) }
@@ -923,6 +987,39 @@ private fun ScannedReceiptReviewDialog(
                         }
                     }
                 }
+
+                OutlinedButton(
+                    onClick = {
+                        itemStates.add(
+                            ScannedMaintenanceItem(
+                                title = "",
+                                category = MaintenanceCategory.PARTS_REPAIR,
+                                partsCost = 0.0,
+                                laborCost = 0.0,
+                                suggestedIntervalKm = null,
+                                suggestedIntervalMonths = null,
+                                note = "",
+                            )
+                        )
+                        selectedFlags.add(true)
+                        recurFlags.add(false)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("+ เพิ่มรายการอะไหล่ในบิลเดียวกัน", fontWeight = FontWeight.Bold)
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("ส่งไป \"รอบันทึก\" ใน Money Expense", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        Text("ปิดหากเป็นใบเสร็จเก่าที่ซ่อมไปนานแล้ว (ลงย้อนหลังเฉพาะใน CarHub)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Switch(checked = sendToMoneyExpense, onCheckedChange = { sendToMoneyExpense = it })
+                }
             }
         },
         confirmButton = {
@@ -931,7 +1028,7 @@ private fun ScannedReceiptReviewDialog(
                     val chosenItems = mutableListOf<ScannedMaintenanceItem>()
                     val chosenRecur = mutableListOf<Boolean>()
                     itemStates.forEachIndexed { idx, it ->
-                        if (selectedFlags.getOrElse(idx) { false }) {
+                        if (selectedFlags.getOrElse(idx) { false } && it.title.isNotBlank()) {
                             chosenItems.add(it)
                             chosenRecur.add(recurFlags.getOrElse(idx) { false })
                         }
@@ -942,10 +1039,11 @@ private fun ScannedReceiptReviewDialog(
                         workshopText.trim(),
                         chosenItems,
                         chosenRecur,
+                        sendToMoneyExpense,
                     )
                 },
             ) {
-                Text("บันทึกที่เลือก (ส่งยอดให้ Money Expense)")
+                Text(if (sendToMoneyExpense) "บันทึกบิล (ส่งรอบันทึก MoneyHub)" else "บันทึกบิลย้อนหลัง")
             }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("ยกเลิก") } },

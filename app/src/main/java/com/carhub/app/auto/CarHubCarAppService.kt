@@ -7,21 +7,36 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.Canvas
+import android.graphics.Color as AndroidColor
+import android.graphics.DashPathEffect
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.Rect
 import android.location.Location
 import android.location.LocationManager
 import android.net.Uri
+import androidx.car.app.AppManager
 import androidx.car.app.CarAppService
 import androidx.car.app.CarContext
 import androidx.car.app.CarToast
 import androidx.car.app.Screen
 import androidx.car.app.Session
+import androidx.car.app.SurfaceCallback
+import androidx.car.app.SurfaceContainer
 import androidx.car.app.connection.CarConnection
 import androidx.car.app.model.Action
+import androidx.car.app.model.ActionStrip
 import androidx.car.app.model.CarIcon
+import androidx.car.app.model.Distance
 import androidx.car.app.model.ItemList
 import androidx.car.app.model.ListTemplate
 import androidx.car.app.model.Row
 import androidx.car.app.model.Template
+import androidx.car.app.navigation.model.Maneuver
+import androidx.car.app.navigation.model.NavigationTemplate
+import androidx.car.app.navigation.model.RoutingInfo
+import androidx.car.app.navigation.model.Step
 import androidx.car.app.validation.HostValidator
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.IconCompat
@@ -29,15 +44,19 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import com.carhub.app.data.local.CarHubDatabase
+import com.carhub.app.data.local.FuelLogEntity
+import com.carhub.app.data.local.HubOutboxEntity
 import com.carhub.app.data.local.MaintenanceLogEntity
 import com.carhub.app.data.local.SeedFixtures
 import com.carhub.app.data.local.TollsOtherEntity
 import com.carhub.app.data.model.MaintenanceCategory
+import com.carhub.app.data.model.SyncStatus
 import com.carhub.app.data.model.TollOtherCategory
 import com.carhub.app.data.model.TriggerSource
 import com.carhub.app.data.model.formatMoney2Dec
 import com.carhub.app.data.model.roundMoney
 import com.carhub.app.data.remote.CarHubCloudSyncClient
+import com.carhub.app.domain.FuelConsumptionEngine
 import com.carhub.app.domain.MaintenanceForecastEngine
 import com.carhub.app.domain.ParkingAndGeofenceEngine
 import com.carhub.app.service.AndroidAutoStatus
@@ -60,11 +79,234 @@ import java.time.LocalDate
 import java.util.UUID
 import kotlin.coroutines.resume
 
+data class AndroidAutoMapPalette(
+    val backgroundColor: Int,
+    val gridColor: Int,
+    val minorRoadColor: Int,
+    val majorRoadColor: Int,
+    val routeTrailColor: Int,
+    val geofenceColor: Int,
+)
+
+fun resolveAndroidAutoMapPalette(isDarkMode: Boolean): AndroidAutoMapPalette {
+    return if (isDarkMode) {
+        // Headlights ON -> Anti-glare Dark Night Cockpit
+        AndroidAutoMapPalette(
+            backgroundColor = AndroidColor.parseColor("#09111C"),
+            gridColor = AndroidColor.parseColor("#132030"),
+            minorRoadColor = AndroidColor.parseColor("#162233"),
+            majorRoadColor = AndroidColor.parseColor("#1E2F47"),
+            routeTrailColor = AndroidColor.parseColor("#38BDF8"),
+            geofenceColor = AndroidColor.parseColor("#22C55E"),
+        )
+    } else {
+        // Headlights OFF -> High-Contrast Sunlight Daylight Map
+        AndroidAutoMapPalette(
+            backgroundColor = AndroidColor.parseColor("#EEF2F6"),
+            gridColor = AndroidColor.parseColor("#DCE3EC"),
+            minorRoadColor = AndroidColor.parseColor("#CBD5E1"),
+            majorRoadColor = AndroidColor.parseColor("#FFFFFF"),
+            routeTrailColor = AndroidColor.parseColor("#0284C7"),
+            geofenceColor = AndroidColor.parseColor("#15803D"),
+        )
+    }
+}
+
+class CarHubSurfaceMapRenderer(
+    private val carContext: CarContext,
+) : SurfaceCallback {
+    private var surfaceContainer: SurfaceContainer? = null
+    private var visibleArea: Rect? = null
+    private val breadcrumbPoints = ArrayDeque<Pair<Double, Double>>(64)
+    private var isParkedPinActive: Boolean = false
+
+    fun recordPoint(lat: Double?, lng: Double?, isRecording: Boolean) {
+        if (lat != null && lng != null) {
+            val last = breadcrumbPoints.lastOrNull()
+            if (last == null || last.first != lat || last.second != lng) {
+                if (breadcrumbPoints.size >= 64) breadcrumbPoints.removeFirst()
+                breadcrumbPoints.addLast(lat to lng)
+            }
+        }
+        isParkedPinActive = !isRecording && breadcrumbPoints.isNotEmpty()
+        drawFrame()
+    }
+
+    fun markParked() {
+        isParkedPinActive = true
+        drawFrame()
+    }
+
+    fun onThemeChanged() {
+        drawFrame()
+    }
+
+    override fun onSurfaceAvailable(surfaceContainer: SurfaceContainer) {
+        this.surfaceContainer = surfaceContainer
+        drawFrame()
+    }
+
+    override fun onVisibleAreaChanged(visibleArea: Rect) {
+        this.visibleArea = visibleArea
+        drawFrame()
+    }
+
+    override fun onStableAreaChanged(stableArea: Rect) {
+        drawFrame()
+    }
+
+    override fun onSurfaceDestroyed(surfaceContainer: SurfaceContainer) {
+        if (this.surfaceContainer == surfaceContainer) {
+            this.surfaceContainer = null
+        }
+    }
+
+    fun drawFrame() {
+        val container = surfaceContainer ?: return
+        val surface = container.surface ?: return
+        if (container.width <= 0 || container.height <= 0) return
+
+        val canvas: Canvas = runCatching { surface.lockCanvas(null) }.getOrNull() ?: return
+        try {
+            val palette = resolveAndroidAutoMapPalette(isDarkMode = carContext.isDarkMode)
+            val w = container.width.toFloat()
+            val h = container.height.toFloat()
+            val vis = visibleArea
+            val cx = if (vis != null && vis.width() > 0) vis.exactCenterX() else w * 0.56f
+            val cy = if (vis != null && vis.height() > 0) vis.exactCenterY() else h * 0.52f
+
+            canvas.drawColor(palette.backgroundColor)
+
+            // Subtle navigation grid (no text on SurfaceCallback canvas per Car App Quality rules)
+            val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = palette.gridColor
+                strokeWidth = 1.5f
+                style = Paint.Style.STROKE
+            }
+            val stepPx = 56f
+            var gx = 0f
+            while (gx < w) {
+                canvas.drawLine(gx, 0f, gx, h, gridPaint)
+                gx += stepPx
+            }
+            var gy = 0f
+            while (gy < h) {
+                canvas.drawLine(0f, gy, w, gy, gridPaint)
+                gy += stepPx
+            }
+
+            // Road network vectors
+            val minorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = palette.minorRoadColor
+                strokeWidth = 14f
+                style = Paint.Style.STROKE
+                strokeCap = Paint.Cap.ROUND
+            }
+            canvas.drawLine(0f, cy - h * 0.24f, w, cy - h * 0.08f, minorPaint)
+            canvas.drawLine(cx - w * 0.22f, 0f, cx - w * 0.08f, h, minorPaint)
+            canvas.drawLine(cx + w * 0.18f, 0f, cx + w * 0.10f, h, minorPaint)
+
+            val majorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = palette.majorRoadColor
+                strokeWidth = 26f
+                style = Paint.Style.STROKE
+                strokeCap = Paint.Cap.ROUND
+            }
+            val highwayPath = Path().apply {
+                moveTo(w * 0.08f, h * 0.84f)
+                quadTo(cx - w * 0.12f, cy + h * 0.16f, cx, cy)
+                quadTo(cx + w * 0.14f, cy - h * 0.16f, (cx + w * 0.26f).coerceAtMost(w * 0.88f), (cy - h * 0.24f).coerceAtLeast(h * 0.18f))
+            }
+            canvas.drawPath(highwayPath, majorPaint)
+
+            // Driven GPS route trail
+            val routePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = palette.routeTrailColor
+                strokeWidth = 8f
+                style = Paint.Style.STROKE
+                strokeCap = Paint.Cap.ROUND
+            }
+            if (breadcrumbPoints.size >= 2) {
+                val pts = breadcrumbPoints.toList()
+                val anchor = pts.last()
+                val trail = Path()
+                pts.forEachIndexed { index, (lat, lng) ->
+                    val px = (cx + ((lng - anchor.second) * 110_000.0).toFloat()).coerceIn(16f, w - 16f)
+                    val py = (cy - ((lat - anchor.first) * 110_000.0).toFloat()).coerceIn(16f, h - 16f)
+                    if (index == 0) trail.moveTo(px, py) else trail.lineTo(px, py)
+                }
+                canvas.drawPath(trail, routePaint)
+            } else {
+                val defaultTrail = Path().apply {
+                    moveTo(w * 0.10f, h * 0.82f)
+                    quadTo(cx - w * 0.12f, cy + h * 0.16f, cx, cy)
+                }
+                canvas.drawPath(defaultTrail, routePaint)
+            }
+
+            // Geofence destination ring
+            val gxCenter = (cx + w * 0.22f).coerceAtMost(w - 54f)
+            val gyCenter = (cy - h * 0.20f).coerceAtLeast(54f)
+            val geofenceFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = palette.geofenceColor
+                alpha = 38
+                style = Paint.Style.FILL
+            }
+            val geofenceStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = palette.geofenceColor
+                strokeWidth = 3f
+                style = Paint.Style.STROKE
+                pathEffect = DashPathEffect(floatArrayOf(10f, 8f), 0f)
+            }
+            canvas.drawCircle(gxCenter, gyCenter, 36f, geofenceFill)
+            canvas.drawCircle(gxCenter, gyCenter, 36f, geofenceStroke)
+
+            // Live GPS marker or Parked orange beacon
+            val markerColor = if (isParkedPinActive) AndroidColor.parseColor("#F59E0B") else palette.routeTrailColor
+            val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = markerColor
+                alpha = 58
+                style = Paint.Style.FILL
+            }
+            val corePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = markerColor
+                style = Paint.Style.FILL
+            }
+            val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = AndroidColor.WHITE
+                strokeWidth = 4f
+                style = Paint.Style.STROKE
+            }
+            canvas.drawCircle(cx, cy, 26f, haloPaint)
+            canvas.drawCircle(cx, cy, 11f, corePaint)
+            canvas.drawCircle(cx, cy, 11f, strokePaint)
+        } finally {
+            runCatching { surface.unlockCanvasAndPost(canvas) }
+        }
+    }
+}
+
 class CarHubCarAppService : CarAppService() {
     override fun createHostValidator(): HostValidator = HostValidator.ALLOW_ALL_HOSTS_VALIDATOR
 
     override fun onCreateSession(): Session = object : Session() {
+        private var mapRenderer: CarHubSurfaceMapRenderer? = null
+        private var rootNavScreen: CarHubCockpitNavScreen? = null
+
+        override fun onCarConfigurationChanged(newConfiguration: Configuration) {
+            super.onCarConfigurationChanged(newConfiguration)
+            // Headlights ON / OFF changed carContext.isDarkMode -> switch Dark vs Sunlight Day map immediately
+            mapRenderer?.onThemeChanged()
+            rootNavScreen?.invalidate()
+        }
+
         override fun onCreateScreen(intent: Intent): Screen {
+            val renderer = CarHubSurfaceMapRenderer(carContext)
+            mapRenderer = renderer
+            runCatching {
+                carContext.getCarService(AppManager::class.java).setSurfaceCallback(renderer)
+            }
+
             lifecycle.addObserver(object : DefaultLifecycleObserver {
                 override fun onStart(owner: LifecycleOwner) {
                     LiveDriveBus.androidAutoStatus.value = AndroidAutoStatus.PROJECTION
@@ -94,12 +336,331 @@ class CarHubCarAppService : CarAppService() {
                     }
                 }
             })
-            return CarHubHomeScreen(carContext)
+
+            return CarHubCockpitNavScreen(carContext, renderer).also { rootNavScreen = it }
         }
     }
 }
 
-class CarHubHomeScreen(carContext: CarContext) : Screen(carContext) {
+/**
+ * Primary Android Auto Coolwalk Split-Screen Cockpit (NAVIGATION Template + Live Day/Night Map):
+ * - Lives side-by-side with YouTube Music on Android Auto Coolwalk
+ * - Shows strictly: GPS Live + ODO / ODO Est + Live Map + ActionStrip (จอดรถ | เติมน้ำมัน | เมนูเดิมครบ)
+ */
+class CarHubCockpitNavScreen(
+    carContext: CarContext,
+    private val mapRenderer: CarHubSurfaceMapRenderer,
+) : Screen(carContext) {
+
+    private var activeVehicleId: String? = null
+    private var activeVehicleName: String = "CarHub"
+    private var activeVehicleYear: Int = LocalDate.now().year
+    private var baseConfirmedOdoKm: Double = 0.0
+    private var liveEstOdoKm: Double = 0.0
+    private var lastFuelPricePerLiter: Double = 35.50
+    private var isRecordingGps: Boolean = false
+    private var arrivedHomeName: String? = null
+
+    init {
+        lifecycleScope.launch {
+            LiveDriveBus.activeDrive.collect { drive ->
+                mapRenderer.recordPoint(drive.lastLat, drive.lastLng, drive.isRecording)
+                withContext(Dispatchers.Main) {
+                    isRecordingGps = drive.isRecording
+                    arrivedHomeName = drive.arrivedHomeGeofenceName
+                    if (drive.isRecording && baseConfirmedOdoKm > 0.0) {
+                        liveEstOdoKm = roundMoney(baseConfirmedOdoKm + drive.estimatedOdoKmDelta)
+                    }
+                    invalidate()
+                }
+            }
+        }
+        refreshCockpitState()
+    }
+
+    fun refreshCockpitState() {
+        lifecycleScope.launch(Dispatchers.IO) {
+            val dao = CarHubDatabase.getInstance(carContext).carHubDao()
+            if (!CarHubAutomationPrefs.isDemoSeeded(carContext)) {
+                SeedFixtures.seedIfEmpty(dao)
+                CarHubAutomationPrefs.markDemoSeeded(carContext)
+            }
+            val currentYear = LocalDate.now().year
+            val vehicles = dao.getVehiclesByYear(currentYear).ifEmpty {
+                dao.getAvailableYears().firstOrNull()?.let { dao.getVehiclesByYear(it) }.orEmpty()
+            }
+            val primary = vehicles.firstOrNull { it.isPrimary } ?: vehicles.firstOrNull()
+            val drive = LiveDriveBus.activeDrive.value
+            val homePrompt = CarHubAutomationPrefs.getPendingHomeOdoPrompt(carContext)
+
+            if (primary != null) {
+                val trips = dao.getTripsByYear(primary.year).filter { it.vehicleId == primary.id }
+                val pendingKm = trips.filter { !it.isReconciled }.sumOf { it.adjustedOdoKm } +
+                    if (drive.isRecording && drive.vehicleId == primary.id) drive.estimatedOdoKmDelta else 0.0
+                val estOdo = MaintenanceForecastEngine.computeLiveEstimatedOdo(primary.lastConfirmedOdoKm, pendingKm)
+                val latestFuel = dao.getFuelLogsByYear(primary.year).firstOrNull { it.vehicleId == primary.id }
+
+                withContext(Dispatchers.Main) {
+                    activeVehicleId = primary.id
+                    activeVehicleName = primary.name
+                    activeVehicleYear = primary.year
+                    baseConfirmedOdoKm = primary.lastConfirmedOdoKm
+                    liveEstOdoKm = estOdo
+                    if (latestFuel != null && latestFuel.pricePerUnit > 0.0) {
+                        lastFuelPricePerLiter = latestFuel.pricePerUnit
+                    }
+                    isRecordingGps = drive.isRecording
+                    arrivedHomeName = homePrompt?.homeGeofenceName ?: drive.arrivedHomeGeofenceName
+                    mapRenderer.recordPoint(drive.lastLat, drive.lastLng, drive.isRecording)
+                    invalidate()
+                }
+            }
+        }
+    }
+
+    override fun onGetTemplate(): Template {
+        val statusPrefix = when {
+            !arrivedHomeName.isNullOrBlank() -> "ถึง $arrivedHomeName"
+            isRecordingGps -> "● GPS Live"
+            else -> "พร้อมบันทึก"
+        }
+        val odoLine = "ODO : ${"%,.0f".format(baseConfirmedOdoKm)}  |  ODO Est : ${"%,.0f".format(liveEstOdoKm)}"
+        val step = Step.Builder("$statusPrefix • $odoLine")
+            .setManeuver(Maneuver.Builder(Maneuver.TYPE_STRAIGHT).build())
+            .setRoad(activeVehicleName)
+            .build()
+        val deltaKm = (liveEstOdoKm - baseConfirmedOdoKm).coerceAtLeast(0.0)
+        val routingInfo = RoutingInfo.Builder()
+            .setCurrentStep(step, Distance.create(deltaKm, Distance.UNIT_KILOMETERS))
+            .build()
+
+        val actionStrip = ActionStrip.Builder()
+            .addAction(
+                Action.Builder()
+                    .setTitle("จอดรถ")
+                    .setOnClickListener { handleParkOnAuto() }
+                    .build()
+            )
+            .addAction(
+                Action.Builder()
+                    .setTitle("เติมน้ำมัน")
+                    .setOnClickListener {
+                        val vid = activeVehicleId
+                        if (vid == null) {
+                            CarToast.makeText(carContext, "กรุณาเพิ่มรถในแอปมือถือก่อน", CarToast.LENGTH_SHORT).show()
+                        } else {
+                            screenManager.push(
+                                CarHubAutoFuelQuickScreen(
+                                    carContext = carContext,
+                                    vehicleId = vid,
+                                    vehicleName = activeVehicleName,
+                                    vehicleYear = activeVehicleYear,
+                                    initialOdoKm = liveEstOdoKm,
+                                    initialPricePerLiter = lastFuelPricePerLiter,
+                                    onSaved = { refreshCockpitState() },
+                                )
+                            )
+                        }
+                    }
+                    .build()
+            )
+            .addAction(
+                Action.Builder()
+                    .setIcon(
+                        CarIcon.Builder(
+                            IconCompat.createWithResource(carContext, android.R.drawable.ic_menu_sort_by_size)
+                        ).build()
+                    )
+                    .setOnClickListener {
+                        // Preserves 100% of existing Android Auto menu functions
+                        screenManager.push(CarHubHomeScreen(carContext, showBackHeader = true))
+                    }
+                    .build()
+            )
+            .build()
+
+        return NavigationTemplate.Builder()
+            .setNavigationInfo(routingInfo)
+            .setActionStrip(actionStrip)
+            .build()
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun handleParkOnAuto() {
+        val vid = activeVehicleId
+        if (vid == null) {
+            CarToast.makeText(carContext, "กรุณาเพิ่มรถในแอปมือถือก่อน", CarToast.LENGTH_SHORT).show()
+            return
+        }
+        mapRenderer.markParked()
+        if (LiveDriveBus.activeDrive.value.isRecording) {
+            DriveTriggerLauncher.endTripForTrigger(
+                context = carContext,
+                vehicleId = vid,
+                triggerSource = TriggerSource.MANUAL,
+                saveParking = true,
+                forceEnd = true,
+            )
+        } else {
+            val live = LiveDriveBus.activeDrive.value
+            if (live.lastLat != null && live.lastLng != null) {
+                lifecycleScope.launch(Dispatchers.IO) {
+                    ParkingAutoSaver.saveSpotAndNotify(
+                        context = carContext,
+                        vehicleId = vid,
+                        lat = live.lastLat,
+                        lng = live.lastLng,
+                        triggerSource = TriggerSource.ANDROID_AUTO,
+                    )
+                }
+            }
+        }
+        CarToast.makeText(carContext, "บันทึกจุดจอดแล้ว — ยืนยัน ODO จบได้ทันที", CarToast.LENGTH_SHORT).show()
+        screenManager.push(
+            CarHubOdoCalibrationScreen(
+                carContext = carContext,
+                vehicleId = vid,
+                vehicleName = activeVehicleName,
+                initialOdoKm = liveEstOdoKm,
+                onDone = { refreshCockpitState() },
+            )
+        )
+    }
+}
+
+/**
+ * Android Auto Fuel Quick-Log Screen (ODO + Price/Liter + Baht -> Auto-computes Liters & queues pending_review in Money Expense).
+ */
+class CarHubAutoFuelQuickScreen(
+    carContext: CarContext,
+    private val vehicleId: String,
+    private val vehicleName: String,
+    private val vehicleYear: Int,
+    initialOdoKm: Double,
+    initialPricePerLiter: Double,
+    private val onSaved: () -> Unit,
+) : Screen(carContext) {
+
+    private var odoKm: Double = kotlin.math.round(initialOdoKm)
+    private var pricePerLiter: Double = roundMoney(initialPricePerLiter.takeIf { it > 0.0 } ?: 35.50)
+    private var totalBaht: Double = 1000.0
+
+    override fun onGetTemplate(): Template {
+        val computedLiters = FuelConsumptionEngine.computeUnitsFromAmount(totalBaht, pricePerLiter)
+        val list = ItemList.Builder()
+
+        list.addItem(
+            Row.Builder()
+                .setTitle("บันทึกเติมน้ำมัน ฿${"%,.0f".format(totalBaht)} (คำนวณได้ ${formatMoney2Dec(computedLiters)} ลิตร)")
+                .addText("ODO ${"%,.0f".format(odoKm)} km • ราคา ${formatMoney2Dec(pricePerLiter)} ฿/ลิตร • ส่งรอบันทึกใน Money Expense")
+                .setOnClickListener { saveFuelFromAuto(computedLiters) }
+                .build()
+        )
+
+        list.addItem(
+            Row.Builder()
+                .setTitle("สลับยอดเงินด่วน: 500 → 800 → 1,000 → 1,500 บาท (ตอนนี้ ฿${"%,.0f".format(totalBaht)})")
+                .setOnClickListener {
+                    totalBaht = when (totalBaht.toInt()) {
+                        500 -> 800.0
+                        800 -> 1000.0
+                        1000 -> 1500.0
+                        else -> 500.0
+                    }
+                    invalidate()
+                }
+                .build()
+        )
+
+        list.addItem(
+            Row.Builder()
+                .setTitle("ปรับราคา +0.50 ฿/ลิตร (ตอนนี้ ${formatMoney2Dec(pricePerLiter)} ฿/ลิตร)")
+                .setOnClickListener {
+                    pricePerLiter = roundMoney(pricePerLiter + 0.50)
+                    invalidate()
+                }
+                .build()
+        )
+
+        list.addItem(
+            Row.Builder()
+                .setTitle("ปรับราคา -0.50 ฿/ลิตร")
+                .setOnClickListener {
+                    pricePerLiter = roundMoney((pricePerLiter - 0.50).coerceAtLeast(1.0))
+                    invalidate()
+                }
+                .build()
+        )
+
+        return ListTemplate.Builder()
+            .setTitle("เติมน้ำมัน ($vehicleName)")
+            .setHeaderAction(Action.BACK)
+            .setSingleList(list.build())
+            .build()
+    }
+
+    private fun saveFuelFromAuto(computedLiters: Double) {
+        if (computedLiters <= 0.0) return
+        lifecycleScope.launch(Dispatchers.IO) {
+            val dao = CarHubDatabase.getInstance(carContext).carHubDao()
+            val nowIso = Instant.now().toString()
+            val today = LocalDate.now().toString()
+            val logId = "fuel_${UUID.randomUUID().toString().take(8)}"
+            val refId = "car_fuel_${vehicleYear}_$logId"
+
+            dao.upsertFuelLog(
+                FuelLogEntity(
+                    id = logId,
+                    vehicleId = vehicleId,
+                    year = vehicleYear,
+                    date = today,
+                    odometerKm = roundMoney(odoKm),
+                    litersOrKwh = computedLiters,
+                    pricePerUnit = pricePerLiter,
+                    totalCost = totalBaht,
+                    isFullTank = true,
+                    ticksBefore = null,
+                    ticksAfter = null,
+                    stationName = "Android Auto",
+                    fuelGrade = "Standard",
+                    linkedTxRefId = refId,
+                    syncStatus = SyncStatus.PENDING_SYNC,
+                    updatedAt = nowIso,
+                )
+            )
+            dao.upsertHubOutbox(
+                HubOutboxEntity(
+                    externalRefId = refId,
+                    sourceApp = "car_hub",
+                    sourceYear = vehicleYear,
+                    type = "expense",
+                    subCategory = "รถยนต์",
+                    amount = totalBaht,
+                    date = today,
+                    title = "$vehicleName เติมน้ำมัน",
+                    note = "${formatMoney2Dec(computedLiters)} L @ ${formatMoney2Dec(pricePerLiter)} • ODO ${"%,.0f".format(odoKm)}",
+                    linkedEntityId = logId,
+                    status = "pending_review",
+                    updatedAt = nowIso,
+                )
+            )
+            withContext(Dispatchers.Main) {
+                CarToast.makeText(
+                    carContext,
+                    "บันทึก ${formatMoney2Dec(computedLiters)} ลิตร & ส่งรอบันทึกใน Money Expense แล้ว",
+                    CarToast.LENGTH_LONG,
+                ).show()
+                onSaved()
+                screenManager.pop()
+            }
+        }
+    }
+}
+
+class CarHubHomeScreen(
+    carContext: CarContext,
+    private val showBackHeader: Boolean = false,
+) : Screen(carContext) {
 
     private var activeVehicleId: String? = null
     private var activeVehicleName: String = "CarHub"
@@ -440,8 +1001,8 @@ class CarHubHomeScreen(carContext: CarContext) : Screen(carContext) {
         )
 
         return ListTemplate.Builder()
-            .setTitle("CarHub Android Auto")
-            .setHeaderAction(Action.APP_ICON)
+            .setTitle("CarHub เมนูทั้งหมด")
+            .setHeaderAction(if (showBackHeader) Action.BACK else Action.APP_ICON)
             .setSingleList(listBuilder.build())
             .build()
     }

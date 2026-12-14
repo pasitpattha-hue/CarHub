@@ -40,6 +40,7 @@ import type {
   WorkspaceView,
 } from '../../types/carhub';
 import { formatKm, formatNumber, formatThb, roundMoney } from '../../utils/formatters';
+import { DesktopAnatomyXrayCard, resolveDesktopWearTier } from '../DesktopAnatomyXrayCard';
 import { CRYSTAL_AXIS_TICK, CRYSTAL_GRID_STROKE, CRYSTAL_TOOLTIP_STYLE } from '../chartTheme';
 
 const POWERTRAIN_LABELS: Record<Vehicle['powertrain'], string> = {
@@ -123,10 +124,23 @@ export function OverviewView({
     setOdoCheckpointInput(String(Math.round(liveOdoKm)));
   }, [liveOdoKm, vehicle.vehicleId]);
 
-  const urgentMaintItems = vSchedules
+  const allScheduleStatuses = vSchedules
+    .filter((s) => s.category !== 'care_cleaning')
     .map((s) => evaluateScheduleStatus(s, liveOdoKm, asOfDate, vMaint))
-    .filter((item) => item.urgency === 'overdue' || item.urgency === 'due_soon')
     .sort((a, b) => b.progressPct - a.progressPct);
+
+  // Periodic-only Shadow Forecast (strictly routine consumables — never on-demand repairs, never pushed to Money Expense)
+  const periodicShadowItems = allScheduleStatuses.filter(
+    (item) =>
+      item.schedule.category === 'pm_scheduled' ||
+      ['oil', 'น้ำมันเครื่อง', 'brake', 'เบรก', 'เบรค', 'เกียร์', 'transmission', 'หล่อเย็น', 'coolant', 'กรอง', 'filter'].some(
+        (k) => item.schedule.title.toLowerCase().includes(k)
+      )
+  );
+
+  const urgentMaintItems = allScheduleStatuses.filter(
+    (item) => item.urgency === 'overdue' || item.urgency === 'due_soon'
+  );
   const hasOverdueMaint = urgentMaintItems.some((item) => item.urgency === 'overdue');
 
   const fuelTotalCost = roundMoney(vFuel.reduce((s, f) => s + f.totalCost, 0));
@@ -267,6 +281,183 @@ export function OverviewView({
           </div>
         </div>
       )}
+
+      {/* Desktop Core Job 1 & 2: Mobile <-> Head-Unit Data Parity Audit + Periodic Shadow Forecast */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <section
+          aria-label="ตรวจสอบความตรงกันของข้อมูลมือถือและจอรถ"
+          className="crystal-card rounded-2xl p-5 lg:col-span-6 space-y-3.5"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-bold text-white">
+                1) ตรวจข้อมูลตรงกัน (มือถือ &harr; จอรถ)
+              </h3>
+              <p className="text-xs text-slate-400">
+                เช็กความสอดคล้องของเลขไมล์ ODO, ทริป GPS และข้อมูลซิงค์ล่าสุด
+              </p>
+            </div>
+            <span
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border shrink-0 ${
+                pendingTrips.length === 0
+                  ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                  : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+              }`}
+            >
+              {pendingTrips.length === 0
+                ? 'ข้อมูลตรงกัน 100%'
+                : `รอเทียบไมล์ ${pendingTrips.length} ทริป`}
+            </span>
+          </div>
+
+          <div className="divide-y divide-slate-200 dark:divide-white/[0.07] rounded-xl bg-slate-100/80 dark:bg-black/20 border border-slate-200 dark:border-white/10 px-3.5 py-1 text-xs">
+            <div className="py-2.5 flex items-center justify-between gap-2">
+              <span className="text-slate-400">เลขไมล์ยืนยันล่าสุด (หน้าปัด / มือถือ)</span>
+              <span className="font-bold text-white tabular-nums">{formatKm(vehicle.currentOdoKm)}</span>
+            </div>
+            <div className="py-2.5 flex items-center justify-between gap-2">
+              <span className="text-slate-400">เลขไมล์ประเมินรวมทริปจอรถ (ODO Est)</span>
+              <span className="font-bold text-sky-300 tabular-nums">{formatKm(liveOdoKm)}</span>
+            </div>
+            <div className="py-2.5 flex items-center justify-between gap-2">
+              <span className="text-slate-400">ทริป GPS รอปรับเทียบ / ค่าชดเชย</span>
+              <span className="font-semibold text-slate-200 tabular-nums">
+                {pendingTrips.length} ทริป ({formatNumber(pendingTripsKm, 1)} km) &bull; &times;
+                {(vehicle.calibrationFactor || 1).toFixed(3)}
+              </span>
+            </div>
+            <div className="py-2.5 flex items-center justify-between gap-2">
+              <span className="text-slate-400">ข้อมูลบันทึกปี {yearData.year}</span>
+              <span className="text-slate-300 tabular-nums">
+                น้ำมัน {vFuel.length} &bull; ซ่อมบำรุง {vMaint.length} &bull; ทริป {vTrips.length}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 pt-0.5">
+            <button
+              type="button"
+              onClick={() => setQuickPanel('odo')}
+              className="crystal-btn-primary rounded-xl px-3 py-2 text-xs font-semibold cursor-pointer"
+            >
+              ปรับเทียบ ODO
+            </button>
+            <button
+              type="button"
+              onClick={() => onSwitchWorkspace('trips')}
+              className="crystal-btn-ghost rounded-xl px-3 py-2 text-xs font-medium cursor-pointer"
+            >
+              ตรวจ/แก้ไขทริป
+            </button>
+            <button
+              type="button"
+              disabled={isSyncing}
+              onClick={onSyncNow}
+              className="crystal-btn-ghost rounded-xl px-3 py-2 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+              <span>ซิงค์ล่าสุด</span>
+            </button>
+          </div>
+        </section>
+
+        <section
+          aria-label="เงาแจ้งเตือนรอบเปลี่ยนอะไหล่ตามระยะ"
+          className="crystal-card rounded-2xl p-5 lg:col-span-6 flex flex-col justify-between gap-3.5 border border-dashed border-sky-400/35"
+        >
+          <div className="space-y-3.5">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-white">
+                  2) เงาแจ้งเตือนอะไหล่ตามรอบ (Shadow Forecast)
+                </h3>
+                <p className="text-xs text-slate-400">
+                  แสดงเฉพาะชิ้นส่วนเปลี่ยนตามรอบ (น้ำมันเครื่อง &bull; เบรก &bull; เกียร์ &bull; กรอง)
+                </p>
+              </div>
+              <span className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-sky-500/15 text-sky-600 dark:text-sky-300 border border-sky-500/30 shrink-0">
+                ไม่ส่งกวน Money Expense
+              </span>
+            </div>
+
+            {periodicShadowItems.length === 0 ? (
+              <div className="rounded-xl p-4 bg-slate-100/80 dark:bg-black/20 border border-dashed border-slate-300 dark:border-white/10 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                ยังไม่มีรายการอะไหล่ตามรอบ กดไปที่หน้า &ldquo;ซ่อมบำรุง&rdquo; เพื่อตั้งรอบน้ำมันเครื่อง / เบรก / เกียร์
+              </div>
+            ) : (
+            <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+              {periodicShadowItems.slice(0, 5).map((item) => {
+                const wearPct = Math.max(0, Math.round(item.progressPct));
+                const tier = resolveDesktopWearTier(wearPct);
+                const remText = [
+                  item.remainingKm !== null
+                    ? item.remainingKm <= 0
+                      ? `เกิน ${formatNumber(Math.abs(item.remainingKm), 0)} กม.`
+                      : `อีก ${formatNumber(item.remainingKm, 0)} กม.`
+                    : null,
+                  item.remainingDays !== null
+                    ? item.remainingDays <= 0
+                      ? `เกิน ${Math.abs(item.remainingDays)} วัน`
+                      : `อีก ${item.remainingDays} วัน`
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join(' • ');
+                return (
+                  <div
+                    key={item.schedule.scheduleId}
+                    className="rounded-xl px-3.5 py-2.5 bg-slate-100/80 dark:bg-black/20 border border-dashed border-slate-300 dark:border-white/15 flex items-center justify-between gap-3 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-semibold text-white truncate flex items-center gap-2">
+                        <span
+                          className="inline-block w-2 h-2 rounded-full shrink-0"
+                          style={{ backgroundColor: tier.hex }}
+                        />
+                        <span className="truncate">{item.schedule.title}</span>
+                      </div>
+                      <div className="text-[11px] text-slate-400 tabular-nums mt-0.5">
+                        ใช้ไป {wearPct}% &bull; {remText || 'ติดตามตามรอบ'}
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0 tabular-nums">
+                      <div className="text-xs font-bold text-slate-200">
+                        {item.estimatedCost > 0 ? `เงา ~${formatThb(item.estimatedCost)}` : 'แจ้งเตือนรอบ'}
+                      </div>
+                      <div className="text-[10px]" style={{ color: tier.hex }}>
+                        {wearPct <= 35 ? '0–35% เขียว' : wearPct <= 70 ? '36–70% เหลือง' : '71%+ แดง'}
+                      </div>
+                    </div>
+                  </div>
+                );
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center justify-between gap-2 pt-0.5 text-[11px] text-slate-400">
+            <span>เป็นเพียงเงาเตือนล่วงหน้าใน CarHub เท่านั้น</span>
+            <button
+              type="button"
+              onClick={() => onSwitchWorkspace('maintenance')}
+              className="text-sky-300 hover:text-sky-200 font-semibold inline-flex items-center gap-1 cursor-pointer"
+            >
+              <span>แก้ไขรอบอะไหล่</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </section>
+      </div>
+
+      <DesktopAnatomyXrayCard
+        vehicle={vehicle}
+        schedules={yearData.maintenanceSchedules}
+        logs={yearData.maintenanceLogs}
+        liveOdoKm={liveOdoKm}
+        totalSpentBaht={grandTotalCost}
+        compact
+        onOpenMaintenance={() => onSwitchWorkspace('maintenance')}
+      />
 
       {/* Primary Vehicle Hero Summary + KPI Strip */}
       <section aria-label="สรุปข้อมูลรถยนต์หลัก" className="crystal-card rounded-2xl p-5 space-y-4">

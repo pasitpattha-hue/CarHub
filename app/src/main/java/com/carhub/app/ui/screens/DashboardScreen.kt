@@ -9,6 +9,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -69,6 +70,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -84,6 +86,7 @@ import com.carhub.app.domain.OdoReconciliationEngine
 import com.carhub.app.service.AndroidAutoStatus
 import com.carhub.app.ui.adaptive.CarHubLayoutClass
 import com.carhub.app.ui.adaptive.CarHubWindowSpec
+import com.carhub.app.ui.components.CarHubAnatomyCard
 import com.carhub.app.ui.components.CarHubCockpitMapCard
 import com.carhub.app.ui.components.CarHubNowPlayingCard
 import com.carhub.app.ui.components.CarTouchNumpadDialog
@@ -145,25 +148,66 @@ fun DashboardScreen(
         }
     }
 
-    if (windowSpec.isTwoPane) {
-        val activeSpot = state.parkingLogs.firstOrNull { it.isActive } ?: state.parkingLogs.firstOrNull()
-        val liveSpeed = if (state.activeDrive.isRecording) {
-            state.activeDrive.liveSpeedKmh
-        } else {
-            state.liveObdSnapshot?.speedKmh ?: state.obdTelemetry.firstOrNull()?.speedKmh ?: 0.0
+    val launchCompanionMediaApp: (String, String) -> Unit = { pkg, fallbackWebUrl ->
+        val pm = context.packageManager
+        val launchIntent = pm.getLaunchIntentForPackage(pkg)?.apply {
+            addFlags(Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT or Intent.FLAG_ACTIVITY_NEW_TASK)
         }
+        if (launchIntent != null) {
+            runCatching { context.startActivity(launchIntent) }.onFailure {
+                pm.getLaunchIntentForPackage(pkg)?.let { normal ->
+                    normal.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    runCatching { context.startActivity(normal) }
+                }
+            }
+        } else {
+            runCatching {
+                context.startActivity(
+                    Intent(Intent.ACTION_VIEW, Uri.parse(fallbackWebUrl)).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT or Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                )
+            }
+        }
+    }
 
-        // RHD Coolwalk 3-Zone Layout:
-        // Left Top = Values & Telemetry | Left Bottom = Now Playing Music | Right = Live Map (closest to RHD driver)
+    val activeSpotForMap = state.parkingLogs.firstOrNull { it.isActive } ?: state.parkingLogs.firstOrNull()
+    val liveSpeedForMap = if (state.activeDrive.isRecording) {
+        state.activeDrive.liveSpeedKmh
+    } else {
+        state.liveObdSnapshot?.speedKmh ?: state.obdTelemetry.firstOrNull()?.speedKmh ?: 0.0
+    }
+
+    if (windowSpec.isTwoPane) {
+        // RHD Full Tablet Cockpit:
+        // Left Column = Companion Media Quick-Launch (YT Music / YouTube) + Telemetry & Now Playing
+        // Right Column (closest to RHD driver) = Exact 4-Row Minimalist Cockpit (GPS Live -> ODO/ODO Est -> Map -> จอดรถ | เติมน้ำมัน)
         Row(
             modifier = Modifier.fillMaxSize().padding(12.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Left Column (43%): Top-Left Telemetry/Values + Bottom-Left Music Player
             Column(
-                modifier = Modifier.weight(0.43f).fillMaxHeight(),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.weight(0.42f).fillMaxHeight(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilledTonalButton(
+                        onClick = { launchCompanionMediaApp("com.google.android.apps.youtube.music", "https://music.youtube.com") },
+                        modifier = Modifier.weight(1f).heightIn(min = 46.dp),
+                    ) {
+                        Text("▶ YT Music", fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = { launchCompanionMediaApp("com.google.android.youtube", "https://www.youtube.com") },
+                        modifier = Modifier.weight(1f).heightIn(min = 46.dp),
+                    ) {
+                        Text("▶ YouTube", fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
+                }
+
                 TopLeftTelemetryPanelCard(
                     state = state,
                     elapsedSeconds = elapsedSec,
@@ -180,25 +224,36 @@ fun DashboardScreen(
                     onTollClick = { showQuickTollDialog = true },
                     onWashClick = onQuickWash,
                     onEnableHeadUnitAutoTrip = onEnableHeadUnitAutoTrip,
-                    modifier = Modifier.weight(0.56f).fillMaxWidth(),
+                    modifier = Modifier.weight(0.55f).fillMaxWidth(),
                 )
 
                 CarHubNowPlayingCard(
-                    modifier = Modifier.weight(0.44f).fillMaxWidth(),
+                    modifier = Modifier.weight(0.45f).fillMaxWidth(),
                 )
             }
 
-            // Right Column (57%, closest to RHD driver): Live Map by default, toggleable to Analytics
-            Box(modifier = Modifier.weight(0.57f).fillMaxHeight()) {
+            Box(modifier = Modifier.weight(0.58f).fillMaxHeight()) {
                 if (!showAnalyticsOnRight) {
-                    CarHubCockpitMapCard(
-                        liveLat = state.activeDrive.lastLat,
-                        liveLng = state.activeDrive.lastLng,
-                        activeParkingLat = activeSpot?.lat,
-                        activeParkingLng = activeSpot?.lng,
-                        activeParkingLabel = activeSpot?.floorZonePillar,
-                        speedKmh = liveSpeed,
-                        onSwitchToAnalytics = { showAnalyticsOnRight = true },
+                    MinimalFourRowCarCockpit(
+                        state = state,
+                        activeSpotLat = activeSpotForMap?.lat,
+                        activeSpotLng = activeSpotForMap?.lng,
+                        activeSpotLabel = activeSpotForMap?.floorZonePillar,
+                        liveSpeedKmh = liveSpeedForMap,
+                        showAnalyticsToggle = true,
+                        onToggleAnalytics = { showAnalyticsOnRight = true },
+                        onToggleGpsTrip = {
+                            if (state.activeDrive.isRecording) onStopDriveTrip() else onStartDriveTrip()
+                        },
+                        onOdoEstClick = { showOdoNumpad = true },
+                        onParkNow = {
+                            if (state.activeDrive.isRecording) {
+                                onStopDriveTrip()
+                            } else {
+                                onQuickSaveParking()
+                            }
+                        },
+                        onFuelNow = { onNavigate(CarHubTab.FUEL) },
                         modifier = Modifier.fillMaxSize(),
                     )
                 } else {
@@ -258,6 +313,30 @@ fun DashboardScreen(
                 }
             }
         }
+    } else if (windowSpec.layoutClass == CarHubLayoutClass.HEAD_UNIT_SPLIT) {
+        // 50:50 Split-Screen / Compact Head-Unit Pane: STRICT 4-ROW FULL-HEIGHT NON-SCROLLING COCKPIT
+        MinimalFourRowCarCockpit(
+            state = state,
+            activeSpotLat = activeSpotForMap?.lat,
+            activeSpotLng = activeSpotForMap?.lng,
+            activeSpotLabel = activeSpotForMap?.floorZonePillar,
+            liveSpeedKmh = liveSpeedForMap,
+            showAnalyticsToggle = false,
+            onToggleAnalytics = {},
+            onToggleGpsTrip = {
+                if (state.activeDrive.isRecording) onStopDriveTrip() else onStartDriveTrip()
+            },
+            onOdoEstClick = { showOdoNumpad = true },
+            onParkNow = {
+                if (state.activeDrive.isRecording) {
+                    onStopDriveTrip()
+                } else {
+                    onQuickSaveParking()
+                }
+            },
+            onFuelNow = { onNavigate(CarHubTab.FUEL) },
+            modifier = Modifier.fillMaxSize().padding(10.dp),
+        )
     } else {
         val outerPad = if (windowSpec.isAutomotiveSizing) 14.dp else 16.dp
         LazyColumn(
@@ -275,35 +354,53 @@ fun DashboardScreen(
                 }
             }
 
-            if (windowSpec.layoutClass == CarHubLayoutClass.HEAD_UNIT_SPLIT) {
-                item {
-                    InCarInstrumentClusterCard(
-                        state = state,
-                        elapsedSeconds = elapsedSec,
-                        isAutomotive = true,
-                        onNavigateSettings = { onNavigate(CarHubTab.SETTINGS) },
-                        onNavigateObd = { onNavigate(CarHubTab.OBD) },
-                        onStartDriveTrip = onStartDriveTrip,
-                        onStopDriveTrip = onStopDriveTrip,
-                    )
-                }
-                item {
-                    InCarQuickActionsGrid(
-                        hasVehicle = vehicle != null,
-                        buttonHeightDp = 58,
-                        onFuelClick = { onNavigate(CarHubTab.FUEL) },
-                        onParkClick = onQuickSaveParking,
-                        onOdoCalibrateClick = { showOdoNumpad = true },
-                        onTollClick = { showQuickTollDialog = true },
-                        onWashClick = onQuickWash,
-                        onMapsClick = openMapsAction,
-                    )
-                }
-                item {
-                    CarHubNowPlayingCard(modifier = Modifier.fillMaxWidth().height(210.dp))
-                }
-            } else {
+            run {
                 val activeParkingSpot = state.parkingLogs.firstOrNull { it.isActive }
+                val homeArrivalName = state.pendingHomeOdoPrompt?.homeGeofenceName ?: state.activeDrive.arrivedHomeGeofenceName
+                val fuelSpentThisCar = state.fuelLogs.sumOf { it.totalCost }
+                val maintSpentThisCar = state.maintenanceLogs.sumOf { it.totalCost }
+                val tollsSpentThisCar = state.tollsOther.sumOf { it.amount }
+                val totalInvestedThisCar = fuelSpentThisCar + maintSpentThisCar + tollsSpentThisCar
+
+                if (!homeArrivalName.isNullOrBlank()) {
+                    item {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = Color(0xFF0A2417)),
+                            border = BorderStroke(1.5.dp, Color(0xFF22C55E)),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "เข้าเขต $homeArrivalName — เตรียมจอดก่อนดับเครื่อง",
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color(0xFF4ADE80),
+                                        fontSize = 13.5.sp,
+                                    )
+                                    Text(
+                                        text = "ODO จบประเมิน ${"%,.0f".format(state.liveEstimatedOdoKm)} กม. • แตะยืนยัน/ปรับให้ตรงหน้าปัด",
+                                        fontSize = 11.5.sp,
+                                        color = Color(0xFFD1FAE5),
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Button(
+                                    onClick = { showOdoNumpad = true },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = Color(0xFF22C55E),
+                                        contentColor = Color(0xFF051B0E),
+                                    ),
+                                ) {
+                                    Text("ยืนยัน ODO", fontWeight = FontWeight.ExtraBold)
+                                }
+                            }
+                        }
+                    }
+                }
 
                 item {
                     LiveTrackingStatusBanner(
@@ -423,8 +520,55 @@ fun DashboardScreen(
                                         modifier = Modifier.weight(0.95f),
                                     )
                                 }
+
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "เงินที่ลงไปในรถคันนี้ (${state.activeYear})",
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                            Text(
+                                                text = "น้ำมัน ฿${formatCurrencyComma(fuelSpentThisCar)} • ซ่อมบำรุง ฿${formatCurrencyComma(maintSpentThisCar)}",
+                                                fontSize = 11.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        Text(
+                                            text = "฿${formatCurrencyComma(totalInvestedThisCar)}",
+                                            style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                }
                             }
                         }
+                    }
+                }
+
+                // Visual X-Ray Car & Parts Health Anatomy directly on Mobile Overview
+                if (vehicle != null) {
+                    item {
+                        CarHubAnatomyCard(
+                            forecasts = state.forecasts,
+                            maintenanceLogs = state.maintenanceLogs,
+                            totalSpentThisVehicleBaht = totalInvestedThisCar,
+                            compactMode = true,
+                            onOpenFullMaintenance = { onNavigate(CarHubTab.MAINTENANCE) },
+                        )
                     }
                 }
 
@@ -1678,6 +1822,238 @@ private fun MetricTile(label: String, value: String, modifier: Modifier = Modifi
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
+    }
+}
+
+/**
+ * Exact 4-Row Minimalist In-Car Cockpit (Split-Screen & Full Tablet Right Pane):
+ * 1. GPS Live (plus automatic Headlight Day/Night indicator)
+ * 2. ODO : <confirmed> | ODO Est : <live estimated>
+ * 3. Live GPS Map (with Home Geofence Pre-Arrival End-ODO banner before engine shutoff)
+ * 4. จอดรถ | เติมน้ำมัน
+ */
+@Composable
+private fun MinimalFourRowCarCockpit(
+    state: CarHubUiState,
+    activeSpotLat: Double?,
+    activeSpotLng: Double?,
+    activeSpotLabel: String?,
+    liveSpeedKmh: Double,
+    showAnalyticsToggle: Boolean,
+    onToggleAnalytics: () -> Unit,
+    onToggleGpsTrip: () -> Unit,
+    onOdoEstClick: () -> Unit,
+    onParkNow: () -> Unit,
+    onFuelNow: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val isDarkCockpit = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val isRecording = state.activeDrive.isRecording
+    val baseOdo = state.activeVehicle?.lastConfirmedOdoKm ?: state.liveEstimatedOdoKm
+    val estOdo = state.liveEstimatedOdoKm
+    val homePromptName = state.pendingHomeOdoPrompt?.homeGeofenceName ?: state.activeDrive.arrivedHomeGeofenceName
+
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        // Row 1: GPS Live
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (isRecording) {
+                        if (isDarkCockpit) Color(0xFF14532D).copy(alpha = 0.72f) else Color(0xFFDCFCE7)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        if (isRecording) Color(0xFF22C55E) else MaterialTheme.colorScheme.outline,
+                    ),
+                    modifier = Modifier.clickable { onToggleGpsTrip() },
+                ) {
+                    Text(
+                        text = if (isRecording) "● GPS Live" else "○ GPS พร้อมบันทึก",
+                        color = if (isRecording) {
+                            if (isDarkCockpit) Color(0xFF4ADE80) else Color(0xFF166534)
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                    )
+                }
+
+                Text(
+                    text = if (isDarkCockpit) "โหมดกลางคืน (เปิดไฟ)" else "โหมดสู้แดด (ปิดไฟ)",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            if (showAnalyticsToggle) {
+                TextButton(
+                    onClick = onToggleAnalytics,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                ) {
+                    Text("สถิติ", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        // Row 2: ODO : 240,012 | ODO Est : 240,035
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+                modifier = Modifier.weight(1f),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "ODO :",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = "%,.0f".format(baseOdo),
+                        style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                    )
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = if (isDarkCockpit) Color(0xFF0A1F14) else Color(0xFFECFDF5),
+                border = BorderStroke(1.5.dp, Color(0xFF22C55E).copy(alpha = if (isDarkCockpit) 0.55f else 0.85f)),
+                modifier = Modifier.weight(1f).clickable { onOdoEstClick() },
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "ODO Est :",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isDarkCockpit) Color(0xFF86EFAC) else Color(0xFF166534),
+                    )
+                    Text(
+                        text = "%,.0f".format(estOdo),
+                        style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (isDarkCockpit) Color(0xFF4ADE80) else Color(0xFF15803D),
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+
+        // Row 3: แผนที่ (fills all remaining vertical space cleanly + Geofence Pre-Arrival End-ODO banner)
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            CarHubCockpitMapCard(
+                liveLat = state.activeDrive.lastLat,
+                liveLng = state.activeDrive.lastLng,
+                activeParkingLat = activeSpotLat,
+                activeParkingLng = activeSpotLng,
+                activeParkingLabel = activeSpotLabel,
+                speedKmh = liveSpeedKmh,
+                onSwitchToAnalytics = onToggleAnalytics,
+                minimalOverlay = true,
+                modifier = Modifier.fillMaxSize(),
+            )
+
+            if (!homePromptName.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (isDarkCockpit) Color(0xFF0A2417).copy(alpha = 0.94f) else Color(0xFFDCFCE7).copy(alpha = 0.96f),
+                    border = BorderStroke(1.5.dp, Color(0xFF22C55E)),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(10.dp)
+                        .clickable { onOdoEstClick() },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "เข้าเขต $homePromptName — เตรียมจอด (แตะยืนยัน ODO จบ)",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isDarkCockpit) Color(0xFF86EFAC) else Color(0xFF14532D),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "%,.0f".format(estOdo),
+                            style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                            fontWeight = FontWeight.ExtraBold,
+                            color = if (isDarkCockpit) Color.White else Color(0xFF14532D),
+                        )
+                    }
+                }
+            }
+        }
+
+        // Row 4: จอดรถ | เติมน้ำมัน
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Button(
+                onClick = onParkNow,
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFFF59E0B),
+                    contentColor = Color(0xFF090D16),
+                ),
+                modifier = Modifier.weight(1f).heightIn(min = 54.dp),
+            ) {
+                Text("จอดรถ", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
+            }
+
+            OutlinedButton(
+                onClick = onFuelNow,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                ),
+                modifier = Modifier.weight(1f).heightIn(min = 54.dp),
+            ) {
+                Text("เติมน้ำมัน", fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            }
         }
     }
 }

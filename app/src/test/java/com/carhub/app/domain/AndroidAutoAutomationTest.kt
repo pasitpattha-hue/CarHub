@@ -197,4 +197,13 @@ class AndroidAutoAutomationTest {
         val atWork = ParkingAndGeofenceEngine.findMatchingHomeGeofence(13.7295, 100.5310, fences)
         assertEquals(null, atWork)
     }
+
+    @Test
+    fun `resolveAndroidAutoMapPalette switches between Dark Night and High-Contrast Daylight on headlight toggle`() {
+        val nightPalette = com.carhub.app.auto.resolveAndroidAutoMapPalette(isDarkMode = true)
+        val dayPalette = com.carhub.app.auto.resolveAndroidAutoMapPalette(isDarkMode = false)
+        assertEquals(android.graphics.Color.parseColor("#09111C"), nightPalette.backgroundColor)
+        assertEquals(android.graphics.Color.parseColor("#EEF2F6"), dayPalette.backgroundColor)
+        assertTrue(nightPalette.routeTrailColor != dayPalette.routeTrailColor)
+    }
 }

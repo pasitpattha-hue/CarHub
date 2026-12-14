@@ -34,7 +34,8 @@ export function escapeCsvCell(value: CellValue): string {
  */
 export function buildCarHubExportTabs(
   yearData: CarHubYearData,
-  asOfDate: string = new Date().toISOString().slice(0, 10)
+  asOfDate: string = new Date().toISOString().slice(0, 10),
+  options?: { includeUpcomingObligations?: boolean }
 ): ExportSheetTab[] {
   const hubOutbox = buildHubOutbox({
     year: yearData.year,
@@ -44,13 +45,16 @@ export function buildCarHubExportTabs(
     tollsOther: yearData.tollsOther,
   });
 
-  const upcomingObligations = buildUpcomingObligations({
-    vehicles: yearData.vehicles,
-    schedules: yearData.maintenanceSchedules,
-    history: yearData.maintenanceLogs,
-    pendingTrips: yearData.tripLogs,
-    asOfDate,
-  });
+  const upcomingObligations =
+    options?.includeUpcomingObligations === false
+      ? []
+      : buildUpcomingObligations({
+          vehicles: yearData.vehicles,
+          schedules: yearData.maintenanceSchedules,
+          history: yearData.maintenanceLogs,
+          pendingTrips: yearData.tripLogs,
+          asOfDate,
+        });
 
   const tabs: ExportSheetTab[] = [
     {

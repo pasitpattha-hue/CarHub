@@ -186,7 +186,11 @@ export function isValidSpreadsheetId(id: string): boolean {
 }
 
 export function buildTwelveTabPayload(yearData: CarHubYearData): Record<string, string[][]> {
-  const exportTabs = buildCarHubExportTabs(yearData);
+  // Future maintenance alerts stay as local Shadow Forecasts inside CarHub and must not
+  // push UPCOMING_OBLIGATIONS rows into Money Expense's Upcoming Budgets via Cloud Sync.
+  const exportTabs = buildCarHubExportTabs(yearData, new Date().toISOString().slice(0, 10), {
+    includeUpcomingObligations: false,
+  });
   const sheets: Record<string, string[][]> = {};
   for (const tab of exportTabs) {
     const headerRow = tab.headers.map((h) => String(h));

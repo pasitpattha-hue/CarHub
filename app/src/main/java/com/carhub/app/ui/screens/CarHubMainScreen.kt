@@ -361,21 +361,12 @@ fun CarHubMainScreen(
             }
         }
     } else {
+        val isMinimalSplitCockpit = resolvedSpec.layoutClass == com.carhub.app.ui.adaptive.CarHubLayoutClass.HEAD_UNIT_SPLIT &&
+            currentTab == CarHubTab.DASHBOARD
         Scaffold(
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-            floatingActionButton = {
-                if (currentTab == CarHubTab.DASHBOARD && !resolvedSpec.isAutomotiveSizing) {
-                    FloatingActionButton(
-                        onClick = { currentTab = CarHubTab.FUEL },
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = "บันทึกเติมเชื้อเพลิง")
-                    }
-                }
-            },
             topBar = {
-                TopAppBar(
+                if (!isMinimalSplitCockpit) TopAppBar(
                     title = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(

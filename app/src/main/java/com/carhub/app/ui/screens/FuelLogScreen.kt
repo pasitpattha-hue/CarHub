@@ -165,6 +165,7 @@ fun FuelLogScreen(
     var ticksBefore by remember { mutableDoubleStateOf(3.0) }
     var ticksAfter by remember(totalTicks) { mutableDoubleStateOf(totalTicks.toDouble()) }
     var activeNumpadField by remember { mutableStateOf<FuelNumpadField?>(null) }
+    var showExtraStationAndTicks by remember { mutableStateOf(false) }
 
     val obdTicks = state.liveObdSnapshot?.fuelTicks
     val enteredOdo = odoText.toDoubleOrNull() ?: 0.0
@@ -364,19 +365,75 @@ fun FuelLogScreen(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
+                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
+                        Text(
+                            text = if (computedUnits > 0.0) {
+                                "คำนวณอัตโนมัติ: ${formatMoney2Dec(computedUnits)} $unitLabel (฿${formatCurrencyComma(enteredAmount)} ÷ ฿${formatMoney2Dec(enteredPrice)})"
+                            } else {
+                                "กรอกจำนวนเงินและราคาต่อหน่วย เพื่อคำนวณปริมาณอัตโนมัติ"
+                            },
+                            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Text(
+                            text = "ส่งยอดไป \"รอบันทึก\" ใน Money Expense (ไม่ลงบัญชีอัตโนมัติ รอคุณแนบบิลเอง)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                val finalStationLabel = when {
+                    customBranchText.isNotBlank() && selectedBrand != ThaiStationBrand.OTHER ->
+                        "${selectedBrand.shortName} - $customBranchText"
+                    customBranchText.isNotBlank() -> customBranchText.trim()
+                    else -> selectedBrand.displayNameTh
+                }
+
+                Button(
+                    onClick = {
+                        onAddFuelLog(
+                            dateText,
+                            enteredOdo,
+                            enteredAmount,
+                            enteredPrice,
+                            isFullTank,
+                            ticksBefore,
+                            if (isFullTank) totalTicks.toDouble() else ticksAfter,
+                            finalStationLabel,
+                            gradeText,
+                        )
+                    },
+                    enabled = enteredOdo > 0.0 && enteredAmount > 0.0 && enteredPrice > 0.0 && computedUnits > 0.0,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = windowSpec.minTouchHeightDp.dp),
+                ) {
                     Text(
                         text = if (computedUnits > 0.0) {
-                            "ปริมาณที่คำนวณได้: ${formatMoney2Dec(computedUnits)} $unitLabel (จาก ฿${formatCurrencyComma(enteredAmount)} ÷ ฿${formatMoney2Dec(enteredPrice)})"
+                            "บันทึกเติมน้ำมัน ฿${formatCurrencyComma(enteredAmount)} (${formatMoney2Dec(computedUnits)} $unitLabel)"
                         } else {
-                            "กรอกจำนวนเงินและราคาต่อหน่วย เพื่อคำนวณปริมาณอัตโนมัติ"
+                            "บันทึกเติมน้ำมัน"
                         },
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        fontWeight = FontWeight.ExtraBold,
                     )
                 }
 
+                OutlinedButton(
+                    onClick = { showExtraStationAndTicks = !showExtraStationAndTicks },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = if (showExtraStationAndTicks) {
+                            "ซ่อนตัวเลือก ปั๊ม • ชนิดน้ำมัน • ขีดเกจ ▲"
+                        } else {
+                            "ตัวเลือกเพิ่มเติม: ${selectedBrand.shortName} • $gradeText • เต็มถัง ▼"
+                        },
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+
+                if (showExtraStationAndTicks) {
                 ExposedDropdownMenuBox(
                     expanded = brandDropdownExpanded,
                     onExpandedChange = { brandDropdownExpanded = it },
@@ -509,6 +566,7 @@ fun FuelLogScreen(
                         onValueChange = { ticksAfter = it },
                     )
                 }
+                }
 
                 if (sanityPreview.isNotEmpty()) {
                     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
@@ -519,40 +577,6 @@ fun FuelLogScreen(
                             }
                         }
                     }
-                }
-
-                val finalStationLabel = when {
-                    customBranchText.isNotBlank() && selectedBrand != ThaiStationBrand.OTHER ->
-                        "${selectedBrand.shortName} - $customBranchText"
-                    customBranchText.isNotBlank() -> customBranchText.trim()
-                    else -> selectedBrand.displayNameTh
-                }
-
-                Button(
-                    onClick = {
-                        onAddFuelLog(
-                            dateText,
-                            enteredOdo,
-                            enteredAmount,
-                            enteredPrice,
-                            isFullTank,
-                            ticksBefore,
-                            if (isFullTank) totalTicks.toDouble() else ticksAfter,
-                            finalStationLabel,
-                            gradeText,
-                        )
-                    },
-                    enabled = enteredOdo > 0.0 && enteredAmount > 0.0 && enteredPrice > 0.0 && computedUnits > 0.0,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = windowSpec.minTouchHeightDp.dp),
-                ) {
-                    Text(
-                        text = if (computedUnits > 0.0) {
-                            "บันทึกเติมน้ำมัน ฿${formatCurrencyComma(enteredAmount)} (${formatMoney2Dec(computedUnits)} $unitLabel)"
-                        } else {
-                            "บันทึกเติมน้ำมัน"
-                        },
-                        fontWeight = FontWeight.Bold,
-                    )
                 }
             }
         }

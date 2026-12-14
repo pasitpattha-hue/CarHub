@@ -102,4 +102,23 @@ class MaintenanceForecastEngineTest {
         assertEquals(2, normalSplit.outboxEvents.size)
         assertEquals(1800.0, normalSplit.outboxEvents.sumOf { it.amount }, 0.01)
     }
+
+    @Test
+    fun `resolvePartWearTier enforces 0-35 green, 36-70 yellow, and 71+ red thresholds`() {
+        assertEquals(com.carhub.app.ui.components.PartWearTier.FRESH_GREEN, com.carhub.app.ui.components.resolvePartWearTier(0))
+        assertEquals(com.carhub.app.ui.components.PartWearTier.FRESH_GREEN, com.carhub.app.ui.components.resolvePartWearTier(35))
+        assertEquals(com.carhub.app.ui.components.PartWearTier.HALF_LIFE_AMBER, com.carhub.app.ui.components.resolvePartWearTier(36))
+        assertEquals(com.carhub.app.ui.components.PartWearTier.HALF_LIFE_AMBER, com.carhub.app.ui.components.resolvePartWearTier(70))
+        assertEquals(com.carhub.app.ui.components.PartWearTier.DUE_RED, com.carhub.app.ui.components.resolvePartWearTier(71))
+        assertEquals(com.carhub.app.ui.components.PartWearTier.DUE_RED, com.carhub.app.ui.components.resolvePartWearTier(125))
+
+        assertEquals(
+            com.carhub.app.ui.components.AnatomySubsystem.AC_CABIN,
+            com.carhub.app.ui.components.classifyPartSubsystem("พัดลม Blower แอร์", "blower", MaintenanceCategory.PARTS_REPAIR),
+        )
+        assertEquals(
+            com.carhub.app.ui.components.AnatomySubsystem.CHASSIS_BRAKES,
+            com.carhub.app.ui.components.classifyPartSubsystem("ปีกนก + โช้คฝาท้าย", "suspension", MaintenanceCategory.PARTS_REPAIR),
+        )
+    }
 }

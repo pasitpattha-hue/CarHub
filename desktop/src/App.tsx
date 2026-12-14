@@ -35,6 +35,12 @@ import {
   switchActiveYear,
 } from './engines/yearlyRollover';
 import {
+  buildHubOutbox,
+  computeLiveEstimatedOdo,
+  evaluateScheduleStatus,
+} from './engines/maintenanceForecast';
+import { formatThb } from './utils/formatters';
+import {
   addDeletedSyncIds,
   isValidGasUrl,
   isValidSpreadsheetId,
@@ -98,7 +104,7 @@ export function App() {
   const [isGoogleAuthBusy, setIsGoogleAuthBusy] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
-    return localStorage.getItem('money-expense-theme') === 'dark' ? 'dark' : 'light';
+    return localStorage.getItem('money-expense-theme') === 'light' ? 'light' : 'dark';
   });
 
   useEffect(() => {
@@ -684,92 +690,209 @@ export function App() {
   ];
   const mobileNavItems = navItems.filter((i) => i.id !== 'obd');
 
+  // Contextual Right Inspector metrics (Total Vehicle Spend + Pending-Review Money Expense Outbox)
+  const vFuelAll = currentYearData.fuelLogs.filter((f) => f.vehicleId === activeVehicle.vehicleId);
+  const vMaintAll = currentYearData.maintenanceLogs.filter((m) => m.vehicleId === activeVehicle.vehicleId);
+  const vTollsAll = currentYearData.tollsOther.filter((t) => t.vehicleId === activeVehicle.vehicleId);
+  const vTripsAll = currentYearData.tripLogs.filter((t) => t.vehicleId === activeVehicle.vehicleId);
+  const vFuelSpent = vFuelAll.reduce((acc, f) => acc + f.totalCost, 0);
+  const vMaintSpent = vMaintAll.reduce((acc, m) => acc + m.totalCost, 0);
+  const vTollsSpent = vTollsAll.reduce((acc, t) => acc + t.amount, 0);
+  const vTotalInvested = vFuelSpent + vMaintSpent + vTollsSpent;
+  const vLiveOdo = computeLiveEstimatedOdo(activeVehicle.currentOdoKm, vTripsAll, activeVehicle.vehicleId);
+  const vPendingTripsCount = vTripsAll.filter((t) => !t.isReconciled).length;
+
+  const pendingMoneyHubOutbox = buildHubOutbox({
+    year: currentYearData.year,
+    vehicles: [activeVehicle],
+    fuelLogs: vFuelAll,
+    maintenanceLogs: vMaintAll,
+    tollsOther: vTollsAll,
+  }).slice(-6).reverse();
+
+  const asOfToday = new Date().toISOString().slice(0, 10);
+  const dueShadowCount = currentYearData.maintenanceSchedules
+    .filter(
+      (s) =>
+        s.vehicleId === activeVehicle.vehicleId &&
+        s.active &&
+        (s.category === 'pm_scheduled' ||
+          ['oil', 'น้ำมันเครื่อง', 'brake', 'เบรก', 'เกียร์', 'กรอง', 'หล่อเย็น'].some((k) =>
+            s.title.toLowerCase().includes(k)
+          ))
+    )
+    .map((s) => evaluateScheduleStatus(s, vLiveOdo, asOfToday, vMaintAll))
+    .filter((st) => st.progressPct >= 71).length;
+
   return (
-    <div className="min-h-screen overflow-x-clip bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col md:flex-row transition-colors">
+    <div className="min-h-screen overflow-x-clip bg-slate-50 dark:bg-[#191c2b] text-slate-900 dark:text-slate-100 flex flex-col md:flex-row transition-colors">
       <ToastContainer toasts={toasts} />
 
-      {/* Money Expense Unified PC Left Sidebar */}
-      <aside className="hidden md:flex md:w-64 md:flex-col md:fixed md:inset-y-0 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 z-30">
-        <div className="p-5 border-b border-slate-100 dark:border-slate-800">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center font-bold shadow-sm">
-              <Car className="w-5 h-5" />
+      {/* Col 1 + Col 2: Figma 1116248614926294639 Dual-Rail Frosted Desktop Dock (64px Suite Rail + 224px Nav Sidebar) */}
+      <aside className="hidden md:flex md:w-72 md:fixed md:inset-y-0 z-30 border-r border-slate-200 dark:border-white/10 bg-white dark:bg-[#202336]">
+        {/* Col 1: 4-App Personal Suite Icon Rail (64px) */}
+        <div className="w-16 shrink-0 flex flex-col items-center py-4 justify-between bg-slate-100/90 dark:bg-[#151827] border-r border-slate-200/80 dark:border-white/10">
+          <div className="flex flex-col items-center gap-3 w-full">
+            <div className="flex items-center gap-1.5 mb-1" aria-hidden="true">
+              <span className="w-2.5 h-2.5 rounded-full bg-rose-400/80" />
+              <span className="w-2.5 h-2.5 rounded-full bg-amber-400/80" />
+              <span className="w-2.5 h-2.5 rounded-full bg-emerald-400/80" />
             </div>
-            <div>
-              <h1 className="font-bold text-slate-900 dark:text-slate-100 leading-tight">CarHub</h1>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">รถยนต์ &bull; ซ่อมบำรุง &bull; ODO</p>
+
+            <div
+              title="Money Expense (Central Financial Hub)"
+              className="w-10 h-10 rounded-2xl bg-slate-200/80 dark:bg-white/[0.06] text-slate-500 dark:text-slate-400 flex items-center justify-center text-xs font-bold select-none"
+            >
+              ฿
+            </div>
+            <div
+              title="HealthHub"
+              className="w-10 h-10 rounded-2xl bg-slate-200/80 dark:bg-white/[0.06] text-slate-500 dark:text-slate-400 flex items-center justify-center text-[11px] font-bold select-none"
+            >
+              HH
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveView('overview')}
+              title="CarHub (Active — Audit & Maintenance Console)"
+              className="relative w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow-md cursor-pointer"
+            >
+              <span className="absolute -left-3 w-1 h-6 rounded-r-full bg-sky-400" />
+              <Car className="w-5 h-5" />
+            </button>
+            <div
+              title="CondoProp-Manager"
+              className="w-10 h-10 rounded-2xl bg-slate-200/80 dark:bg-white/[0.06] text-slate-500 dark:text-slate-400 flex items-center justify-center text-[11px] font-bold select-none"
+            >
+              CP
             </div>
           </div>
 
-          <div className="mt-4 p-3 rounded-xl bg-gradient-to-br from-emerald-600 to-teal-700 text-white shadow-sm">
-            <p className="text-[11px] text-emerald-100 truncate">
-              {activeVehicle.name} ({activeVehicle.plateNumber})
-            </p>
-            <p className="text-lg font-bold mt-0.5 tabular-nums">
-              {activeVehicle.currentOdoKm.toLocaleString()} km
-            </p>
-            <div className="flex justify-between text-[11px] text-emerald-100 mt-1.5 pt-1.5 border-t border-white/15">
-              <span>ปี {dataset.activeYear}</span>
-              <span>Ratio ×{(activeVehicle.calibrationFactor || 1).toFixed(3)}</span>
-            </div>
+          <div className="flex flex-col items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => void handleSync()}
+              disabled={isSyncing}
+              title="ซิงค์ข้อมูล 2 ทางกับมือถือ & จอรถ"
+              className="w-10 h-10 rounded-xl bg-slate-200/80 dark:bg-white/[0.07] hover:bg-emerald-500/20 text-emerald-600 dark:text-emerald-300 flex items-center justify-center transition-colors cursor-pointer"
+            >
+              <RefreshCw className={`w-4 h-4 ${isSyncing ? 'animate-spin' : ''}`} />
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsSettingsOpen(true)}
+              title="ตั้งค่าระบบ / Google Drive / Rollover"
+              className="w-10 h-10 rounded-xl bg-slate-200/80 dark:bg-white/[0.07] hover:bg-white/15 text-slate-600 dark:text-slate-300 flex items-center justify-center transition-colors cursor-pointer"
+            >
+              <SlidersHorizontal className="w-4 h-4" />
+            </button>
           </div>
         </div>
 
-        <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const isActive = activeView === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setActiveView(item.id)}
-                className={`w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-colors cursor-pointer ${
-                  isActive
-                    ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
-                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100'
-                }`}
-              >
-                <span className="flex items-center gap-3 truncate">
-                  <Icon
-                    className={`w-5 h-5 shrink-0 ${
-                      isActive ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400 dark:text-slate-500'
-                    }`}
-                  />
-                  <span className="truncate">{item.label}</span>
-                </span>
-                {item.badge !== undefined && item.badge > 0 && (
-                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 tabular-nums">
-                    {item.badge}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </nav>
+        {/* Col 2: Frosted Category Navigation Sidebar + Bottom User/Sync Dock */}
+        <div className="flex-1 min-w-0 flex flex-col justify-between">
+          <div className="p-4 border-b border-slate-100 dark:border-white/10">
+            <div className="flex items-center justify-between">
+              <div>
+                <h1 className="font-bold text-sm text-slate-900 dark:text-white leading-tight">
+                  CarHub Desktop
+                </h1>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  ตรวจข้อมูล &bull; เงารอบอะไหล่
+                </p>
+              </div>
+              <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 tabular-nums">
+                {dataset.activeYear}
+              </span>
+            </div>
 
-        <div className="p-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
-          <button
-            type="button"
-            onClick={() => setIsAddFuelOpen(true)}
-            className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold shadow-sm transition-colors cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            <span>บันทึกเติมน้ำมัน</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setIsFuelioOpen(true)}
-            className="w-full flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-sm font-medium transition-colors cursor-pointer"
-          >
-            <FileSpreadsheet className="w-4 h-4" />
-            <span>นำเข้า Fuelio CSV</span>
-          </button>
+            <div className="mt-3 p-3 rounded-xl bg-slate-100 dark:bg-[#171a29] border border-slate-200 dark:border-white/10">
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                {activeVehicle.name} ({activeVehicle.plateNumber})
+              </p>
+              <p className="text-base font-bold text-slate-900 dark:text-white mt-0.5 tabular-nums">
+                {Math.round(vLiveOdo).toLocaleString()} km
+              </p>
+              <div className="flex justify-between text-[10px] text-slate-500 dark:text-slate-400 mt-1.5 pt-1.5 border-t border-slate-200 dark:border-white/10 tabular-nums">
+                <span>ยืนยัน {activeVehicle.currentOdoKm.toLocaleString()}</span>
+                <span>&times;{(activeVehicle.calibrationFactor || 1).toFixed(3)}</span>
+              </div>
+            </div>
+          </div>
+
+          <nav className="flex-1 p-2.5 space-y-1 overflow-y-auto">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeView === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveView(item.id)}
+                  className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+                    isActive
+                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.06]'
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5 truncate">
+                    <Icon
+                      className={`w-4 h-4 shrink-0 ${
+                        isActive ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400'
+                      }`}
+                    />
+                    <span className="truncate">{item.label}</span>
+                  </span>
+                  {item.badge !== undefined && item.badge > 0 && (
+                    <span className="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-slate-200/80 dark:bg-white/10 text-slate-700 dark:text-slate-200 tabular-nums">
+                      {item.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="p-2.5 border-t border-slate-100 dark:border-white/10 space-y-2">
+            <button
+              type="button"
+              onClick={() => setIsAddFuelOpen(true)}
+              className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-sm transition-colors cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>บันทึกเติมน้ำมัน</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsFuelioOpen(true)}
+              className="w-full flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-white/[0.06] hover:bg-slate-200 dark:hover:bg-white/10 text-slate-700 dark:text-slate-200 text-xs font-medium transition-colors cursor-pointer"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              <span>นำเข้า Fuelio CSV</span>
+            </button>
+
+            {/* Anchored User / Drive Sync Status Dock */}
+            <div className="rounded-xl px-2.5 py-2 bg-slate-100 dark:bg-[#151827] border border-slate-200 dark:border-white/10 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-[11px] font-bold text-slate-800 dark:text-white truncate">
+                  {googleAuth.user?.email || 'Local + Cloud Sync'}
+                </div>
+                <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                  {isCloudConfigured ? 'เชื่อมต่อซิงค์แล้ว' : 'โหมดออฟไลน์ในเครื่อง'}
+                </div>
+              </div>
+              <span
+                className={`w-2 h-2 rounded-full shrink-0 ${
+                  isCloudConfigured ? 'bg-emerald-400' : 'bg-slate-400'
+                }`}
+              />
+            </div>
+          </div>
         </div>
       </aside>
 
-      {/* Main Content Area */}
-      <div className="flex-1 min-w-0 md:pl-64 flex flex-col min-h-screen">
+      {/* Col 3 + Col 4: Central Audit Workspace + Right Contextual Inspector */}
+      <div className="flex-1 min-w-0 md:pl-72 xl:pr-72 flex flex-col min-h-screen">
         {/* Sticky Top Header (Money Expense Style) */}
         <header className="sticky top-0 z-20 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-3 sm:px-4 py-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0 flex-1 md:hidden">
@@ -834,7 +957,7 @@ export function App() {
               {theme === 'dark' ? (
                 <Sun className="w-4 h-4 text-amber-400" />
               ) : (
-                <Moon className="w-4 h-4 text-slate-600" />
+                <Moon className="w-4 h-4 text-slate-700 dark:text-slate-200" />
               )}
             </button>
 
@@ -965,6 +1088,123 @@ export function App() {
         )}
         </main>
       </div>
+
+      {/* Col 4: Right Contextual Audit & Money Expense Pending-Review Inspector (xl+ Desktop) */}
+      <aside
+        aria-label="แผงตรวจสอบยอดเงินรายคันและรายการรอบันทึก"
+        className="hidden xl:flex xl:w-72 xl:fixed xl:inset-y-0 xl:right-0 z-20 flex-col justify-between p-4 border-l border-slate-200 dark:border-white/10 bg-white dark:bg-[#222538] overflow-y-auto"
+      >
+        <div className="space-y-4">
+          {/* Vehicle Total Invested Card */}
+          <div className="rounded-2xl p-4 bg-slate-100 dark:bg-[#2b2f47] border border-slate-200 dark:border-white/10 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-300">
+                เงินที่ลงไปในคันนี้ ({dataset.activeYear})
+              </span>
+              <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-500/15 text-emerald-600 dark:text-emerald-300">
+                {activeVehicle.plateNumber}
+              </span>
+            </div>
+            <div className="text-xl font-bold text-slate-900 dark:text-white tabular-nums">
+              {formatThb(vTotalInvested)}
+            </div>
+            <div className="space-y-1 text-[11px] text-slate-600 dark:text-slate-300 pt-1.5 border-t border-slate-200 dark:border-white/10 tabular-nums">
+              <div className="flex justify-between">
+                <span>ค่าน้ำมัน / พลังงาน</span>
+                <span className="font-semibold">{formatThb(vFuelSpent)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span>ค่าซ่อมบำรุง / อะไหล่</span>
+                <span className="font-semibold">{formatThb(vMaintSpent)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span>ทางด่วน / อื่น ๆ</span>
+                <span className="font-semibold">{formatThb(vTollsSpent)}</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Parity & Shadow Quick Status */}
+          <div className="rounded-xl p-3.5 bg-slate-100/80 dark:bg-[#191c2b] border border-slate-200 dark:border-white/10 space-y-2 text-xs">
+            <div className="font-bold text-slate-900 dark:text-white">สถานะตรวจสอบด่วน</div>
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="text-slate-500 dark:text-slate-400">ทริปจอรถรอเทียบ ODO</span>
+              <button
+                type="button"
+                onClick={() => setActiveView('trips')}
+                className={`font-bold tabular-nums cursor-pointer ${
+                  vPendingTripsCount === 0 ? 'text-emerald-500' : 'text-amber-400 underline'
+                }`}
+              >
+                {vPendingTripsCount === 0 ? 'ตรงกันแล้ว' : `${vPendingTripsCount} ทริป`}
+              </button>
+            </div>
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="text-slate-500 dark:text-slate-400">เงาอะไหล่ใกล้ถึงรอบ (&ge;71%)</span>
+              <button
+                type="button"
+                onClick={() => setActiveView('maintenance')}
+                className={`font-bold tabular-nums cursor-pointer ${
+                  dueShadowCount === 0 ? 'text-emerald-500' : 'text-rose-400 underline'
+                }`}
+              >
+                {dueShadowCount} รายการ
+              </button>
+            </div>
+          </div>
+
+          {/* Pending-Review Money Expense Outbox Queue */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                คิวส่งเข้า Money Expense
+              </h3>
+              <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-700 dark:text-amber-300 shrink-0">
+                รอบันทึก
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
+              ตั้งต้นจาก CarHub เท่านั้น ไม่ลงบัญชีอัตโนมัติ (รอคุณแนบบิลใน Money Expense)
+            </p>
+
+            {pendingMoneyHubOutbox.length === 0 ? (
+              <div className="rounded-xl p-3 bg-slate-100 dark:bg-white/[0.04] text-[11px] text-slate-400">
+                ยังไม่มีรายการค่าใช้จ่ายที่ส่งรอบันทึก
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                {pendingMoneyHubOutbox.map((ev) => {
+                  const cleanDetail = ev.title
+                    .replace(`${activeVehicle.name} — `, '')
+                    .replace(`${activeVehicle.name} `, '');
+                  return (
+                    <div
+                      key={ev.externalRefId}
+                      className="rounded-xl p-2.5 bg-slate-100 dark:bg-[#2d314a] border border-slate-200 dark:border-white/10 text-[11px]"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-slate-900 dark:text-white truncate">
+                          {cleanDetail}
+                        </span>
+                        <span className="font-bold text-emerald-600 dark:text-emerald-300 tabular-nums shrink-0">
+                          {formatThb(ev.amount)}
+                        </span>
+                      </div>
+                      <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                        {ev.date} &bull; {ev.subCategory}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="pt-3 border-t border-slate-200 dark:border-white/10 text-[10px] text-slate-500 dark:text-slate-400">
+          เงาแจ้งเตือนรอบอะไหล่ทำงานเฉพาะใน CarHub ไม่ส่งไปสร้างงบล่วงหน้าใน Money Expense
+        </div>
+      </aside>
 
       {/* Mobile Floating Quick Add Fuel Button */}
       <button

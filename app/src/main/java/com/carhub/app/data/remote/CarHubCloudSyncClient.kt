@@ -129,7 +129,9 @@ object CarHubCloudSyncClient {
         val pendingKm = tripLogs.filter { !it.isReconciled }.sumOf { it.adjustedOdoKm }
         val liveOdo = (primaryVehicle?.lastConfirmedOdoKm ?: 0.0) + pendingKm
         val forecasts = MaintenanceForecastEngine.evaluateSchedules(schedules, maintLogs, liveOdo, todayIso)
-        val obligations = MaintenanceForecastEngine.buildUpcomingObligations(forecasts, 90L, nowIso)
+        // Per UX contract: future maintenance forecasts stay as Shadow Alerts inside CarHub only
+        // and must NOT push forecast noise into Money Expense's Upcoming Budgets.
+        val obligations = emptyList<com.carhub.app.data.model.UpcomingObligation>()
 
         val tabs = LinkedHashMap<String, List<List<String>>>()
 

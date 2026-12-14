@@ -204,4 +204,46 @@ describe('maintenanceForecast & HubOutbox', () => {
     expect(obs[0].estimatedAmount).toBe(14500);
     expect(obs[0].sourceApp).toBe('car_hub');
   });
+
+  it('skips historical backdated maintenance logs marked skipHubOutbox and enforces 3-tier wear thresholds', async () => {
+    const { resolveDesktopWearTier } = await import('../components/DesktopAnatomyXrayCard');
+    const { buildTwelveTabPayload } = await import('../services/carhubCloudSync');
+    const { createDummyDataset } = await import('../data/dummySeed');
+
+    expect(resolveDesktopWearTier(0).tier).toBe('green');
+    expect(resolveDesktopWearTier(35).tier).toBe('green');
+    expect(resolveDesktopWearTier(36).tier).toBe('yellow');
+    expect(resolveDesktopWearTier(70).tier).toBe('yellow');
+    expect(resolveDesktopWearTier(71).tier).toBe('red');
+    expect(resolveDesktopWearTier(120).tier).toBe('red');
+
+    const backdatedOutbox = buildHubOutbox({
+      year: 2026,
+      vehicles: [vehicle],
+      fuelLogs: [],
+      maintenanceLogs: [
+        {
+          maintenanceId: 'm-historical-old',
+          vehicleId: 'v1',
+          date: '2024-05-12',
+          odoKm: 18000,
+          title: 'พัดลม Blower แอร์ (ลงย้อนหลัง)',
+          category: 'parts_repair',
+          partsCost: 2400,
+          laborCost: 600,
+          totalCost: 3000,
+          skipHubOutbox: true,
+          workshop: 'อู่แอร์',
+        },
+      ],
+      tollsOther: [],
+    });
+    expect(backdatedOutbox).toHaveLength(0);
+
+    const ds = createDummyDataset();
+    const y2026 = ds.yearArchives[2026];
+    const cloudPayload = buildTwelveTabPayload(y2026);
+    const analyticsRows = cloudPayload.ANALYTICS_HUB_OUTBOX.slice(1);
+    expect(analyticsRows.some((r) => r[0] === 'UPCOMING_OBLIGATIONS')).toBe(false);
+  });
 });

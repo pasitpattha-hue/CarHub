@@ -222,6 +222,7 @@ export function buildHubOutbox(params: {
   }
 
   for (const maint of params.maintenanceLogs) {
+    if (maint.skipHubOutbox) continue;
     const v = vehicleMap.get(maint.vehicleId);
     const hasSplit =
       maint.partsCost > 0 &&

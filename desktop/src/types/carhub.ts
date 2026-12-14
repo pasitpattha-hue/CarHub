@@ -143,6 +143,7 @@ export interface MaintenanceLog {
   linkedPartsTxRefId?: string;
   linkedLaborTxRefId?: string;
   partsPreBought?: boolean;
+  skipHubOutbox?: boolean;
   workshop: string;
   frontPsiAfter?: number;
   rearPsiAfter?: number;

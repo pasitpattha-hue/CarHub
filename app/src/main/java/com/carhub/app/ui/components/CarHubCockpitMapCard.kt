@@ -115,6 +115,7 @@ fun CarHubCockpitMapCard(
     activeParkingLabel: String?,
     speedKmh: Double,
     onSwitchToAnalytics: () -> Unit,
+    minimalOverlay: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -212,8 +213,8 @@ fun CarHubCockpitMapCard(
                 onUserPanned = { followCar = false },
             )
 
-            // Top Search & Analytics Toggle Bar
-            Column(
+            // Top Search & Analytics Toggle Bar (hidden in minimal 4-row Split-Screen mode)
+            if (!minimalOverlay) Column(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()

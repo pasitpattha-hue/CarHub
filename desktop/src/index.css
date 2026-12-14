@@ -21,8 +21,8 @@ body {
 }
 
 html.dark body {
-  background-color: #020617;
-  color: #f1f5f9;
+  background-color: #191c2b;
+  color: #f3f5f9;
 }
 
 .obsidian-canvas,
@@ -30,7 +30,7 @@ html.dark body {
   display: none;
 }
 
-/* Money Expense Unified Surface Tokens (Light + Dark) */
+/* Figma 1116248614926294639 Dark Glassmorphic + Crisp Light Desktop Tokens */
 .crystal-card {
   position: relative;
   background: #ffffff;
@@ -40,9 +40,9 @@ html.dark body {
 }
 
 html.dark .crystal-card {
-  background: #0f172a;
-  border: 1px solid #1e293b;
-  box-shadow: 0 4px 16px -6px rgba(0, 0, 0, 0.45);
+  background: #23273d;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  box-shadow: 0 10px 26px -8px rgba(7, 8, 20, 0.55);
 }
 
 .crystal-card:hover {
@@ -50,7 +50,7 @@ html.dark .crystal-card {
 }
 
 html.dark .crystal-card:hover {
-  border-color: #334155;
+  border-color: rgba(255, 255, 255, 0.18);
 }
 
 .crystal-card-emerald {

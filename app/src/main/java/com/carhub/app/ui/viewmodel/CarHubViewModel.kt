@@ -727,6 +727,7 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
         laborCost: Double,
         workshopName: String,
         note: String,
+        sendToMoneyExpense: Boolean = true,
     ) {
         viewModelScope.launch(Dispatchers.IO) {
             val state = uiState.value
@@ -782,14 +783,14 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
                 updatedAt = nowIso,
             )
             dao.upsertMaintenanceLog(submission.maintenanceLog)
-            if (submission.outboxEvents.isNotEmpty()) {
+            if (sendToMoneyExpense && submission.outboxEvents.isNotEmpty()) {
                 dao.upsertHubOutboxBatch(submission.outboxEvents)
             }
             transientFlow.value = transientFlow.value.copy(
-                statusBanner = if (createdScheduleId != null) {
-                    "บันทึก \"$cleanTitle\" พร้อมรอบแจ้งเตือนแล้ว"
-                } else {
-                    "บันทึกประวัติ \"$cleanTitle\" แล้ว"
+                statusBanner = when {
+                    !sendToMoneyExpense -> "บันทึกประวัติย้อนหลัง \"$cleanTitle\" แล้ว (ไม่ส่งกวน Money Expense)"
+                    createdScheduleId != null -> "บันทึก \"$cleanTitle\" พร้อมรอบแจ้งเตือนแล้ว (ส่งรอบันทึกใน Money Expense)"
+                    else -> "บันทึกประวัติ \"$cleanTitle\" แล้ว"
                 }
             )
             triggerPmAlertCheckForYear(state.activeYear)
@@ -803,6 +804,7 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
         workshop: String,
         items: List<ScannedMaintenanceItem>,
         enableRecurrencePerItem: List<Boolean>,
+        sendToMoneyExpense: Boolean = true,
     ) {
         viewModelScope.launch(Dispatchers.IO) {
             val state = uiState.value
@@ -864,7 +866,7 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
                     updatedAt = nowIso,
                 )
                 dao.upsertMaintenanceLog(submission.maintenanceLog)
-                if (submission.outboxEvents.isNotEmpty()) {
+                if (sendToMoneyExpense && submission.outboxEvents.isNotEmpty()) {
                     dao.upsertHubOutboxBatch(submission.outboxEvents)
                     outboxCount += submission.outboxEvents.size
                 }

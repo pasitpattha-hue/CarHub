@@ -65,7 +65,7 @@ class MainActivity : ComponentActivity() {
 
             CarHubTheme(
                 themeMode = state.themeMode,
-                preferDarkForCar = windowSpec.isAutomotiveSizing,
+                isAutomotiveScreen = windowSpec.isAutomotiveSizing,
             ) {
                 CarHubMainScreen(
                     viewModel = vm,

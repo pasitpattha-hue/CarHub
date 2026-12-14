@@ -27,6 +27,7 @@ import type {
   Vehicle,
 } from '../../types/carhub';
 import { formatKm, formatNumber, formatThb, roundMoney } from '../../utils/formatters';
+import { DesktopAnatomyXrayCard } from '../DesktopAnatomyXrayCard';
 
 interface MaintenanceViewProps {
   vehicle: Vehicle;
@@ -91,17 +92,20 @@ export function MaintenanceView({
   const [partsCost, setPartsCost] = useState('');
   const [laborCost, setLaborCost] = useState('');
   const [partsPreBought, setPartsPreBought] = useState(false);
+  const [sendToMoneyHub, setSendToMoneyHub] = useState(true);
   const [workshop, setWorkshop] = useState('');
   const [frontPsi, setFrontPsi] = useState('');
   const [rearPsi, setRearPsi] = useState('');
   const [note, setNote] = useState('');
 
-  // Gemini AI Receipt Scanner state
+  // Gemini AI Receipt Scanner / Multi-item Garage Bill state
   const receiptInputRef = useRef<HTMLInputElement | null>(null);
   const [isScanningReceipt, setIsScanningReceipt] = useState(false);
   const [scannedReceipt, setScannedReceipt] = useState<ScannedMaintenanceReceipt | null>(null);
   const [receiptOdoInput, setReceiptOdoInput] = useState(String(Math.round(liveOdo)));
   const [receiptRecurFlags, setReceiptRecurFlags] = useState<boolean[]>([]);
+  const [sendReceiptToMoneyHub, setSendReceiptToMoneyHub] = useState(true);
+  const totalMaintSpentThisCar = vLogs.reduce((acc, m) => acc + m.totalCost, 0);
 
   const forecasts = vSchedules
     .filter((s) => categoryFilter === 'all' || s.category === categoryFilter)
@@ -188,9 +192,10 @@ export function MaintenanceView({
       partsCost: pCost,
       laborCost: lCost,
       totalCost: total,
-      linkedPartsTxRefId: pCost > 0 && !partsPreBought ? `car_hub:maint:${logId}:parts` : undefined,
-      linkedLaborTxRefId: lCost > 0 ? `car_hub:maint:${logId}:labor` : undefined,
+      linkedPartsTxRefId: sendToMoneyHub && pCost > 0 && !partsPreBought ? `car_hub:maint:${logId}:parts` : undefined,
+      linkedLaborTxRefId: sendToMoneyHub && lCost > 0 ? `car_hub:maint:${logId}:labor` : undefined,
       partsPreBought,
+      skipHubOutbox: !sendToMoneyHub,
       workshop: workshop.trim() || '-',
       frontPsiAfter: fPsi,
       rearPsiAfter: rPsi,
@@ -199,7 +204,9 @@ export function MaintenanceView({
     });
 
     onToast(
-      `บันทึก "${cleanTitle}"${total > 0 ? ` (${formatThb(total)}) ส่งเข้า Money Expense Hub Inbox แล้ว` : ' แล้ว'}`,
+      sendToMoneyHub
+        ? `บันทึก "${cleanTitle}"${total > 0 ? ` (${formatThb(total)}) ส่งไปรอบันทึกใน Money Expense แล้ว` : ' แล้ว'}`
+        : `บันทึกประวัติย้อนหลัง "${cleanTitle}" เฉพาะใน CarHub แล้ว (ไม่ส่งกวน Money Expense)`,
       'success'
     );
     setSelectedScheduleId('');
@@ -296,9 +303,10 @@ export function MaintenanceView({
         partsCost: roundMoney(it.partsCost),
         laborCost: roundMoney(it.laborCost),
         totalCost: roundMoney(it.partsCost + it.laborCost),
-        linkedPartsTxRefId: it.partsCost > 0 ? `car_hub:maint:${logId}:parts` : undefined,
-        linkedLaborTxRefId: it.laborCost > 0 ? `car_hub:maint:${logId}:labor` : undefined,
+        linkedPartsTxRefId: sendReceiptToMoneyHub && it.partsCost > 0 ? `car_hub:maint:${logId}:parts` : undefined,
+        linkedLaborTxRefId: sendReceiptToMoneyHub && it.laborCost > 0 ? `car_hub:maint:${logId}:labor` : undefined,
         partsPreBought: false,
+        skipHubOutbox: !sendReceiptToMoneyHub,
         workshop: scannedReceipt.workshop || '-',
         taxDeductible: false,
         notes: it.note || undefined,
@@ -307,11 +315,24 @@ export function MaintenanceView({
 
     onBatchAddMaintenance(newLogs, newScheds);
     setScannedReceipt(null);
-    onToast(`บันทึก ${newLogs.length} รายการจากใบเสร็จ AI แล้ว`, 'success');
+    onToast(
+      sendReceiptToMoneyHub
+        ? `บันทึก ${newLogs.length} รายการ (ส่งไปรอบันทึกใน Money Expense แล้ว)`
+        : `บันทึกประวัติย้อนหลัง ${newLogs.length} รายการใน CarHub แล้ว (ไม่รบกวน Money Expense)`,
+      'success'
+    );
   };
 
   return (
     <div className="space-y-5">
+      <DesktopAnatomyXrayCard
+        vehicle={vehicle}
+        schedules={schedules}
+        logs={logs}
+        liveOdoKm={liveOdo}
+        totalSpentBaht={totalMaintSpentThisCar}
+      />
+
       <input
         ref={receiptInputRef}
         type="file"
@@ -446,21 +467,62 @@ export function MaintenanceView({
             ))}
           </div>
 
-          <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setScannedReceipt(null)}
-              className="crystal-btn-ghost rounded-xl px-4 py-2 text-xs cursor-pointer"
-            >
-              ยกเลิก
-            </button>
-            <button
-              type="button"
-              onClick={handleSaveScannedBatch}
-              className="crystal-btn-primary rounded-xl px-4 py-2 text-xs font-semibold cursor-pointer"
-            >
-              บันทึกทั้งหมด ({scannedReceipt.items.length} รายการ)
-            </button>
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setScannedReceipt({
+                    ...scannedReceipt,
+                    items: [
+                      ...scannedReceipt.items,
+                      {
+                        title: '',
+                        category: 'parts_repair',
+                        partsCost: 0,
+                        laborCost: 0,
+                        suggestedIntervalKm: null,
+                        suggestedIntervalMonths: null,
+                        note: '',
+                      },
+                    ],
+                  });
+                  setReceiptRecurFlags((prev) => [...prev, false]);
+                }}
+                className="crystal-btn-ghost rounded-xl px-3 py-1.5 text-xs font-semibold cursor-pointer"
+              >
+                + เพิ่มรายการอะไหล่ในบิลนี้
+              </button>
+
+              <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={sendReceiptToMoneyHub}
+                  onChange={(e) => setSendReceiptToMoneyHub(e.target.checked)}
+                  className="rounded accent-emerald-400"
+                />
+                <span>ส่งยอดไป &ldquo;รอบันทึก&rdquo; ใน Money Expense (ติ๊กออกหากลงบิลซ่อมเก่าก่อนใช้แอป)</span>
+              </label>
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setScannedReceipt(null)}
+                className="crystal-btn-ghost rounded-xl px-4 py-2 text-xs cursor-pointer"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveScannedBatch}
+                className="crystal-btn-primary rounded-xl px-4 py-2 text-xs font-semibold cursor-pointer"
+              >
+                {sendReceiptToMoneyHub
+                  ? `บันทึกบิล (${scannedReceipt.items.length} รายการ • รอยืนยันใน MoneyHub)`
+                  : `บันทึกประวัติย้อนหลัง (${scannedReceipt.items.length} รายการ)`}
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -472,10 +534,37 @@ export function MaintenanceView({
             <div className="flex items-center gap-2">
               <Wrench className="w-4 h-4 text-sky-300" />
               <h2 className="text-sm font-semibold text-white">
-                รายการซ่อมบำรุง &amp; รอบแจ้งเตือน (Whichever-Comes-First)
+                รายการซ่อมบำรุง &amp; เงาแจ้งเตือนตามรอบ (Whichever-Comes-First)
               </h2>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
+              <button
+                type="button"
+                onClick={() => {
+                  setScannedReceipt({
+                    date: asOfDate,
+                    odoKm: Math.round(liveOdo),
+                    workshop: '',
+                    items: [
+                      {
+                        title: '',
+                        category: 'parts_repair',
+                        partsCost: 0,
+                        laborCost: 0,
+                        suggestedIntervalKm: null,
+                        suggestedIntervalMonths: null,
+                        note: '',
+                      },
+                    ],
+                  });
+                  setReceiptOdoInput(String(Math.round(liveOdo)));
+                  setReceiptRecurFlags([false]);
+                }}
+                className="crystal-btn-ghost rounded-xl px-3 py-1.5 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5 text-emerald-300" />
+                <span>ลงบิลอู่หลายชิ้น / ย้อนหลัง</span>
+              </button>
               <button
                 type="button"
                 disabled={isScanningReceipt}
@@ -784,6 +873,16 @@ export function MaintenanceView({
               className="crystal-input rounded-xl px-3 py-2 text-xs w-full"
             />
           </div>
+
+          <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={sendToMoneyHub}
+              onChange={(e) => setSendToMoneyHub(e.target.checked)}
+              className="rounded accent-emerald-400"
+            />
+            <span>ส่งไป &ldquo;รอบันทึก&rdquo; ใน Money Expense (ติ๊กออกหากลงประวัติซ่อมย้อนหลังก่อนเริ่มใช้แอป)</span>
+          </label>
 
           <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
             <input
