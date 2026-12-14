@@ -259,8 +259,10 @@ fun DashboardScreen(
             }
         }
     } else {
+        val outerPad = if (windowSpec.isAutomotiveSizing) 14.dp else 16.dp
         LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(if (windowSpec.isAutomotiveSizing) 14.dp else 16.dp),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = outerPad, end = outerPad, top = outerPad, bottom = 92.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (showRolloverBanner) {
@@ -403,22 +405,22 @@ fun DashboardScreen(
 
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     MetricTile(
-                                        label = "เลขไมล์ประเมิน",
-                                        value = "${"%,.1f".format(state.liveEstimatedOdoKm)} km",
-                                        modifier = Modifier.weight(1.15f),
+                                        label = "เลขไมล์ (กม.)",
+                                        value = "%,.0f".format(state.liveEstimatedOdoKm),
+                                        modifier = Modifier.weight(1.1f),
                                     )
                                     MetricTile(
-                                        label = if (vehicle.fuelMode == VehicleFuelMode.EV) "เฉลี่ย กม./kWh" else "เฉลี่ย กม./ลิตร",
+                                        label = if (vehicle.fuelMode == VehicleFuelMode.EV) "กม./kWh" else "กม./ลิตร",
                                         value = formatMoney2Dec(state.avgKmPerUnit),
                                         modifier = Modifier.weight(0.95f),
                                     )
                                     MetricTile(
-                                        label = "ต้นทุนรวม/กม.",
+                                        label = "ต้นทุน/กม.",
                                         value = "฿${formatMoney2Dec(state.avgCostPerKm)}",
-                                        modifier = Modifier.weight(0.9f),
+                                        modifier = Modifier.weight(0.95f),
                                     )
                                 }
                             }
@@ -1660,7 +1662,7 @@ private fun MetricTile(label: String, value: String, modifier: Modifier = Modifi
         shape = RoundedCornerShape(12.dp),
         modifier = modifier,
     ) {
-        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)) {
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
@@ -1671,7 +1673,7 @@ private fun MetricTile(label: String, value: String, modifier: Modifier = Modifi
             Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = value,
-                style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

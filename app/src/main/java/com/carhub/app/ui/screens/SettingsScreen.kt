@@ -723,7 +723,7 @@ fun SettingsScreen(
                                 CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                                 Spacer(modifier = Modifier.width(6.dp))
                             }
-                            Text("ซิงค์ & กู้คืนจาก Drive ทันที")
+                            Text("ซิงค์ Drive ทันที", maxLines = 1)
                         }
                         OutlinedButton(
                             enabled = !state.isGoogleAuthBusy && !state.isCloudSyncing,
@@ -1562,29 +1562,65 @@ fun SettingsScreen(
             color = MaterialTheme.colorScheme.surface,
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                SettingsCategory.entries.forEach { category ->
-                    val label = when (category) {
-                        SettingsCategory.VEHICLE_BLUETOOTH -> "${category.labelTh} (${state.vehicles.size})"
-                        else -> category.labelTh
+            if (windowSpec.isTwoPane) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    SettingsCategory.entries.forEach { category ->
+                        val label = when (category) {
+                            SettingsCategory.VEHICLE_BLUETOOTH -> "${category.labelTh} (${state.vehicles.size})"
+                            else -> category.labelTh
+                        }
+                        FilterChip(
+                            selected = selectedCategory == category,
+                            onClick = { selectedCategory = category },
+                            label = {
+                                Text(
+                                    text = label,
+                                    fontWeight = if (selectedCategory == category) FontWeight.Bold else FontWeight.SemiBold,
+                                )
+                            },
+                            modifier = Modifier.heightIn(min = minChipTouchDp.dp),
+                        )
                     }
-                    FilterChip(
-                        selected = selectedCategory == category,
-                        onClick = { selectedCategory = category },
-                        label = {
-                            Text(
-                                text = label,
-                                fontWeight = if (selectedCategory == category) FontWeight.Bold else FontWeight.SemiBold,
-                            )
-                        },
-                        modifier = Modifier.heightIn(min = minChipTouchDp.dp),
-                    )
+                }
+            } else {
+                // 2x2 grid on Phone Portrait so all 4 ECRS categories are 100% visible without hidden horizontal scrolling
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    SettingsCategory.entries.chunked(2).forEach { rowCats ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            rowCats.forEach { category ->
+                                val label = when (category) {
+                                    SettingsCategory.VEHICLE_BLUETOOTH -> "${category.labelTh} (${state.vehicles.size})"
+                                    else -> category.labelTh
+                                }
+                                FilterChip(
+                                    selected = selectedCategory == category,
+                                    onClick = { selectedCategory = category },
+                                    label = {
+                                        Text(
+                                            text = label,
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            fontWeight = if (selectedCategory == category) FontWeight.Bold else FontWeight.SemiBold,
+                                        )
+                                    },
+                                    modifier = Modifier.weight(1f).heightIn(min = 44.dp),
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
