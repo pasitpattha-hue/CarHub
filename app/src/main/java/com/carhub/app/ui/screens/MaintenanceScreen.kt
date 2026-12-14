@@ -59,6 +59,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.carhub.app.data.local.MaintenanceLogEntity
 import com.carhub.app.data.local.MaintenanceScheduleEntity
 import com.carhub.app.data.model.MaintenanceCategory
