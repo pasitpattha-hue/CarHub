@@ -936,6 +936,18 @@ export async function syncCarHubCloud(params: {
               validGas = appCfg.config.gasUrl.trim();
               discoveredGasUrl = validGas;
             }
+            try {
+              if (typeof localStorage !== 'undefined') {
+                if (appCfg.config.googleClientId && !localStorage.getItem('carhub_google_client_id')) {
+                  localStorage.setItem('carhub_google_client_id', appCfg.config.googleClientId);
+                }
+                if (appCfg.config.githubReadToken && !localStorage.getItem('carhub_github_token')) {
+                  localStorage.setItem('carhub_github_token', appCfg.config.githubReadToken);
+                }
+              }
+            } catch {
+              // Ignore storage access errors
+            }
           }
         } catch (err) {
           if (err instanceof GoogleAuthExpiredError) throw err;
@@ -983,6 +995,16 @@ export async function syncCarHubCloud(params: {
 
       if (autoSaveDriveConfig) {
         try {
+          const lsGet = (k: string) => {
+            try {
+              return typeof localStorage !== 'undefined' ? (localStorage.getItem(k) || '').trim() : '';
+            } catch {
+              return '';
+            }
+          };
+          const googleClientId = lsGet('carhub_google_client_id');
+          const githubReadToken = lsGet('carhub_github_token');
+
           await saveDriveAppConfig(cleanToken, {
             schemaVersion: 1,
             spreadsheetId: resolvedSheetId,
@@ -991,6 +1013,8 @@ export async function syncCarHubCloud(params: {
             autoCloudSync: true,
             updatedAt: new Date().toISOString(),
             updatedBy: 'desktop',
+            ...(googleClientId ? { googleClientId } : {}),
+            ...(githubReadToken ? { githubReadToken } : {}),
           });
         } catch (err) {
           if (err instanceof GoogleAuthExpiredError) throw err;

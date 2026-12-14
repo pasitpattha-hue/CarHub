@@ -11,6 +11,9 @@ export interface CarHubDriveAppConfig {
   autoCloudSync: boolean;
   updatedAt: string;
   updatedBy: string;
+  geminiApiKey?: string;
+  googleClientId?: string;
+  githubReadToken?: string;
 }
 
 export class GoogleAuthExpiredError extends Error {
@@ -38,6 +41,15 @@ export function parseDriveConfigPayload(raw: string): CarHubDriveAppConfig | nul
       autoCloudSync: typeof obj.autoCloudSync === 'boolean' ? obj.autoCloudSync : true,
       updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt.trim() : '',
       updatedBy: typeof obj.updatedBy === 'string' ? obj.updatedBy.trim() : '',
+      ...(typeof obj.geminiApiKey === 'string' && obj.geminiApiKey.trim()
+        ? { geminiApiKey: obj.geminiApiKey.trim() }
+        : {}),
+      ...(typeof obj.googleClientId === 'string' && obj.googleClientId.trim()
+        ? { googleClientId: obj.googleClientId.trim() }
+        : {}),
+      ...(typeof obj.githubReadToken === 'string' && obj.githubReadToken.trim()
+        ? { githubReadToken: obj.githubReadToken.trim() }
+        : {}),
     };
   } catch {
     return null;
