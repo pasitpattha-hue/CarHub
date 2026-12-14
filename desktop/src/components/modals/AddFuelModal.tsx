@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { AlertTriangle, Fuel, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { AlertTriangle, Fuel, Loader2, X } from 'lucide-react';
 import { checkOdoSanity } from '../../engines/odoReconciliation';
 import type { FuelLog, Vehicle } from '../../types/carhub';
 import { round2, roundMoney } from '../../utils/formatters';
@@ -10,7 +10,7 @@ interface AddFuelModalProps {
   vehicle: Vehicle;
   lastOdoKm: number;
   onClose: () => void;
-  onSubmit: (log: FuelLog) => void;
+  onSubmit: (log: FuelLog) => void | Promise<void>;
 }
 
 export function AddFuelModal({
@@ -31,6 +31,14 @@ export function AddFuelModal({
   const [station, setStation] = useState('');
   const [fuelGrade, setFuelGrade] = useState(isEv ? 'DC Fast 120kW' : 'Gasohol 95');
   const [missedPrevious, setMissedPrevious] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (isOpen) {
+      setOdoKm(String(Math.round(lastOdoKm + 420)));
+      setIsSubmitting(false);
+    }
+  }, [isOpen, lastOdoKm]);
 
   if (!isOpen) return null;
 
@@ -39,6 +47,7 @@ export function AddFuelModal({
   const parsedPrice = Number(pricePerUnit) || 0;
   const totalCost = roundMoney(parsedAmount);
   const computedQty = parsedPrice > 0 && parsedAmount > 0 ? round2(parsedAmount / parsedPrice) : 0;
+  const canSubmit = computedQty > 0 && totalCost > 0 && !isSubmitting;
 
   const sanityAlerts = !missedPrevious
     ? checkOdoSanity({
@@ -49,26 +58,31 @@ export function AddFuelModal({
       })
     : [];
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (computedQty <= 0 || totalCost <= 0) return;
-    const log: FuelLog = {
-      fuelLogId: `fuel-${Date.now()}`,
-      vehicleId: vehicle.vehicleId,
-      date,
-      odoKm: round2(parsedOdo),
-      liters: isEv ? 0 : computedQty,
-      energyKwh: isEv ? computedQty : undefined,
-      pricePerUnit: roundMoney(parsedPrice),
-      totalCost,
-      isFullTank,
-      ticksBefore,
-      ticksAfter: isFullTank ? vehicle.gaugeTotalTicks : ticksAfter,
-      station: station.trim() || 'Station',
-      fuelGrade: fuelGrade.trim() || (isEv ? 'DC' : 'Gasohol 95'),
-      missedPrevious,
-    };
-    onSubmit(log);
+    if (!canSubmit) return;
+    setIsSubmitting(true);
+    try {
+      const log: FuelLog = {
+        fuelLogId: `fuel-${Date.now()}`,
+        vehicleId: vehicle.vehicleId,
+        date,
+        odoKm: round2(parsedOdo),
+        liters: isEv ? 0 : computedQty,
+        energyKwh: isEv ? computedQty : undefined,
+        pricePerUnit: roundMoney(parsedPrice),
+        totalCost,
+        isFullTank,
+        ticksBefore,
+        ticksAfter: isFullTank ? vehicle.gaugeTotalTicks : ticksAfter,
+        station: station.trim() || 'Station',
+        fuelGrade: fuelGrade.trim() || (isEv ? 'DC' : 'Gasohol 95'),
+        missedPrevious,
+      };
+      await Promise.resolve(onSubmit(log));
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -267,16 +281,20 @@ export function AddFuelModal({
           <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"
+              disabled={isSubmitting}
               onClick={onClose}
-              className="crystal-btn-ghost rounded-xl px-4 py-2 text-xs cursor-pointer"
+              className="crystal-btn-ghost rounded-xl px-4 py-2.5 min-h-11 text-xs cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
             >
               ยกเลิก
             </button>
             <button
               type="submit"
-              className="crystal-btn-primary rounded-xl px-4 py-2 text-xs font-semibold cursor-pointer"
+              disabled={!canSubmit}
+              aria-disabled={!canSubmit}
+              className="crystal-btn-primary rounded-xl px-4 py-2.5 min-h-11 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
             >
-              บันทึกข้อมูล
+              {isSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              <span>{isSubmitting ? 'กำลังบันทึก...' : 'บันทึกข้อมูล'}</span>
             </button>
           </div>
         </form>

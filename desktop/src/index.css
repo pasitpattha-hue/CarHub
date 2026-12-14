@@ -138,10 +138,19 @@ html.dark .crystal-input {
   color: #f8fafc;
 }
 
-.crystal-input:focus {
+.crystal-input:focus,
+.crystal-input:focus-visible {
   outline: none;
   border-color: #059669;
-  box-shadow: 0 0 0 3px rgba(5, 150, 105, 0.16);
+  box-shadow: 0 0 0 3px rgba(5, 150, 105, 0.22);
+}
+
+button:focus-visible,
+a:focus-visible,
+select:focus-visible,
+input[type="checkbox"]:focus-visible {
+  outline: 2px solid #10b981;
+  outline-offset: 2px;
 }
 
 .tabular-nums { font-variant-numeric: tabular-nums; }

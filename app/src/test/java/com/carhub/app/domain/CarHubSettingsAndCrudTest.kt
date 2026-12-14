@@ -19,6 +19,8 @@ import com.carhub.app.data.model.SyncStatus
 import com.carhub.app.data.model.VehicleFuelMode
 import com.carhub.app.ui.components.BluetoothPickerMode
 import com.carhub.app.ui.components.classifyAndSortPairedDevices
+import com.carhub.app.ui.screens.SettingsCategory
+import com.carhub.app.ui.screens.shouldCollapseAndroidSyncFallback
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -219,5 +221,23 @@ class CarHubSettingsAndCrudTest {
         val obdSorted = classifyAndSortPairedDevices(raw, BluetoothPickerMode.OBD_ADAPTER)
         assertEquals("ELM327 OBDII", obdSorted.first().name)
         assertEquals("OBD-II", obdSorted.first().categoryLabel)
+    }
+
+    @Test
+    fun `ECRS SettingsCategory prioritizes Sync & Update first and collapses GAS fallback when connected`() {
+        val categories = SettingsCategory.entries
+        assertEquals(4, categories.size)
+        assertEquals(SettingsCategory.SYNC_UPDATE, categories[0])
+        assertEquals("ซิงค์ & อัปเดต", categories[0].labelTh)
+        assertEquals(SettingsCategory.VEHICLE_BLUETOOTH, categories[1])
+        assertEquals("รถ & Bluetooth", categories[1].labelTh)
+        assertEquals(SettingsCategory.HEAD_UNIT_AI, categories[2])
+        assertEquals("จอรถ & AI", categories[2].labelTh)
+        assertEquals(SettingsCategory.DATA_ROLLOVER, categories[3])
+        assertEquals("ข้อมูล & ข้ามปี", categories[3].labelTh)
+
+        assertFalse(shouldCollapseAndroidSyncFallback(googleSignedIn = false, cloudSpreadsheetId = ""))
+        assertTrue(shouldCollapseAndroidSyncFallback(googleSignedIn = true, cloudSpreadsheetId = ""))
+        assertTrue(shouldCollapseAndroidSyncFallback(googleSignedIn = false, cloudSpreadsheetId = "1AbCdEfGhIjKlMnOp"))
     }
 }

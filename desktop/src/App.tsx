@@ -59,6 +59,7 @@ import type {
   MaintenanceLog,
   MaintenanceSchedule,
   ObdTelemetry,
+  ParkingLog,
   ToastItem,
   ToastType,
   TollOtherLog,
@@ -363,6 +364,23 @@ export function App() {
     mutateActiveYear((yr) => ({
       ...yr,
       tripLogs: [...yr.tripLogs, trip],
+    }));
+  };
+
+  const handleQuickSaveParking = (spot: Omit<ParkingLog, 'parkingId' | 'vehicleId'>) => {
+    const newSpot: ParkingLog = {
+      ...spot,
+      parkingId: `park_${Date.now()}`,
+      vehicleId: activeVehicle.vehicleId,
+    };
+    mutateActiveYear((yr) => ({
+      ...yr,
+      parkingLogs: [
+        newSpot,
+        ...yr.parkingLogs.map((p) =>
+          p.vehicleId === activeVehicle.vehicleId ? { ...p, isActive: false } : p
+        ),
+      ],
     }));
   };
 
@@ -867,6 +885,8 @@ export function App() {
             vehicle={activeVehicle}
             showRolloverBanner={showRolloverBanner}
             targetRolloverYear={targetRolloverYear}
+            isSyncing={isSyncing}
+            isCloudConfigured={isCloudConfigured}
             onTriggerRollover={() => handleRollover(targetRolloverYear)}
             onDismissRolloverBanner={() =>
               setDataset((prev) => ({
@@ -875,6 +895,11 @@ export function App() {
               }))
             }
             onSwitchWorkspace={setActiveView}
+            onOpenAddFuel={() => setIsAddFuelOpen(true)}
+            onQuickSaveParking={handleQuickSaveParking}
+            onReconcileTrips={handleReconcileTrips}
+            onSyncNow={() => void handleSync()}
+            onToast={showToast}
           />
         )}
 
@@ -1024,6 +1049,7 @@ export function App() {
         onGoogleSignOut={() => void handleGoogleSignOut()}
         onSwitchYear={(yr) => setDataset((prev) => switchActiveYear(prev, yr))}
         onTriggerRollover={handleRollover}
+        onOpenFuelioImport={() => setIsFuelioOpen(true)}
         onResetDemoData={() => {
           setDataset(createDummyDataset());
           showToast('รีเซ็ตเป็นข้อมูล Dummy เริ่มต้นแล้ว', 'info');

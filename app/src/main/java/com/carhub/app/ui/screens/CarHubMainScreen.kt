@@ -141,7 +141,7 @@ fun CarHubMainScreen(
         }
     }
 
-    val isCloudConfigured = state.cloudGasUrl.isNotBlank() || state.cloudSpreadsheetId.isNotBlank()
+    val isCloudConfigured = state.googleSignedIn || state.cloudGasUrl.isNotBlank() || state.cloudSpreadsheetId.isNotBlank()
     val urgentMaintCount = state.forecasts.count { it.isOverdue || it.isDueSoon }
     val activeDtcCount = state.dtcLogs.count { !it.isCleared } + (state.liveObdSnapshot?.alerts?.size ?: 0)
 
@@ -192,6 +192,13 @@ fun CarHubMainScreen(
                     onReconcileTrips = viewModel::reconcilePendingTrips,
                     onLogQuickToll = viewModel::logTollOrOther,
                     onEnableHeadUnitAutoTrip = { viewModel.setAutoTripOnHeadUnitBoot(true) },
+                    onSyncCloudNow = {
+                        if (isCloudConfigured) {
+                            viewModel.syncCloudNow()
+                        } else {
+                            currentTab = CarHubTab.SETTINGS
+                        }
+                    },
                 )
 
                 CarHubTab.FUEL -> FuelLogScreen(

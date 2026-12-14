@@ -33,7 +33,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Dialpad
+import androidx.compose.material.icons.filled.Emergency
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.GpsNotFixed
 import androidx.compose.material.icons.filled.LocalCarWash
@@ -105,6 +107,7 @@ fun DashboardScreen(
     onReconcileTrips: (Double) -> Unit,
     onLogQuickToll: (TollOtherCategory, String, Double, String, String) -> Unit,
     onEnableHeadUnitAutoTrip: () -> Unit,
+    onSyncCloudNow: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val vehicle = state.activeVehicle
@@ -298,6 +301,8 @@ fun DashboardScreen(
                     CarHubNowPlayingCard(modifier = Modifier.fillMaxWidth().height(210.dp))
                 }
             } else {
+                val activeParkingSpot = state.parkingLogs.firstOrNull { it.isActive }
+
                 item {
                     LiveTrackingStatusBanner(
                         state = state,
@@ -309,42 +314,111 @@ fun DashboardScreen(
 
                 item {
                     Card(modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.padding(16.dp)) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
                             if (vehicle == null) {
                                 Text("ยังไม่มีรถยนต์ในระบบ", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                Spacer(modifier = Modifier.height(4.dp))
                                 Text(
                                     text = "เพิ่มรถคันแรกและเลือก Bluetooth เครื่องเสียงรถเพื่อให้ CarHub จับทริปและบันทึกที่จอดอัตโนมัติ",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
-                                Spacer(modifier = Modifier.height(10.dp))
-                                Button(onClick = { onNavigate(CarHubTab.SETTINGS) }) {
-                                    Text("+ เพิ่มรถยนต์คันแรก (Setup)")
+                                Button(
+                                    onClick = { onNavigate(CarHubTab.SETTINGS) },
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                ) {
+                                    Text("+ เพิ่มรถยนต์คันแรก", fontWeight = FontWeight.Bold)
                                 }
                             } else {
-                                Text("${vehicle.name} • ${vehicle.plateNumber}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                Text(
-                                    text = "${vehicle.makeModel} (${vehicle.fuelMode.name})",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                Spacer(modifier = Modifier.height(12.dp))
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "${vehicle.name} • ${vehicle.plateNumber.ifBlank { "-" }}",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                        Text(
+                                            text = "${vehicle.makeModel} (${vehicle.fuelMode.name}) • GPS Ratio ×${"%.3f".format(vehicle.odoScaleRatio)}",
+                                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+
+                                activeParkingSpot?.let { spot ->
+                                    Surface(
+                                        onClick = {
+                                            val walkUri = Uri.parse("google.navigation:q=${spot.lat},${spot.lng}&mode=w")
+                                            val mapIntent = Intent(Intent.ACTION_VIEW, walkUri).apply {
+                                                setPackage("com.google.android.apps.maps")
+                                            }
+                                            runCatching { context.startActivity(mapIntent) }.onFailure {
+                                                runCatching {
+                                                    context.startActivity(
+                                                        Intent(Intent.ACTION_VIEW, Uri.parse("https://maps.google.com/?q=${spot.lat},${spot.lng}"))
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        color = MaterialTheme.colorScheme.secondaryContainer,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                                Icon(
+                                                    imageVector = Icons.Default.LocalParking,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = "จอดอยู่ที่: ${spot.floorZonePillar.ifBlank { "จุดจอด GPS ล่าสุด" }}",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                            Text(
+                                                text = "นำทางไปรถ",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.primary,
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
                                     MetricTile(
-                                        label = "Live Est. ODO",
+                                        label = "เลขไมล์ประเมิน",
                                         value = "${"%,.1f".format(state.liveEstimatedOdoKm)} km",
-                                        modifier = Modifier.weight(1f),
+                                        modifier = Modifier.weight(1.15f),
                                     )
                                     MetricTile(
-                                        label = if (vehicle.fuelMode == VehicleFuelMode.EV) "Avg km/kWh" else "Avg กม./ลิตร",
+                                        label = if (vehicle.fuelMode == VehicleFuelMode.EV) "เฉลี่ย กม./kWh" else "เฉลี่ย กม./ลิตร",
                                         value = formatMoney2Dec(state.avgKmPerUnit),
-                                        modifier = Modifier.weight(1f),
+                                        modifier = Modifier.weight(0.95f),
                                     )
                                     MetricTile(
-                                        label = "Cost (฿/กม.)",
+                                        label = "ต้นทุนรวม/กม.",
                                         value = "฿${formatMoney2Dec(state.avgCostPerKm)}",
-                                        modifier = Modifier.weight(1f),
+                                        modifier = Modifier.weight(0.9f),
                                     )
                                 }
                             }
@@ -352,18 +426,129 @@ fun DashboardScreen(
                     }
                 }
 
+                // Prominent Thumb-Friendly 1-Tap Quick Action Strip (>= 48.dp touch targets)
                 item {
-                    Text("Quick Actions", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilledTonalButton(onClick = { onNavigate(CarHubTab.FUEL) }, modifier = Modifier.weight(1f)) {
-                            Text("+ เติมน้ำมัน", maxLines = 1)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "ทางลัดใช้งานประจำวัน",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Button(
+                                onClick = { onNavigate(CarHubTab.FUEL) },
+                                shape = RoundedCornerShape(14.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                modifier = Modifier.weight(1f).heightIn(min = 52.dp),
+                            ) {
+                                Icon(Icons.Default.LocalGasStation, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = if (vehicle?.fuelMode == VehicleFuelMode.EV) "ชาร์จไฟ EV" else "เติมน้ำมัน",
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            FilledTonalButton(
+                                onClick = onQuickSaveParking,
+                                enabled = vehicle != null,
+                                shape = RoundedCornerShape(14.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                modifier = Modifier.weight(1f).heightIn(min = 52.dp),
+                            ) {
+                                Icon(Icons.Default.LocalParking, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "บันทึกจุดจอด",
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
-                        FilledTonalButton(onClick = onQuickWash, modifier = Modifier.weight(1f)) {
-                            Text("+ ล้างรถ", maxLines = 1)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            FilledTonalButton(
+                                onClick = { showOdoNumpad = true },
+                                enabled = vehicle != null,
+                                shape = RoundedCornerShape(14.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                modifier = Modifier.weight(1f).heightIn(min = 52.dp),
+                            ) {
+                                Icon(Icons.Default.Speed, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "อัปเดตไมล์ ODO",
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            FilledTonalButton(
+                                onClick = { onNavigate(CarHubTab.EMERGENCY) },
+                                shape = RoundedCornerShape(14.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                modifier = Modifier.weight(1f).heightIn(min = 52.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Emergency,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "เอกสารฉุกเฉิน",
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
-                        OutlinedButton(onClick = onQuickSaveParking, modifier = Modifier.weight(1f)) {
-                            Text("จุดจอด GPS", maxLines = 1)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedButton(
+                                onClick = onSyncCloudNow,
+                                enabled = !state.isCloudSyncing,
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                modifier = Modifier.weight(1.1f).heightIn(min = 48.dp),
+                            ) {
+                                Icon(Icons.Default.CloudSync, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = if (state.isCloudSyncing) "กำลังซิงค์..." else "ซิงค์ข้อมูล",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = { showQuickTollDialog = true },
+                                enabled = vehicle != null,
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                modifier = Modifier.weight(0.95f).heightIn(min = 48.dp),
+                            ) {
+                                Text("+ ทางด่วน", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = onQuickWash,
+                                enabled = vehicle != null,
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                modifier = Modifier.weight(0.95f).heightIn(min = 48.dp),
+                            ) {
+                                Text("+ ล้างรถ", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            }
                         }
                     }
                 }
@@ -1241,18 +1426,18 @@ private fun YearlyRolloverCard(
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Text(
-                text = "Yearly Rollover (${activeYear}_CarHub -> ${nextYear}_CarHub)",
-                style = MaterialTheme.typography.titleSmall,
+                text = "พร้อมขึ้นปีใหม่ (${activeYear}_CarHub → ${nextYear}_CarHub)",
+                style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
                 fontWeight = FontWeight.Bold,
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "1-click carry over Vehicles (latest ODO), active Maintenance/PSI/Renewal schedules, Geofences & EmergencyDocs; starts fresh $nextYear logs.",
+                text = "ยกยอดข้อมูลรถยนต์ เลขไมล์ล่าสุด ตารางซ่อมบำรุง พื้นที่บ้าน/ที่ทำงาน และเอกสารฉุกเฉินสู่สมุดงานปี $nextYear ในปุ่มเดียว",
                 style = MaterialTheme.typography.bodySmall,
             )
             Spacer(modifier = Modifier.height(8.dp))
             Button(onClick = onRollover, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("Rollover to ${nextYear}_CarHub")
+                Text("ยกยอดสู่ ${nextYear}_CarHub ทันที")
             }
         }
     }
@@ -1297,12 +1482,15 @@ private fun MaintenanceAlertCard(
                         } else {
                             "ใกล้ถึงรอบซ่อมบำรุงแล้ว (${urgentForecasts.size} รายการ)"
                         },
-                        style = MaterialTheme.typography.titleSmall,
+                        style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
                         fontWeight = FontWeight.Bold,
                     )
                 }
-                TextButton(onClick = onViewAll) {
-                    Text("ดูทั้งหมด")
+                TextButton(
+                    onClick = onViewAll,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("ดูทั้งหมด", fontWeight = FontWeight.Bold)
                 }
             }
 
@@ -1316,7 +1504,7 @@ private fun MaintenanceAlertCard(
                 val dueDetail = listOfNotNull(remKmText, remDaysText).joinToString(" / ")
                 Text(
                     text = "• ${f.schedule.titleTh}: $dueDetail",
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                 )
             }
         }
@@ -1327,11 +1515,15 @@ private fun MaintenanceAlertCard(
 private fun HubOutboxSummaryCard(state: CarHubUiState) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(12.dp)) {
-            Text("HUB_OUTBOX Sync Queue", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            Text(
+                text = "คิวซิงค์รายจ่าย Money Expense (HUB_OUTBOX)",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+            )
             val pending = state.hubOutbox.count { it.status == "pending_review" }
             Text(
-                text = "${state.hubOutbox.size} total events ($pending pending_review) • sourceApp: car_hub",
-                style = MaterialTheme.typography.bodySmall,
+                text = "สะสม ${state.hubOutbox.size} รายการ (รอตรวจสอบ $pending รายการ) • sourceApp: car_hub",
+                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -1463,8 +1655,27 @@ private fun formatDuration(totalSec: Long): String {
 
 @Composable
 private fun MetricTile(label: String, value: String, modifier: Modifier = Modifier) {
-    Column(modifier = modifier.padding(end = 6.dp)) {
-        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        shape = RoundedCornerShape(12.dp),
+        modifier = modifier,
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }

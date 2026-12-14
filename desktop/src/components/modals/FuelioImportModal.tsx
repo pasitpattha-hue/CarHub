@@ -58,6 +58,7 @@ export function FuelioImportModal({
   const [preview, setPreview] = useState<FuelioImportPreview | null>(null);
   const [fileName, setFileName] = useState<string>('');
   const [isDragging, setIsDragging] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   if (!isOpen) return null;
@@ -103,11 +104,16 @@ export function FuelioImportModal({
   };
 
   const handleApply = () => {
-    if (!preview) return;
-    const resolved = applyFuelioAnomalyResolutions(preview);
-    onApplyImport(resolved);
-    setPreview(null);
-    onClose();
+    if (!preview || isSubmitting) return;
+    setIsSubmitting(true);
+    try {
+      const resolved = applyFuelioAnomalyResolutions(preview);
+      onApplyImport(resolved);
+      setPreview(null);
+      onClose();
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -304,17 +310,19 @@ export function FuelioImportModal({
             <div className="flex justify-end gap-2">
               <button
                 type="button"
+                disabled={isSubmitting}
                 onClick={onClose}
-                className="crystal-btn-ghost rounded-xl px-4 py-2 text-xs cursor-pointer"
+                className="crystal-btn-ghost rounded-xl px-4 py-2 min-h-11 text-xs cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
               >
                 ยกเลิก
               </button>
               <button
                 type="button"
+                disabled={isSubmitting}
                 onClick={handleApply}
-                className="crystal-btn-primary rounded-xl px-4 py-2 text-xs font-semibold cursor-pointer"
+                className="crystal-btn-primary rounded-xl px-4 py-2 min-h-11 text-xs font-semibold cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
               >
-                ยืนยันนำเข้าข้อมูล Fuelio
+                {isSubmitting ? 'กำลังนำเข้าข้อมูล...' : 'ยืนยันนำเข้าข้อมูล Fuelio'}
               </button>
             </div>
           </div>

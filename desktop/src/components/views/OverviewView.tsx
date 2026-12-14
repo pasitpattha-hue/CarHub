@@ -1,9 +1,18 @@
+import { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowRight,
+  Car,
+  ExternalLink,
   Fuel,
   Gauge,
+  Loader2,
+  MapPin,
+  RefreshCw,
+  ShieldCheck,
   Sparkles,
   Wallet,
+  Wrench,
 } from 'lucide-react';
 import {
   Bar,
@@ -19,19 +28,45 @@ import { calculateFuelConsumption } from '../../engines/fuelConsumption';
 import {
   buildHubOutbox,
   computeLiveEstimatedOdo,
+  evaluateScheduleStatus,
 } from '../../engines/maintenanceForecast';
-import type { CarHubYearData, Vehicle, WorkspaceView } from '../../types/carhub';
+import { checkOdoSanity, reconcileTripsWithOdo } from '../../engines/odoReconciliation';
+import type {
+  CarHubYearData,
+  ParkingLog,
+  ToastType,
+  TripLog,
+  Vehicle,
+  WorkspaceView,
+} from '../../types/carhub';
 import { formatKm, formatNumber, formatThb, roundMoney } from '../../utils/formatters';
 import { CRYSTAL_AXIS_TICK, CRYSTAL_GRID_STROKE, CRYSTAL_TOOLTIP_STYLE } from '../chartTheme';
+
+const POWERTRAIN_LABELS: Record<Vehicle['powertrain'], string> = {
+  gasoline: 'เบนซิน / แก๊สโซฮอล์',
+  diesel: 'ดีเซล',
+  hybrid: 'ไฮบริด',
+  ev: 'ไฟฟ้า 100% (EV)',
+  motorcycle: 'มอเตอร์ไซค์',
+};
+
+const QUICK_PARKING_ZONES = ['ชั้น B1', 'ชั้น B2', 'ชั้น 2', 'ลานจอดกลางแจ้ง'];
 
 interface OverviewViewProps {
   yearData: CarHubYearData;
   vehicle: Vehicle;
   showRolloverBanner: boolean;
   targetRolloverYear: number;
+  isSyncing?: boolean;
+  isCloudConfigured?: boolean;
   onTriggerRollover: () => void;
   onDismissRolloverBanner: () => void;
   onSwitchWorkspace: (view: WorkspaceView) => void;
+  onOpenAddFuel: () => void;
+  onQuickSaveParking: (spot: Omit<ParkingLog, 'parkingId' | 'vehicleId'>) => void;
+  onReconcileTrips: (newConfirmedOdo: number, reconciledTrips: TripLog[]) => void;
+  onSyncNow: () => void;
+  onToast: (message: string, type?: ToastType) => void;
 }
 
 export function OverviewView({
@@ -39,22 +74,60 @@ export function OverviewView({
   vehicle,
   showRolloverBanner,
   targetRolloverYear,
+  isSyncing = false,
+  isCloudConfigured = false,
   onTriggerRollover,
   onDismissRolloverBanner,
   onSwitchWorkspace,
+  onOpenAddFuel,
+  onQuickSaveParking,
+  onReconcileTrips,
+  onSyncNow,
+  onToast,
 }: OverviewViewProps) {
   const isEv = vehicle.powertrain === 'ev';
+  const asOfDate = new Date().toISOString().slice(0, 10);
 
   const vFuel = yearData.fuelLogs.filter((f) => f.vehicleId === vehicle.vehicleId);
   const vTrips = yearData.tripLogs.filter((t) => t.vehicleId === vehicle.vehicleId);
   const vMaint = yearData.maintenanceLogs.filter((m) => m.vehicleId === vehicle.vehicleId);
   const vTolls = yearData.tollsOther.filter((t) => t.vehicleId === vehicle.vehicleId);
+  const vSchedules = yearData.maintenanceSchedules.filter(
+    (s) => s.vehicleId === vehicle.vehicleId && s.active
+  );
+  const vDocs = yearData.emergencyDocs.filter(
+    (d) => !d.vehicleId || d.vehicleId === vehicle.vehicleId
+  );
+  const activeParking = yearData.parkingLogs.find(
+    (p) => p.vehicleId === vehicle.vehicleId && p.isActive
+  );
 
   const fuelStats = calculateFuelConsumption(vFuel, vehicle);
   const liveOdoKm = computeLiveEstimatedOdo(vehicle.currentOdoKm, vTrips, vehicle.vehicleId);
-  const pendingTripsKm = vTrips
-    .filter((t) => !t.isReconciled)
-    .reduce((acc, t) => acc + t.rawGpsKm, 0);
+  const pendingTrips = vTrips.filter((t) => !t.isReconciled);
+  const pendingTripsKm = pendingTrips.reduce((acc, t) => acc + t.rawGpsKm, 0);
+
+  // Quick Drawer States ('odo' | 'parking' | null)
+  const [quickPanel, setQuickPanel] = useState<'odo' | 'parking' | null>(null);
+  const [odoCheckpointInput, setOdoCheckpointInput] = useState<string>(
+    String(Math.round(liveOdoKm))
+  );
+  const [parkingLocationInput, setParkingLocationInput] = useState<string>(
+    activeParking?.locationName || 'อาคารจอดรถ'
+  );
+  const [parkingZoneInput, setParkingZoneInput] = useState<string>('ชั้น B1');
+  const [parkingTimerMin, setParkingTimerMin] = useState<number>(120);
+  const [isSubmittingQuick, setIsSubmittingQuick] = useState(false);
+
+  useEffect(() => {
+    setOdoCheckpointInput(String(Math.round(liveOdoKm)));
+  }, [liveOdoKm, vehicle.vehicleId]);
+
+  const urgentMaintItems = vSchedules
+    .map((s) => evaluateScheduleStatus(s, liveOdoKm, asOfDate, vMaint))
+    .filter((item) => item.urgency === 'overdue' || item.urgency === 'due_soon')
+    .sort((a, b) => b.progressPct - a.progressPct);
+  const hasOverdueMaint = urgentMaintItems.some((item) => item.urgency === 'overdue');
 
   const fuelTotalCost = roundMoney(vFuel.reduce((s, f) => s + f.totalCost, 0));
   const maintTotalCost = roundMoney(vMaint.reduce((s, m) => s + m.totalCost, 0));
@@ -87,6 +160,79 @@ export function OverviewView({
     { name: 'ค่าเดินทาง/ทางด่วน', cost: tollsTotalCost, bahtPerKm: tollsBahtPerKm, color: '#A78BFA' },
   ];
 
+  const handleQuickOdoSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isSubmittingQuick) return;
+    const newOdo = Number(odoCheckpointInput);
+    if (!Number.isFinite(newOdo) || newOdo <= vehicle.currentOdoKm) {
+      onToast(
+        `กรุณาระบุเลขไมล์หน้าปัดที่มากกว่าไมล์ยืนยันล่าสุด (${formatKm(vehicle.currentOdoKm)})`,
+        'error'
+      );
+      return;
+    }
+
+    const sanity = checkOdoSanity({
+      lastOdoKm: vehicle.currentOdoKm,
+      newOdoKm: newOdo,
+    });
+    const blockingError = sanity.find((s) => s.severity === 'error');
+    if (blockingError) {
+      onToast(blockingError.messageTh, 'error');
+      return;
+    }
+
+    setIsSubmittingQuick(true);
+    try {
+      const res = reconcileTripsWithOdo({
+        vehicleId: vehicle.vehicleId,
+        lastConfirmedOdoKm: vehicle.currentOdoKm,
+        newConfirmedOdoKm: newOdo,
+        pendingTrips,
+      });
+      const reconciledById = new Map(res.reconciledTrips.map((t) => [t.tripId, t]));
+      const mergedTrips = [
+        ...vTrips.map((t) => reconciledById.get(t.tripId) || t),
+        ...res.reconciledTrips.filter(
+          (t) => !vTrips.some((existing) => existing.tripId === t.tripId)
+        ),
+      ];
+      onReconcileTrips(newOdo, mergedTrips);
+      setQuickPanel(null);
+      onToast(
+        `อัปเดตเลขไมล์หน้าปัดเป็น ${formatKm(newOdo)} สำเร็จ (Δ ${formatNumber(res.deltaOdoKm, 1)} km)`,
+        'success'
+      );
+    } finally {
+      setIsSubmittingQuick(false);
+    }
+  };
+
+  const handleQuickParkingSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isSubmittingQuick) return;
+    setIsSubmittingQuick(true);
+    try {
+      onQuickSaveParking({
+        parkedAt: new Date().toISOString(),
+        locationName: parkingLocationInput.trim() || 'จุดจอดรถล่าสุด',
+        floorZonePillar: parkingZoneInput.trim() || 'ชั้น B1',
+        lat: activeParking?.lat ?? 13.7563,
+        lng: activeParking?.lng ?? 100.5018,
+        timerMinutes: parkingTimerMin > 0 ? parkingTimerMin : undefined,
+        parkingFee: 0,
+        isActive: true,
+      });
+      setQuickPanel(null);
+      onToast(
+        `บันทึกจุดจอดรถ "${parkingLocationInput.trim() || 'จุดจอดรถล่าสุด'}" (${parkingZoneInput.trim() || 'ชั้น B1'}) แล้ว`,
+        'success'
+      );
+    } finally {
+      setIsSubmittingQuick(false);
+    }
+  };
+
   return (
     <div className="space-y-5">
       {showRolloverBanner && (
@@ -98,7 +244,7 @@ export function OverviewView({
                 พร้อมขึ้นปีใหม่ {targetRolloverYear}_CarHub แล้ว!
               </h3>
               <p className="text-xs text-slate-300 mt-0.5">
-                ยกยอดรถยนต์, เลขไมล์ Live ODO, ตารางซ่อมบำรุง, Geofences และเอกสารฉุกเฉินไปยังสมุดงานปี{' '}
+                ยกยอดรถยนต์, เลขไมล์ล่าสุด, ตารางซ่อมบำรุง, พื้นที่ Geofences และเอกสารฉุกเฉินไปยังสมุดงานปี{' '}
                 {targetRolloverYear} โดยเก็บข้อมูลปี {yearData.year} ไว้เป็น Archive
               </p>
             </div>
@@ -107,64 +253,381 @@ export function OverviewView({
             <button
               type="button"
               onClick={onDismissRolloverBanner}
-              className="crystal-btn-ghost rounded-xl px-3 py-1.5 text-xs cursor-pointer"
+              className="crystal-btn-ghost rounded-xl px-3.5 py-2 min-h-10 text-xs cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
             >
               ไว้ทีหลัง
             </button>
             <button
               type="button"
               onClick={onTriggerRollover}
-              className="crystal-btn-primary rounded-xl px-3.5 py-1.5 text-xs font-semibold cursor-pointer"
+              className="crystal-btn-primary rounded-xl px-4 py-2 min-h-10 text-xs font-semibold cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
             >
-              Rollover สู่ {targetRolloverYear} ทันที
+              ยกยอดสู่ปี {targetRolloverYear} ทันที
             </button>
           </div>
         </div>
       )}
 
-      {/* Top KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="crystal-card rounded-2xl p-4 space-y-2">
-          <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>Live Estimated ODO</span>
-            <Gauge className="w-4 h-4 text-sky-300" />
+      {/* Primary Vehicle Hero Summary + KPI Strip */}
+      <section aria-label="สรุปข้อมูลรถยนต์หลัก" className="crystal-card rounded-2xl p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-11 h-11 rounded-2xl bg-emerald-600/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400 shrink-0">
+              <Car className="w-6 h-6" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="text-base font-bold text-white">{vehicle.name}</h2>
+                <span className="px-2.5 py-0.5 rounded-lg text-xs font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/25">
+                  {vehicle.plateNumber}
+                </span>
+                <span className="px-2 py-0.5 rounded-lg text-[11px] bg-white/5 text-slate-300 border border-white/10">
+                  {POWERTRAIN_LABELS[vehicle.powertrain]}
+                </span>
+              </div>
+              <p className="text-xs text-slate-400 mt-0.5 tabular-nums">
+                {vehicle.makeModel} &bull; อัตราปรับเทียบ GPS ×{(vehicle.calibrationFactor || 1).toFixed(3)} &bull; ลมยางมาตรฐาน{' '}
+                {vehicle.frontPsiTarget}/{vehicle.rearPsiTarget} PSI
+              </p>
+            </div>
           </div>
-          <div className="text-2xl font-bold text-white tabular-nums">{formatKm(liveOdoKm)}</div>
-          <div className="text-[11px] text-slate-400 tabular-nums">
-            Confirmed {formatKm(vehicle.currentOdoKm)} + Pending GPS {formatNumber(pendingTripsKm, 1)} km
+
+          {activeParking && (
+            <a
+              href={`https://maps.google.com/?q=${activeParking.lat},${activeParking.lng}`}
+              target="_blank"
+              rel="noreferrer"
+              className="crystal-well rounded-xl px-3 py-2 text-xs inline-flex items-center gap-2 hover:border-emerald-500/40 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+            >
+              <MapPin className="w-4 h-4 text-sky-300 shrink-0" />
+              <div className="min-w-0">
+                <div className="font-semibold text-white truncate">
+                  จอดอยู่ที่: {activeParking.locationName} ({activeParking.floorZonePillar})
+                </div>
+                <div className="text-[11px] text-sky-300 inline-flex items-center gap-1">
+                  <span>นำทางเดินไปรถ</span>
+                  <ExternalLink className="w-3 h-3" />
+                </div>
+              </div>
+            </a>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="crystal-well rounded-2xl p-4 space-y-1.5">
+            <div className="flex items-center justify-between text-xs text-slate-400">
+              <span>เลขไมล์ประเมินล่าสุด</span>
+              <Gauge className="w-4 h-4 text-sky-300" />
+            </div>
+            <div className="text-2xl font-bold text-white tabular-nums">{formatKm(liveOdoKm)}</div>
+            <div className="text-[11px] text-slate-400 tabular-nums">
+              ยืนยันแล้ว {formatKm(vehicle.currentOdoKm)} + รอเทียบ GPS {formatNumber(pendingTripsKm, 1)} km
+            </div>
+          </div>
+
+          <div className="crystal-well rounded-2xl p-4 space-y-1.5 border border-emerald-500/25">
+            <div className="flex items-center justify-between text-xs text-slate-400">
+              <span>อัตราสิ้นเปลืองเฉลี่ย</span>
+              <Fuel className="w-4 h-4 text-emerald-300" />
+            </div>
+            <div className="text-2xl font-bold text-emerald-300 tabular-nums">
+              {formatNumber(fuelStats.avgKmPerUnit, 2)} {isEv ? 'กม./kWh' : 'กม./ลิตร'}
+            </div>
+            <div className="text-[11px] text-slate-400 tabular-nums">
+              {isEv ? 'ค่าไฟ' : 'ค่าน้ำมัน'} ฿{formatNumber(fuelStats.avgBahtPerKm, 2)}/กม. ({fuelStats.segments.length} รายการ)
+            </div>
+          </div>
+
+          <div className="crystal-well rounded-2xl p-4 space-y-1.5 border border-violet-500/25">
+            <div className="flex items-center justify-between text-xs text-slate-400">
+              <span>ต้นทุนรวมต่อกม. (TCO)</span>
+              <Wallet className="w-4 h-4 text-violet-300" />
+            </div>
+            <div className="text-2xl font-bold text-violet-200 tabular-nums">
+              ฿{formatNumber(tcoBahtPerKm, 2)}/กม.
+            </div>
+            <div className="text-[11px] text-slate-400 tabular-nums">
+              ยอดรวมปี {yearData.year}: {formatThb(grandTotalCost)} (Outbox {hubOutboxCount} รายการ)
+            </div>
           </div>
         </div>
 
-        <div className="crystal-card crystal-card-emerald rounded-2xl p-4 space-y-2">
-          <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>อัตราสิ้นเปลืองเฉลี่ย</span>
-            <Fuel className="w-4 h-4 text-emerald-300" />
-          </div>
-          <div className="text-2xl font-bold text-emerald-300 tabular-nums">
-            {formatNumber(fuelStats.avgKmPerUnit, 2)} {isEv ? 'กม./kWh' : 'กม./ลิตร'}
-          </div>
-          <div className="text-[11px] text-slate-400 tabular-nums">
-            ค่าน้ำมัน/ไฟ {formatNumber(fuelStats.avgBahtPerKm, 2)} บาท/กม. ({fuelStats.segments.length} รายการ)
-          </div>
-        </div>
+        {/* 1-Tap Everyday Driver Quick Action Strip (README Manual Tasks) */}
+        <div className="pt-1 space-y-3">
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+            <button
+              type="button"
+              onClick={onOpenAddFuel}
+              className="crystal-btn-primary rounded-xl px-3.5 py-3 min-h-12 text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+            >
+              <Fuel className="w-4 h-4 shrink-0" />
+              <span className="truncate">{isEv ? 'ชาร์จไฟ EV' : 'เติมน้ำมัน / ชาร์จไฟ'}</span>
+            </button>
 
-        <div className="crystal-card crystal-card-violet rounded-2xl p-4 space-y-2">
-          <div className="flex items-center justify-between text-xs text-slate-400">
-            <span>TCO ต้นทุนรวมต่อกม.</span>
-            <Wallet className="w-4 h-4 text-violet-300" />
+            <button
+              type="button"
+              aria-expanded={quickPanel === 'parking'}
+              onClick={() => setQuickPanel((prev) => (prev === 'parking' ? null : 'parking'))}
+              className={`rounded-xl px-3.5 py-3 min-h-12 text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
+                quickPanel === 'parking'
+                  ? 'bg-sky-500/20 text-sky-200 border border-sky-400/50'
+                  : 'crystal-btn-ghost'
+              }`}
+            >
+              <MapPin className="w-4 h-4 text-sky-300 shrink-0" />
+              <span className="truncate">บันทึกจุดจอดรถ</span>
+            </button>
+
+            <button
+              type="button"
+              aria-expanded={quickPanel === 'odo'}
+              onClick={() => setQuickPanel((prev) => (prev === 'odo' ? null : 'odo'))}
+              className={`rounded-xl px-3.5 py-3 min-h-12 text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
+                quickPanel === 'odo'
+                  ? 'bg-sky-500/20 text-sky-200 border border-sky-400/50'
+                  : 'crystal-btn-ghost'
+              }`}
+            >
+              <Gauge className="w-4 h-4 text-emerald-300 shrink-0" />
+              <span className="truncate">อัปเดตเลขไมล์ ODO</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onSwitchWorkspace('parking')}
+              className="crystal-btn-ghost rounded-xl px-3.5 py-3 min-h-12 text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+            >
+              <ShieldCheck className="w-4 h-4 text-rose-400 shrink-0" />
+              <span className="truncate">เอกสารฉุกเฉิน ({vDocs.length})</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={isSyncing}
+              onClick={onSyncNow}
+              className="crystal-btn-ghost rounded-xl px-3.5 py-3 min-h-12 text-xs font-semibold col-span-2 sm:col-span-1 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+            >
+              <RefreshCw
+                className={`w-4 h-4 text-emerald-400 shrink-0 ${isSyncing ? 'animate-spin' : ''}`}
+              />
+              <span className="truncate">
+                {isSyncing ? 'กำลังซิงค์...' : isCloudConfigured ? 'ซิงค์ข้อมูล' : 'ตั้งค่าซิงค์'}
+              </span>
+            </button>
           </div>
-          <div className="text-2xl font-bold text-violet-200 tabular-nums">
-            {formatNumber(tcoBahtPerKm, 2)} บาท/กม.
-          </div>
-          <div className="text-[11px] text-slate-400 tabular-nums">
-            ยอดรวมปี {yearData.year}: {formatThb(grandTotalCost)} (Outbox {hubOutboxCount} รายการ)
-          </div>
+
+          {/* Inline 1-Tap ODO Checkpoint Drawer */}
+          {quickPanel === 'odo' && (
+            <form
+              onSubmit={handleQuickOdoSubmit}
+              className="crystal-well rounded-2xl p-4 border border-sky-400/30 space-y-3"
+            >
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="text-xs font-semibold text-white">
+                  อัปเดตเลขไมล์หน้าปัดจริง (ODO Checkpoint &amp; ปรับเทียบทริปอัตโนมัติ)
+                </div>
+                <span className="text-[11px] text-slate-400 tabular-nums">
+                  ไมล์ยืนยันล่าสุด: {formatKm(vehicle.currentOdoKm)}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {[-5, -1, +1, +5, +20].map((delta) => (
+                  <button
+                    key={delta}
+                    type="button"
+                    onClick={() => {
+                      const base = Number(odoCheckpointInput) || liveOdoKm;
+                      const next = Math.max(vehicle.currentOdoKm, Math.round((base + delta) * 10) / 10);
+                      setOdoCheckpointInput(String(next));
+                    }}
+                    className="px-2.5 py-1 min-h-8 rounded-lg text-[11px] font-semibold tabular-nums crystal-btn-ghost cursor-pointer"
+                  >
+                    {delta > 0 ? `+${delta} km` : `${delta} km`}
+                  </button>
+                ))}
+              </div>
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                <input
+                  type="number"
+                  step="0.1"
+                  aria-label="เลขไมล์หน้าปัดปัจจุบัน (กม.)"
+                  value={odoCheckpointInput}
+                  onChange={(e) => setOdoCheckpointInput(e.target.value)}
+                  className="crystal-input rounded-xl px-3 py-2.5 min-h-11 text-xs flex-1 tabular-nums"
+                />
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setQuickPanel(null)}
+                    className="crystal-btn-ghost rounded-xl px-3.5 py-2.5 min-h-11 text-xs cursor-pointer"
+                  >
+                    ยกเลิก
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSubmittingQuick}
+                    className="crystal-btn-primary rounded-xl px-4 py-2.5 min-h-11 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    {isSubmittingQuick && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    <span>บันทึกเลขไมล์หน้าปัด</span>
+                  </button>
+                </div>
+              </div>
+            </form>
+          )}
+
+          {/* Inline 1-Tap Quick Save Parking Drawer */}
+          {quickPanel === 'parking' && (
+            <form
+              onSubmit={handleQuickParkingSubmit}
+              className="crystal-well rounded-2xl p-4 border border-sky-400/30 space-y-3"
+            >
+              <div className="text-xs font-semibold text-white">
+                บันทึกจุดจอดรถด่วน (ชั้น / โซน / เสาจอด &amp; ตัวตั้งเวลา)
+              </div>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {QUICK_PARKING_ZONES.map((zone) => (
+                  <button
+                    key={zone}
+                    type="button"
+                    aria-selected={parkingZoneInput === zone}
+                    onClick={() => setParkingZoneInput(zone)}
+                    className={`px-2.5 py-1 min-h-8 rounded-lg text-[11px] font-semibold cursor-pointer ${
+                      parkingZoneInput === zone
+                        ? 'bg-emerald-600 text-white'
+                        : 'crystal-btn-ghost'
+                    }`}
+                  >
+                    {zone}
+                  </button>
+                ))}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <input
+                  type="text"
+                  aria-label="สถานที่จอดรถ"
+                  value={parkingLocationInput}
+                  onChange={(e) => setParkingLocationInput(e.target.value)}
+                  placeholder="ชื่อสถานที่ เช่น ห้าง / อาคารจอด"
+                  className="crystal-input rounded-xl px-3 py-2.5 min-h-11 text-xs"
+                />
+                <input
+                  type="text"
+                  aria-label="ชั้น โซน หรือเสาจอด"
+                  value={parkingZoneInput}
+                  onChange={(e) => setParkingZoneInput(e.target.value)}
+                  placeholder="ชั้น / โซน / เสา เช่น ชั้น 2 เสา C4"
+                  className="crystal-input rounded-xl px-3 py-2.5 min-h-11 text-xs"
+                />
+                <select
+                  aria-label="ตั้งเวลาเตือนค่าจอดรถ"
+                  value={parkingTimerMin}
+                  onChange={(e) => setParkingTimerMin(Number(e.target.value))}
+                  className="crystal-input rounded-xl px-3 py-2.5 min-h-11 text-xs tabular-nums"
+                >
+                  <option value={0}>ไม่ตั้งเวลาเตือน</option>
+                  <option value={60}>เตือนจอดฟรี 60 นาที</option>
+                  <option value={120}>เตือนจอดฟรี 120 นาที</option>
+                  <option value={180}>เตือนจอดฟรี 180 นาที</option>
+                </select>
+              </div>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setQuickPanel(null)}
+                  className="crystal-btn-ghost rounded-xl px-3.5 py-2 min-h-10 text-xs cursor-pointer"
+                >
+                  ยกเลิก
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmittingQuick}
+                  className="crystal-btn-primary rounded-xl px-4 py-2 min-h-10 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  {isSubmittingQuick && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>บันทึกจุดจอดรถ</span>
+                </button>
+              </div>
+            </form>
+          )}
         </div>
-      </div>
+      </section>
+
+      {/* Maintenance Due Alerts Banner */}
+      {urgentMaintItems.length > 0 && (
+        <section
+          aria-label="แจ้งเตือนรอบซ่อมบำรุงและต่ออายุ"
+          className={`crystal-card rounded-2xl p-4 space-y-2.5 ${
+            hasOverdueMaint ? 'crystal-card-coral' : 'crystal-card-champagne'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2">
+              {hasOverdueMaint ? (
+                <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+              ) : (
+                <Wrench className="w-4 h-4 text-amber-300 shrink-0" />
+              )}
+              <h3 className="text-sm font-semibold text-white">
+                {hasOverdueMaint
+                  ? `เลยกำหนด / ใกล้ถึงรอบซ่อมบำรุง (${urgentMaintItems.length} รายการ)`
+                  : `ใกล้ถึงรอบซ่อมบำรุงและต่ออายุ (${urgentMaintItems.length} รายการ)`}
+              </h3>
+            </div>
+            <button
+              type="button"
+              onClick={() => onSwitchWorkspace('maintenance')}
+              className="crystal-btn-ghost rounded-xl px-3.5 py-2 min-h-10 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+            >
+              <span>จัดการซ่อมบำรุง</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+            {urgentMaintItems.slice(0, 3).map((item) => {
+              const kmText =
+                item.remainingKm !== null
+                  ? item.remainingKm <= 0
+                    ? `เลย ${formatNumber(Math.abs(item.remainingKm), 0)} km`
+                    : `อีก ${formatNumber(item.remainingKm, 0)} km`
+                  : null;
+              const dayText =
+                item.remainingDays !== null
+                  ? item.remainingDays <= 0
+                    ? `เลย ${Math.abs(item.remainingDays)} วัน`
+                    : `อีก ${item.remainingDays} วัน`
+                  : null;
+              const statusDetail = [kmText, dayText].filter(Boolean).join(' • ');
+              return (
+                <div
+                  key={item.schedule.scheduleId}
+                  className="crystal-well rounded-xl p-3 text-xs flex items-center justify-between gap-2"
+                >
+                  <div className="min-w-0">
+                    <div className="font-semibold text-white truncate">{item.schedule.title}</div>
+                    <div
+                      className={`text-[11px] tabular-nums ${
+                        item.urgency === 'overdue' ? 'text-rose-300 font-semibold' : 'text-amber-300'
+                      }`}
+                    >
+                      {statusDetail || 'ถึงรอบตรวจเช็ก'}
+                    </div>
+                  </div>
+                  {item.estimatedCost > 0 && (
+                    <span className="text-xs font-semibold text-slate-300 tabular-nums shrink-0">
+                      ~{formatThb(item.estimatedCost)}
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* TCO Breakdown Chart */}
       <div className="crystal-card rounded-2xl p-5 space-y-4">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
           <div>
             <h2 className="text-sm font-semibold text-white">โครงสร้างต้นทุน TCO (บาท &amp; บาท/กม.)</h2>
             <p className="text-xs text-slate-400">แยกเชื้อเพลิง/EV, ซ่อมบำรุง และค่าเดินทาง/ทางด่วน</p>
@@ -172,7 +635,7 @@ export function OverviewView({
           <button
             type="button"
             onClick={() => onSwitchWorkspace('fuel')}
-            className="text-xs text-sky-300 hover:text-sky-200 flex items-center gap-1 cursor-pointer"
+            className="text-xs text-sky-300 hover:text-sky-200 min-h-9 px-2 rounded-lg flex items-center gap-1 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
           >
             <span>ดูบันทึกเชื้อเพลิง</span>
             <ArrowRight className="w-3.5 h-3.5" />
