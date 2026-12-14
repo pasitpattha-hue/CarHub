@@ -188,26 +188,8 @@ fun DashboardScreen(
         ) {
             Column(
                 modifier = Modifier.weight(0.42f).fillMaxHeight(),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    FilledTonalButton(
-                        onClick = { launchCompanionMediaApp("com.google.android.apps.youtube.music", "https://music.youtube.com") },
-                        modifier = Modifier.weight(1f).heightIn(min = 46.dp),
-                    ) {
-                        Text("▶ YT Music", fontWeight = FontWeight.Bold, maxLines = 1)
-                    }
-                    OutlinedButton(
-                        onClick = { launchCompanionMediaApp("com.google.android.youtube", "https://www.youtube.com") },
-                        modifier = Modifier.weight(1f).heightIn(min = 46.dp),
-                    ) {
-                        Text("▶ YouTube", fontWeight = FontWeight.Bold, maxLines = 1)
-                    }
-                }
-
                 TopLeftTelemetryPanelCard(
                     state = state,
                     elapsedSeconds = elapsedSec,
@@ -224,11 +206,11 @@ fun DashboardScreen(
                     onTollClick = { showQuickTollDialog = true },
                     onWashClick = onQuickWash,
                     onEnableHeadUnitAutoTrip = onEnableHeadUnitAutoTrip,
-                    modifier = Modifier.weight(0.55f).fillMaxWidth(),
+                    modifier = Modifier.weight(0.54f).fillMaxWidth(),
                 )
 
                 CarHubNowPlayingCard(
-                    modifier = Modifier.weight(0.45f).fillMaxWidth(),
+                    modifier = Modifier.weight(0.46f).fillMaxWidth(),
                 )
             }
 
@@ -483,7 +465,7 @@ fun DashboardScreen(
                                                 )
                                                 Spacer(modifier = Modifier.width(6.dp))
                                                 Text(
-                                                    text = "จอดอยู่ที่: ${spot.floorZonePillar.ifBlank { "จุดจอด GPS ล่าสุด" }}",
+                                                    text = "จุดจอด: ${spot.floorZonePillar.ifBlank { "พิกัด GPS ล่าสุด" }}",
                                                     style = MaterialTheme.typography.labelLarge,
                                                     fontWeight = FontWeight.SemiBold,
                                                     maxLines = 1,
@@ -539,10 +521,15 @@ fun DashboardScreen(
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             )
                                             Text(
-                                                text = "น้ำมัน ฿${formatCurrencyComma(fuelSpentThisCar)} • ซ่อมบำรุง ฿${formatCurrencyComma(maintSpentThisCar)}",
+                                                text = buildString {
+                                                    append("น้ำมัน ฿${"%,.0f".format(fuelSpentThisCar)} • ซ่อม ฿${"%,.0f".format(maintSpentThisCar)}")
+                                                    if (tollsSpentThisCar > 0.0) {
+                                                        append(" • อื่นๆ ฿${"%,.0f".format(tollsSpentThisCar)}")
+                                                    }
+                                                },
                                                 fontSize = 11.sp,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
+                                                maxLines = 2,
                                                 overflow = TextOverflow.Ellipsis,
                                             )
                                         }
@@ -872,7 +859,7 @@ private fun TopLeftTelemetryPanelCard(
                                     ),
                             )
                             Text(
-                                text = "${vehicle.name} • ${vehicle.plateNumber.ifBlank { vehicle.makeModel }}",
+                                text = vehicle.plateNumber.ifBlank { vehicle.name },
                                 fontSize = if (compact) 13.sp else 14.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = if (drive.isRecording) Color.White else MaterialTheme.colorScheme.onSurface,

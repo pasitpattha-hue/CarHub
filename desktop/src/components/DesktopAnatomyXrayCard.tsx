@@ -253,7 +253,7 @@ export function DesktopAnatomyXrayCard({
           <svg viewBox="0 0 560 220" className="w-full h-48 block">
             <g stroke="rgba(203,213,225,0.58)" fill="none" strokeWidth="1.9">
               <path
-                d="M52 154 L80 102 L182 62 L362 60 L456 98 L498 118 L502 158 L48 158 Z"
+                d="M48 158 L52 114 L78 96 L192 90 L264 56 L432 56 L496 96 L508 158 Z"
                 fill="rgba(30,41,59,0.46)"
               />
               <rect

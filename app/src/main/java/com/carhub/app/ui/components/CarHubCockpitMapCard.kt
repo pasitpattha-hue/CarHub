@@ -175,6 +175,12 @@ fun CarHubCockpitMapCard(
         webView.evaluateJavascript(js, null)
     }
 
+    LaunchedEffect(isDarkMap, mapWebViewRef) {
+        val webView = mapWebViewRef ?: return@LaunchedEffect
+        val jsTheme = if (isDarkMap) "true" else "false"
+        webView.evaluateJavascript("if (window.setCockpitMapTheme) window.setCockpitMapTheme($jsTheme);", null)
+    }
+
     fun triggerSearch() {
         val q = searchQuery.trim()
         if (q.isBlank()) return
@@ -339,6 +345,36 @@ fun CarHubCockpitMapCard(
                 }
             }
 
+            if (minimalOverlay) {
+                // Ultra-clean 4-Row Cockpit Map Overlay: Top-Left Speed Pill + Bottom-Right Recenter ONLY
+                Surface(
+                    color = if (isDarkMap) Color(0xCC0F172A) else Color(0xE6FFFFFF),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
+                ) {
+                    Text(
+                        text = "${speedKmh.toInt()} km/h",
+                        color = if (isDarkMap) Color.White else Color(0xFF0F172A),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
+                }
+
+                FilledTonalIconButton(
+                    onClick = {
+                        followCar = true
+                        mapWebViewRef?.evaluateJavascript(
+                            String.format(Locale.US, "window.focusCockpitPoint && window.focusCockpitPoint(%.6f, %.6f);", carLat, carLng),
+                            null,
+                        )
+                    },
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp).size(36.dp),
+                ) {
+                    Icon(Icons.Default.CenterFocusStrong, contentDescription = "กลับตำแหน่งรถ", modifier = Modifier.size(18.dp))
+                }
+            } else {
             // Bottom-Left Destination / Parking Info Banner
             Column(
                 modifier = Modifier
@@ -447,6 +483,7 @@ fun CarHubCockpitMapCard(
                         Icon(Icons.Default.Map, contentDescription = "เปิด Google Maps", modifier = Modifier.size(iconSize))
                     }
                 }
+            }
             }
         }
     }
@@ -587,13 +624,7 @@ private suspend fun searchCockpitPlacesNominatim(query: String): List<CockpitPla
     }
 
 private fun buildCockpitMapHtml(initLat: Double, initLng: Double, isDarkMap: Boolean): String {
-    val bgHex = if (isDarkMap) "#0b1120" else "#dbe4ef"
-    val gridStroke = if (isDarkMap) "rgba(56,189,248,0.10)" else "rgba(100,116,139,0.14)"
-    val tileFilterCss = if (isDarkMap) {
-        "filter: invert(0.92) hue-rotate(185deg) brightness(0.88) contrast(1.08) saturate(0.85);"
-    } else {
-        ""
-    }
+    val initialBodyClass = if (isDarkMap) "dark-map" else "light-map"
     return String.format(
         Locale.US,
         """
@@ -604,15 +635,20 @@ private fun buildCockpitMapHtml(initLat: Double, initLng: Double, isDarkMap: Boo
           <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
           <style>
             * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; }
-            html, body { width: 100vw; height: 100vh; overflow: hidden; background: $bgHex; touch-action: none; }
-            #map { position: relative; width: 100vw; height: 100vh; overflow: hidden; background: $bgHex; }
-            #grid { position: absolute; inset: 0; background-image: linear-gradient(to right, $gridStroke 1px, transparent 1px), linear-gradient(to bottom, $gridStroke 1px, transparent 1px); background-size: 36px 36px; }
-            #tiles { position: absolute; inset: 0; overflow: hidden; $tileFilterCss }
+            html, body { width: 100vw; height: 100vh; overflow: hidden; touch-action: none; }
+            body.dark-map, body.dark-map #map { background: #0b1120; }
+            body.light-map, body.light-map #map { background: #e2e8f0; }
+            #map { position: relative; width: 100vw; height: 100vh; overflow: hidden; }
+            body.dark-map #grid { position: absolute; inset: 0; background-image: linear-gradient(to right, rgba(56,189,248,0.10) 1px, transparent 1px), linear-gradient(to bottom, rgba(56,189,248,0.10) 1px, transparent 1px); background-size: 36px 36px; }
+            body.light-map #grid { position: absolute; inset: 0; background-image: linear-gradient(to right, rgba(100,116,139,0.16) 1px, transparent 1px), linear-gradient(to bottom, rgba(100,116,139,0.16) 1px, transparent 1px); background-size: 36px 36px; }
+            #tiles { position: absolute; inset: 0; overflow: hidden; }
+            body.dark-map #tiles { filter: invert(0.92) hue-rotate(185deg) brightness(0.92) contrast(1.12) saturate(0.88); }
+            body.light-map #tiles { filter: contrast(1.06) saturate(1.08); }
             .tile { position: absolute; width: 256px; height: 256px; pointer-events: none; }
             #overlay { position: absolute; inset: 0; pointer-events: none; z-index: 10; }
           </style>
         </head>
-        <body>
+        <body class="$initialBodyClass">
           <div id="map">
             <div id="grid"></div>
             <div id="tiles"></div>
@@ -738,6 +774,10 @@ private fun buildCockpitMapHtml(initLat: Double, initLng: Double, isDarkMap: Boo
               window.cockpitZoom = function(delta) {
                 state.zoom = Math.max(4, Math.min(19, state.zoom + delta));
                 render();
+              };
+
+              window.setCockpitMapTheme = function(isDark) {
+                document.body.className = isDark ? 'dark-map' : 'light-map';
               };
 
               var dragging = false;

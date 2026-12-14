@@ -55,9 +55,27 @@ import kotlin.math.roundToInt
 
 enum class AnatomySubsystem(val labelTh: String) {
     ALL("ทั้งคัน"),
-    ENGINE_FLUIDS("ห้องเครื่อง & ของเหลว"),
+    ENGINE_FLUIDS("ห้องเครื่อง/ของเหลว"),
     AC_CABIN("ระบบแอร์"),
-    CHASSIS_BRAKES("ช่วงล่าง • เบรก • โช้ค"),
+    CHASSIS_BRAKES("ช่วงล่าง/เบรก/โช้ค"),
+}
+
+fun formatReadableServiceDate(raw: String): String {
+    val clean = raw.trim().take(10)
+    if (clean.contains("-") || clean.contains("/")) return clean
+    if (clean.length == 8 && clean.all { it.isDigit() }) {
+        // e.g. 21122025 -> 21/12/2025 or 20251221 -> 2025-12-21
+        return if (clean.startsWith("20")) {
+            "${clean.substring(0, 4)}-${clean.substring(4, 6)}-${clean.substring(6, 8)}"
+        } else {
+            "${clean.substring(0, 2)}/${clean.substring(2, 4)}/${clean.substring(4, 8)}"
+        }
+    }
+    if (clean.length == 7 && clean.all { it.isDigit() }) {
+        // e.g. 2112025 -> 21/01/2025
+        return "${clean.substring(0, 2)}/0${clean.substring(2, 3)}/${clean.substring(3, 7)}"
+    }
+    return clean
 }
 
 enum class PartWearTier(val color: Color, val labelTh: String) {
@@ -170,7 +188,7 @@ fun buildVehicleAnatomyNodes(
                 wearPercent = wearPct,
                 tier = tier,
                 isPeriodicRoutine = isRoutine,
-                lastDoneDate = sch.lastDoneDate.take(10),
+                lastDoneDate = formatReadableServiceDate(sch.lastDoneDate),
                 lastDoneOdoKm = sch.lastDoneOdoKm,
                 spentCostBaht = cost,
                 triggerSummary = remSummary,
@@ -198,10 +216,10 @@ fun buildVehicleAnatomyNodes(
                     wearPercent = 15,
                     tier = PartWearTier.FRESH_GREEN,
                     isPeriodicRoutine = false,
-                    lastDoneDate = latest.date.take(10),
+                    lastDoneDate = formatReadableServiceDate(latest.date),
                     lastDoneOdoKm = latest.odometerKm,
                     spentCostBaht = latest.totalCost,
-                    triggerSummary = "บันทึกประวัติซ่อมแล้ว (ซ่อมตามอาการ • ไม่สร้างเงางบกวนอนาคต)",
+                    triggerSummary = "บันทึกประวัติซ่อมแล้ว • ซ่อมตามอาการ ไม่สร้างเงางบกวนอนาคต",
                     forecastRef = null,
                 )
             )
@@ -251,14 +269,14 @@ fun CarHubAnatomyCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                     Text(
                         text = "X-Ray สุขภาพอะไหล่ & ประวัติที่บำรุงไปแล้ว",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.ExtraBold,
                     )
                     Text(
-                        text = "0–35% เขียว • 36–70% เหลือง • 71–100%+ แดง (ระยะทางหรือเวลา)",
+                        text = "0–35% เขียว • 36–70% เหลือง • 71–100%+ แดง",
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -280,7 +298,7 @@ fun CarHubAnatomyCard(
                 }
             }
 
-            // 3-Tier Summary Legend + Total Vehicle Spend
+            // 3-Tier Summary Legend + Right-Aligned Total Vehicle Spend
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -288,45 +306,53 @@ fun CarHubAnatomyCard(
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     LegendCountBadge(color = PartWearTier.FRESH_GREEN.color, label = "ใหม่ $greenCount")
-                    LegendCountBadge(color = PartWearTier.HALF_LIFE_AMBER.color, label = "ครึ่งอายุ $yellowCount")
-                    LegendCountBadge(color = PartWearTier.DUE_RED.color, label = "ใกล้ถึง $redCount")
+                    LegendCountBadge(color = PartWearTier.HALF_LIFE_AMBER.color, label = "ครึ่ง $yellowCount")
+                    LegendCountBadge(color = PartWearTier.DUE_RED.color, label = "ถึงรอบ $redCount")
                 }
                 Text(
-                    text = "ลงเงินคันนี้ ฿${formatCurrencyComma(totalSpentThisVehicleBaht)}",
+                    text = "รวม ฿${"%,.0f".format(totalSpentThisVehicleBaht)}",
                     fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.ExtraBold,
                     color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
                 )
             }
 
-            // Subsystem Filter Chips (Engine & Fluids / AC / Chassis & Brakes)
+            // 2x2 Equal-Width Subsystem Filter Grid (zero horizontal clipping!)
             if (!compactMode) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    AnatomySubsystem.entries.forEach { zone ->
-                        val count = if (zone == AnatomySubsystem.ALL) allNodes.size else allNodes.count { it.subsystem == zone }
-                        FilterChip(
-                            selected = activeZone == zone,
-                            onClick = { activeZone = zone },
-                            label = {
-                                Text(
-                                    text = "${zone.labelTh} ($count)",
-                                    fontSize = 11.5.sp,
-                                    fontWeight = if (activeZone == zone) FontWeight.Bold else FontWeight.Medium,
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    AnatomySubsystem.entries.chunked(2).forEach { pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            pair.forEach { zone ->
+                                val count = if (zone == AnatomySubsystem.ALL) allNodes.size else allNodes.count { it.subsystem == zone }
+                                FilterChip(
+                                    selected = activeZone == zone,
+                                    onClick = { activeZone = zone },
+                                    modifier = Modifier.weight(1f),
+                                    label = {
+                                        Text(
+                                            text = "${zone.labelTh} ($count)",
+                                            fontSize = 11.sp,
+                                            fontWeight = if (activeZone == zone) FontWeight.Bold else FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    },
                                 )
-                            },
-                        )
+                            }
+                        }
                     }
                 }
             }
 
-            // Technical X-Ray Vehicle & Subsystem Blueprint Canvas with Tap-to-Inspect Hotspots
+            // Technical X-Ray Vehicle & Subsystem Blueprint Canvas (Left-Facing Engine Hood!)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(if (compactMode) 138.dp else 178.dp)
+                    .height(if (compactMode) 120.dp else 152.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .background(Color(0xFF0A0F18)),
             ) {
@@ -353,47 +379,48 @@ fun CarHubAnatomyCard(
                     val h = size.height
                     val dash = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
 
-                    // Car Exterior X-Ray Silhouette
+                    // Left-Facing Car Exterior X-Ray Silhouette:
+                    // Left (0.07..0.34) = Front bumper + flat engine hood (Engine Bay)
+                    // Middle (0.34..0.76) = Windshield + Cabin Roof (AC / Blower)
+                    // Right (0.76..0.93) = Rear C-pillar + Trunk / Hatchback (Rear Struts / Tailgate)
                     val bodyPath = Path().apply {
-                        moveTo(w * 0.08f, h * 0.70f)
-                        lineTo(w * 0.13f, h * 0.44f)
-                        lineTo(w * 0.32f, h * 0.24f)
-                        lineTo(w * 0.66f, h * 0.23f)
-                        lineTo(w * 0.83f, h * 0.42f)
-                        lineTo(w * 0.91f, h * 0.50f)
+                        moveTo(w * 0.07f, h * 0.72f)
+                        lineTo(w * 0.08f, h * 0.52f)
+                        lineTo(w * 0.13f, h * 0.43f)
+                        lineTo(w * 0.34f, h * 0.40f)
+                        lineTo(w * 0.47f, h * 0.22f)
+                        lineTo(w * 0.78f, h * 0.22f)
+                        lineTo(w * 0.90f, h * 0.43f)
                         lineTo(w * 0.92f, h * 0.72f)
-                        lineTo(w * 0.07f, h * 0.72f)
                         close()
                     }
-                    drawPath(bodyPath, color = Color(0xFF162235).copy(alpha = 0.55f))
-                    drawPath(bodyPath, color = Color(0xFF64748B).copy(alpha = 0.65f), style = Stroke(width = 3f))
+                    drawPath(bodyPath, color = Color(0xFF162235).copy(alpha = 0.58f))
+                    drawPath(bodyPath, color = Color(0xFF94A3B8).copy(alpha = 0.72f), style = Stroke(width = 3f))
 
-                    // Subsystem Blueprint Wireframes: Engine Block, AC Core, Axles & Struts
+                    // Subsystem Blueprint Wireframes: Engine Bay (left), AC Core (cabin), Axles & Internal Struts
                     drawRoundRect(
-                        color = if (activeZone == AnatomySubsystem.ENGINE_FLUIDS) Color(0xFF38BDF8) else Color(0xFF38BDF8).copy(alpha = 0.35f),
-                        topLeft = Offset(w * 0.13f, h * 0.40f),
-                        size = Size(w * 0.20f, h * 0.24f),
+                        color = if (activeZone == AnatomySubsystem.ENGINE_FLUIDS) Color(0xFF38BDF8) else Color(0xFF38BDF8).copy(alpha = 0.42f),
+                        topLeft = Offset(w * 0.12f, h * 0.44f),
+                        size = Size(w * 0.21f, h * 0.22f),
                         cornerRadius = CornerRadius(10f, 10f),
                         style = Stroke(width = 2f, pathEffect = dash),
                     )
                     drawRoundRect(
-                        color = if (activeZone == AnatomySubsystem.AC_CABIN) Color(0xFFA855F7) else Color(0xFFA855F7).copy(alpha = 0.35f),
-                        topLeft = Offset(w * 0.36f, h * 0.34f),
+                        color = if (activeZone == AnatomySubsystem.AC_CABIN) Color(0xFFA855F7) else Color(0xFFA855F7).copy(alpha = 0.42f),
+                        topLeft = Offset(w * 0.36f, h * 0.36f),
                         size = Size(w * 0.16f, h * 0.24f),
                         cornerRadius = CornerRadius(10f, 10f),
                         style = Stroke(width = 2f, pathEffect = dash),
                     )
-                    // Chassis / Struts & Wheels
                     drawLine(
-                        color = Color(0xFF94A3B8).copy(alpha = 0.45f),
+                        color = Color(0xFF94A3B8).copy(alpha = 0.5f),
                         start = Offset(w * 0.24f, h * 0.73f),
                         end = Offset(w * 0.76f, h * 0.73f),
                         strokeWidth = 4f,
                     )
-                    // Front & Rear Strut Towers + Tailgate Strut
+                    // Internal Front & Rear Strut Towers (strictly inside body silhouette)
                     drawLine(Color(0xFF64748B), Offset(w * 0.24f, h * 0.48f), Offset(w * 0.24f, h * 0.73f), strokeWidth = 3f)
                     drawLine(Color(0xFF64748B), Offset(w * 0.76f, h * 0.46f), Offset(w * 0.76f, h * 0.73f), strokeWidth = 3f)
-                    drawLine(Color(0xFF64748B), Offset(w * 0.82f, h * 0.32f), Offset(w * 0.89f, h * 0.50f), strokeWidth = 2.5f)
 
                     val wheelR = h * 0.14f
                     drawCircle(Color(0xFF0B0E14), radius = wheelR, center = Offset(w * 0.24f, h * 0.73f))
@@ -506,12 +533,16 @@ fun CarHubAnatomyCard(
                                 text = "ทำล่าสุด ${selectedNode.lastDoneDate} @ ${"%,.0f".format(selectedNode.lastDoneOdoKm)} กม.",
                                 fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f).padding(end = 6.dp),
                             )
                             Text(
-                                text = if (selectedNode.isPeriodicRoutine) "เงาแจ้งเตือนตามรอบ" else "ประวัติซ่อมตามอาการ",
+                                text = if (selectedNode.isPeriodicRoutine) "เงาตามรอบ" else "ซ่อมตามอาการ",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = if (selectedNode.isPeriodicRoutine) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
                             )
                         }
 
@@ -524,7 +555,7 @@ fun CarHubAnatomyCard(
                                 text = selectedNode.triggerSummary,
                                 fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
                             )

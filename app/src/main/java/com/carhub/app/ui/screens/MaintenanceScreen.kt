@@ -463,9 +463,11 @@ fun MaintenanceScreen(
         }
     } else {
         LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(16.dp),
+            modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 12.dp, bottom = 92.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            item { ActionStripCard() }
             item {
                 CarHubAnatomyCard(
                     forecasts = state.forecasts,
@@ -474,7 +476,6 @@ fun MaintenanceScreen(
                     onLogDoneForForecast = { activeModalForecast = it },
                 )
             }
-            item { ActionStripCard() }
             item { CategoryChipsRow() }
             if (filteredSchedules.isEmpty()) {
                 item { EmptySchedulesCard() }

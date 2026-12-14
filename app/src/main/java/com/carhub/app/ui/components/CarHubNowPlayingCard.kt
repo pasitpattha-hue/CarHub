@@ -123,8 +123,14 @@ fun CarHubNowPlayingCard(
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         runCatching {
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            intent.addFlags(Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT or Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(intent)
+        }.onFailure {
+            val fallback = packageName?.let { pm.getLaunchIntentForPackage(it) }
+            if (fallback != null) {
+                fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                runCatching { context.startActivity(fallback) }
+            }
         }
     }
 
@@ -279,7 +285,13 @@ fun CarHubNowPlayingCard(
                         FilterChip(
                             selected = false,
                             onClick = { launchMusicApp("com.google.android.apps.youtube.music") },
-                            label = { Text("YT Music", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
+                            label = { Text("▶ YT Music", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                            modifier = Modifier.heightIn(min = 32.dp),
+                        )
+                        FilterChip(
+                            selected = false,
+                            onClick = { launchMusicApp("com.google.android.youtube") },
+                            label = { Text("▶ YouTube", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
                             modifier = Modifier.heightIn(min = 32.dp),
                         )
                         FilterChip(
@@ -448,7 +460,13 @@ fun CarHubNowPlayingCard(
                         FilterChip(
                             selected = false,
                             onClick = { launchMusicApp("com.google.android.apps.youtube.music") },
-                            label = { Text("YT Music", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) },
+                            label = { Text("▶ YT Music", fontSize = 12.sp, fontWeight = FontWeight.Bold) },
+                            modifier = Modifier.heightIn(min = 38.dp),
+                        )
+                        FilterChip(
+                            selected = false,
+                            onClick = { launchMusicApp("com.google.android.youtube") },
+                            label = { Text("▶ YouTube", fontSize = 12.sp, fontWeight = FontWeight.Bold) },
                             modifier = Modifier.heightIn(min = 38.dp),
                         )
                         FilterChip(

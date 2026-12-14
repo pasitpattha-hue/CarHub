@@ -293,11 +293,11 @@ fun CarHubMainScreen(
         val railDestinations = listOf(
             RailDestination(CarHubTab.DASHBOARD, Icons.Default.Home, "ค็อกพิท"),
             RailDestination(CarHubTab.FUEL, Icons.Default.LocalGasStation, "เชื้อเพลิง"),
-            RailDestination(CarHubTab.TRIPS_PARKING, Icons.Default.DirectionsCar, "เดินทาง & จอด"),
+            RailDestination(CarHubTab.TRIPS_PARKING, Icons.Default.DirectionsCar, "ทริป/จอด"),
             RailDestination(
                 tab = CarHubTab.OBD,
                 icon = Icons.Default.Sensors,
-                label = "OBD & AI",
+                label = "OBD",
                 badgeCount = activeDtcCount,
                 isAlertBadge = activeDtcCount > 0,
             ),
@@ -678,16 +678,16 @@ private fun AutomotiveTopStatusStrip(
     Surface(
         tonalElevation = 2.dp,
         color = MaterialTheme.colorScheme.surface,
-        modifier = Modifier.fillMaxWidth().height(58.dp),
+        modifier = Modifier.fillMaxWidth().height(50.dp),
     ) {
         Row(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp),
+            modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.weight(1f),
             ) {
                 Text(
@@ -854,8 +854,8 @@ private fun AutomotiveNavigationRail(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 8.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(horizontal = 6.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             destinations.forEach { dest ->
                 val selected = currentTab == dest.tab
@@ -872,17 +872,17 @@ private fun AutomotiveNavigationRail(
 
                 Surface(
                     color = bgColor,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 58.dp)
-                        .clip(RoundedCornerShape(14.dp))
+                        .heightIn(min = 46.dp)
+                        .clip(RoundedCornerShape(12.dp))
                         .clickable { onSelectTab(dest.tab) },
                 ) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 5.dp),
                     ) {
                         if (dest.badgeCount > 0) {
                             BadgedBox(
