@@ -1,7 +1,9 @@
 package com.carhub.app.domain
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.carhub.app.data.local.CarHubConverters
@@ -12,6 +14,8 @@ import com.carhub.app.service.ActiveTripCheckpoint
 import com.carhub.app.service.BluetoothCarReceiver
 import com.carhub.app.service.CarHubAutomationPrefs
 import com.carhub.app.service.CarHubNotificationActionReceiver
+import com.carhub.app.service.CarTripForegroundService
+import com.carhub.app.service.DriveTriggerLauncher
 import com.carhub.app.service.HeadUnitDisplayMode
 import com.carhub.app.service.HeadUnitRailSide
 import com.carhub.app.service.HomeArrivalOdoPrompter
@@ -20,6 +24,9 @@ import com.carhub.app.service.ParkingAutoSaver
 import com.carhub.app.service.TriggerEvent
 import com.carhub.app.ui.adaptive.CarHubLayoutClass
 import com.carhub.app.ui.adaptive.resolveCarHubWindowSpec
+import com.carhub.app.ui.components.hasLocationPermission
+import com.carhub.app.ui.components.isValidCoordinate
+import com.carhub.app.ui.components.requiredGpsPermissions
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -216,5 +223,34 @@ class HeadUnitAndSecurityAuditTest {
             Thread.sleep(50L)
         }
         assertEquals(120, updatedTimer)
+    }
+
+    @Test
+    fun `DriveTriggerLauncher refuses to start foreground service without location permission on API 34+`() {
+        assertFalse(hasLocationPermission(context))
+        assertEquals(0, CarTripForegroundService.computePermittedForegroundServiceType(context))
+        assertFalse(CarTripForegroundService.canStartForegroundTripService(context))
+
+        val launched = DriveTriggerLauncher.startTripForTrigger(
+            context = context,
+            vehicleId = "veh_audit",
+            triggerSource = TriggerSource.MANUAL,
+        )
+        assertFalse(launched)
+    }
+
+    @Test
+    fun `GPS coordinate guard rejects null-island 0,0 and requiredGpsPermissions covers Android 13+`() {
+        assertFalse(isValidCoordinate(0.0, 0.0))
+        assertFalse(isValidCoordinate(Double.NaN, 100.5))
+        assertFalse(isValidCoordinate(95.0, 100.5))
+        assertTrue(isValidCoordinate(13.7563, 100.5018))
+
+        val perms = requiredGpsPermissions().toSet()
+        assertTrue(Manifest.permission.ACCESS_FINE_LOCATION in perms)
+        assertTrue(Manifest.permission.ACCESS_COARSE_LOCATION in perms)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            assertTrue(Manifest.permission.POST_NOTIFICATIONS in perms)
+        }
     }
 }

@@ -256,7 +256,7 @@ fun MaintenanceScreen(
                         ) {
                             Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("เพิ่มชิ้นส่วน/ย้อนหลัง", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                            Text("เพิ่ม / ลงย้อนหลัง", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                         }
                         FilledTonalButton(
                             onClick = {

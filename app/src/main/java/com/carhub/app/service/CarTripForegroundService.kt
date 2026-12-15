@@ -26,7 +26,11 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
+import androidx.core.location.LocationListenerCompat
 import com.carhub.app.MainActivity
+import com.carhub.app.ui.components.isValidCoordinate
+import com.carhub.app.ui.components.nativeLocationProviderOrder
+import com.carhub.app.ui.components.resolveCurrentGpsLocation
 import com.carhub.app.data.local.CarHubDao
 import com.carhub.app.data.local.CarHubDatabase
 import com.carhub.app.data.local.GeofenceEntity
@@ -79,15 +83,28 @@ class CarTripForegroundService : Service() {
         const val EXTRA_FORCE_END = "extra_force_end"
         const val EXTRA_SAVE_PARKING = "extra_save_parking"
 
-        fun computePermittedForegroundServiceType(context: Context): Int {
-            var type = 0
-            val hasLocation = ContextCompat.checkSelfPermission(
+        fun hasLocationPermission(context: Context): Boolean {
+            return ContextCompat.checkSelfPermission(
                 context,
                 Manifest.permission.ACCESS_FINE_LOCATION,
             ) == PackageManager.PERMISSION_GRANTED || ContextCompat.checkSelfPermission(
                 context,
                 Manifest.permission.ACCESS_COARSE_LOCATION,
             ) == PackageManager.PERMISSION_GRANTED
+        }
+
+        fun canStartForegroundTripService(context: Context): Boolean {
+            if (!hasLocationPermission(context)) return false
+            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                computePermittedForegroundServiceType(context) != 0
+            } else {
+                true
+            }
+        }
+
+        fun computePermittedForegroundServiceType(context: Context): Int {
+            var type = 0
+            val hasLocation = hasLocationPermission(context)
 
             if (hasLocation && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
@@ -111,7 +128,8 @@ class CarTripForegroundService : Service() {
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private lateinit var fusedLocationClient: FusedLocationProviderClient
+    private var fusedLocationClient: FusedLocationProviderClient? = null
+    private var locationManager: LocationManager? = null
 
     private var isTripActive = false
     private val activeTriggers = mutableSetOf<TriggerSource>()
@@ -127,6 +145,8 @@ class CarTripForegroundService : Service() {
     private var hasFix = false
     private var rawGpsKm = 0.0
     private var currentSpeedKmh = 0.0
+    private var lastGpsProviderFixMs = 0L
+    private var lastFixEpochMs = 0L
     private var lastCheckpointKm = 0.0
     private var lastCheckpointTimeMs = 0L
     private var sessionBaselineOdoKm = 0.0
@@ -253,26 +273,51 @@ class CarTripForegroundService : Service() {
     private val locationCallback = object : LocationCallback() {
         override fun onLocationResult(result: LocationResult) {
             val loc = result.lastLocation ?: return
-            if (loc.hasAccuracy() && loc.accuracy > 55f && hasFix) return
-            val prevLat = lastLat
-            val prevLng = lastLng
-            if (hasFix && prevLat != null && prevLng != null) {
-                val distMeters = ParkingAndGeofenceEngine.distanceMeters(prevLat, prevLng, loc.latitude, loc.longitude)
-                if (distMeters in 3.0..5000.0) {
-                    rawGpsKm += distMeters / 1000.0
-                }
-            }
-            lastLat = loc.latitude
-            lastLng = loc.longitude
-            hasFix = true
-            if (loc.hasSpeed()) {
-                currentSpeedKmh = roundMoney((loc.speed * 3.6).coerceAtLeast(0.0))
-            }
-            evaluateHomeGeofenceArrival(loc.latitude, loc.longitude)
-            persistActiveCheckpoint(force = false)
-            publishLiveSnapshot()
-            updateTripNotification()
+            handleIncomingLocation(loc)
         }
+    }
+
+    private val nativeLocationListener = object : LocationListenerCompat {
+        override fun onLocationChanged(location: Location) {
+            handleIncomingLocation(location)
+        }
+    }
+
+    private fun handleIncomingLocation(loc: Location) {
+        if (!isValidCoordinate(loc.latitude, loc.longitude)) return
+        val nowMs = System.currentTimeMillis()
+        if (loc.provider == LocationManager.GPS_PROVIDER) {
+            lastGpsProviderFixMs = nowMs
+        } else if ((nowMs - lastGpsProviderFixMs) in 0L..6_000L && loc.hasAccuracy() && loc.accuracy > 35f) {
+            return
+        }
+        if (loc.hasAccuracy() && loc.accuracy > 55f && hasFix) return
+
+        val prevLat = lastLat
+        val prevLng = lastLng
+        var distMeters = 0.0
+        if (hasFix && prevLat != null && prevLng != null) {
+            distMeters = ParkingAndGeofenceEngine.distanceMeters(prevLat, prevLng, loc.latitude, loc.longitude)
+            if (distMeters in 3.0..5000.0) {
+                rawGpsKm += distMeters / 1000.0
+            }
+        }
+        lastLat = loc.latitude
+        lastLng = loc.longitude
+        hasFix = true
+        if (loc.hasSpeed()) {
+            currentSpeedKmh = roundMoney((loc.speed * 3.6).coerceAtLeast(0.0))
+        } else if (distMeters >= 3.0 && lastFixEpochMs > 0L) {
+            val dtSec = (nowMs - lastFixEpochMs) / 1000.0
+            if (dtSec in 0.5..10.0) {
+                currentSpeedKmh = roundMoney(((distMeters / dtSec) * 3.6).coerceAtLeast(0.0))
+            }
+        }
+        lastFixEpochMs = nowMs
+        evaluateHomeGeofenceArrival(loc.latitude, loc.longitude)
+        persistActiveCheckpoint(force = false)
+        publishLiveSnapshot()
+        updateTripNotification()
     }
 
     private fun evaluateHomeGeofenceArrival(lat: Double, lng: Double) {
@@ -302,7 +347,8 @@ class CarTripForegroundService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        fusedLocationClient = LocationServices.getFusedLocationProviderClient(this)
+        fusedLocationClient = runCatching { LocationServices.getFusedLocationProviderClient(this) }.getOrNull()
+        locationManager = runCatching { getSystemService(Context.LOCATION_SERVICE) as? LocationManager }.getOrNull()
         ensureChannel()
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_SHUTDOWN)
@@ -378,6 +424,11 @@ class CarTripForegroundService : Service() {
 
     private fun handleStartOrAttachTrip(requestedVehicleId: String, incomingTrigger: TriggerSource) {
         val fgsType = computePermittedForegroundServiceType(this)
+        val locationOnlyType = if (hasLocationPermission(this) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+        } else {
+            0
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && fgsType == 0) {
             postPermissionMissingNotification()
             LiveDriveBus.activeDrive.value = ActiveDriveSnapshot()
@@ -392,9 +443,16 @@ class CarTripForegroundService : Service() {
         }
         val started = runCatching {
             ServiceCompat.startForeground(this, FOREGROUND_ID, buildNotification(initialNoteText), fgsType)
-        }.isSuccess
+        }.isSuccess || (
+            locationOnlyType != 0 &&
+                locationOnlyType != fgsType &&
+                runCatching {
+                    ServiceCompat.startForeground(this, FOREGROUND_ID, buildNotification(initialNoteText), locationOnlyType)
+                }.isSuccess
+            )
         if (!started) {
             postPermissionMissingNotification()
+            LiveDriveBus.activeDrive.value = ActiveDriveSnapshot()
             stopSelf()
             return
         }
@@ -462,6 +520,8 @@ class CarTripForegroundService : Service() {
             hasFix = false
             lastLat = null
             lastLng = null
+            lastGpsProviderFixMs = 0L
+            lastFixEpochMs = 0L
             hasDrivenOutsideHome = false
             hasPromptedHomeThisTrip = false
             arrivedHomeFenceName = null
@@ -495,19 +555,12 @@ class CarTripForegroundService : Service() {
 
     @SuppressLint("MissingPermission")
     private fun startLocationUpdates() {
-        val hasLocation = ContextCompat.checkSelfPermission(
-            this,
-            Manifest.permission.ACCESS_FINE_LOCATION,
-        ) == PackageManager.PERMISSION_GRANTED || ContextCompat.checkSelfPermission(
-            this,
-            Manifest.permission.ACCESS_COARSE_LOCATION,
-        ) == PackageManager.PERMISSION_GRANTED
-        if (!hasLocation) return
+        if (!hasLocationPermission(this)) return
 
-        // Seed initial coordinate immediately so short trips still capture GPS
+        // Seed initial coordinate immediately from GMS and native LocationManager
         runCatching {
-            fusedLocationClient.lastLocation.addOnSuccessListener { loc ->
-                if (loc != null && !hasFix) {
+            fusedLocationClient?.lastLocation?.addOnSuccessListener { loc ->
+                if (loc != null && !hasFix && isValidCoordinate(loc.latitude, loc.longitude)) {
                     lastLat = loc.latitude
                     lastLng = loc.longitude
                     hasFix = true
@@ -518,12 +571,55 @@ class CarTripForegroundService : Service() {
                 }
             }
         }
+        runCatching {
+            val lm = locationManager
+            val seedProviders = nativeLocationProviderOrder() + LocationManager.PASSIVE_PROVIDER
+            val seedLoc = seedProviders.mapNotNull { provider ->
+                runCatching { lm?.getLastKnownLocation(provider) }.getOrNull()
+            }.firstOrNull { isValidCoordinate(it.latitude, it.longitude) }
+            if (seedLoc != null && !hasFix) {
+                lastLat = seedLoc.latitude
+                lastLng = seedLoc.longitude
+                hasFix = true
+                if (ParkingAndGeofenceEngine.findMatchingHomeGeofence(seedLoc.latitude, seedLoc.longitude, cachedHomeGeofences) == null) {
+                    hasDrivenOutsideHome = true
+                }
+                publishLiveSnapshot()
+            }
+        }
 
         val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 3000L)
             .setMinUpdateDistanceMeters(5f)
             .build()
         runCatching {
-            fusedLocationClient.requestLocationUpdates(request, locationCallback, Looper.getMainLooper())
+            fusedLocationClient?.requestLocationUpdates(request, locationCallback, Looper.getMainLooper())
+        }
+
+        val lm = locationManager
+        if (lm != null) {
+            runCatching {
+                lm.requestLocationUpdates(
+                    LocationManager.GPS_PROVIDER,
+                    2000L,
+                    3f,
+                    nativeLocationListener,
+                    Looper.getMainLooper(),
+                )
+            }
+            val secondaryProvider = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                LocationManager.FUSED_PROVIDER
+            } else {
+                LocationManager.NETWORK_PROVIDER
+            }
+            runCatching {
+                lm.requestLocationUpdates(
+                    secondaryProvider,
+                    4000L,
+                    8f,
+                    nativeLocationListener,
+                    Looper.getMainLooper(),
+                )
+            }
         }
     }
 
@@ -633,7 +729,8 @@ class CarTripForegroundService : Service() {
     private fun finishTripAndSaveParking(saveParking: Boolean) {
         obdPollJob?.cancel()
         btWatchdogJob?.cancel()
-        runCatching { fusedLocationClient.removeLocationUpdates(locationCallback) }
+        runCatching { fusedLocationClient?.removeLocationUpdates(locationCallback) }
+        runCatching { locationManager?.removeUpdates(nativeLocationListener) }
 
         scope.launch {
             val dao = CarHubDatabase.getInstance(this@CarTripForegroundService).carHubDao()
@@ -746,41 +843,7 @@ class CarTripForegroundService : Service() {
 
     @SuppressLint("MissingPermission")
     private suspend fun fetchSingleLocation(): Location? {
-        val hasLocation = ContextCompat.checkSelfPermission(
-            this,
-            Manifest.permission.ACCESS_FINE_LOCATION,
-        ) == PackageManager.PERMISSION_GRANTED || ContextCompat.checkSelfPermission(
-            this,
-            Manifest.permission.ACCESS_COARSE_LOCATION,
-        ) == PackageManager.PERMISSION_GRANTED
-        if (!hasLocation) return null
-
-        val fused = suspendCancellableCoroutine<Location?> { cont ->
-            val cts = CancellationTokenSource()
-            cont.invokeOnCancellation { cts.cancel() }
-            fusedLocationClient.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, cts.token)
-                .addOnSuccessListener { loc ->
-                    if (loc != null) {
-                        if (cont.isActive) cont.resume(loc)
-                    } else {
-                        fusedLocationClient.lastLocation
-                            .addOnSuccessListener { last -> if (cont.isActive) cont.resume(last) }
-                            .addOnFailureListener { if (cont.isActive) cont.resume(null) }
-                    }
-                }
-                .addOnFailureListener {
-                    fusedLocationClient.lastLocation
-                        .addOnSuccessListener { last -> if (cont.isActive) cont.resume(last) }
-                        .addOnFailureListener { if (cont.isActive) cont.resume(null) }
-                }
-        }
-        if (fused != null) return fused
-
-        return runCatching {
-            val lm = getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return@runCatching null
-            lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
-                ?: lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
-        }.getOrNull()
+        return resolveCurrentGpsLocation(this)
     }
 
     /**
@@ -973,7 +1036,8 @@ class CarTripForegroundService : Service() {
         runCatching { unregisterReceiver(bluetoothTripReceiver) }
         obdPollJob?.cancel()
         btWatchdogJob?.cancel()
-        runCatching { fusedLocationClient.removeLocationUpdates(locationCallback) }
+        runCatching { fusedLocationClient?.removeLocationUpdates(locationCallback) }
+        runCatching { locationManager?.removeUpdates(nativeLocationListener) }
         isTripActive = false
         activeVehicleEntity = null
         activeTriggers.clear()

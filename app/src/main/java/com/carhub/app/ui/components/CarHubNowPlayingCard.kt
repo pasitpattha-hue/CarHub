@@ -181,16 +181,9 @@ fun CarHubNowPlayingCard(
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = if (isMusicActive) "กำลังเล่นเพลง" else "เครื่องเล่นเพลง",
+                                text = if (isMusicActive) "เล่นอยู่" else "เพลง",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = if (isMusicActive) "กำลังออกเสียงในรถ" else "กด Play หรือเลือกแอปเพลง",
-                                fontSize = 11.sp,
-                                color = if (isMusicActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )

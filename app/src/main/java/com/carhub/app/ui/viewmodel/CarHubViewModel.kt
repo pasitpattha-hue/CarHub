@@ -67,6 +67,7 @@ import com.carhub.app.service.HomeArrivalOdoPrompter
 import com.carhub.app.service.LiveDriveBus
 import com.carhub.app.service.MaintenanceAlertNotifier
 import com.carhub.app.service.PendingHomeOdoPrompt
+import com.carhub.app.ui.components.hasLocationPermission
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -1808,17 +1809,28 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun startManualDriveTrip() {
+        val appCtx = getApplication<Application>()
         val vehicle = uiState.value.activeVehicle
         if (vehicle == null) {
             transientFlow.value = transientFlow.value.copy(statusBanner = "กรุณาเพิ่มรถยนต์ในแท็บ Setup ก่อน")
             return
         }
-        DriveTriggerLauncher.startTripForTrigger(
-            context = getApplication(),
+        if (!hasLocationPermission(appCtx)) {
+            transientFlow.value = transientFlow.value.copy(statusBanner = "กรุณาอนุญาตสิทธิ์ตำแหน่ง (GPS) ก่อนเริ่มจับทริป")
+            return
+        }
+        val started = DriveTriggerLauncher.startTripForTrigger(
+            context = appCtx,
             vehicleId = vehicle.id,
             triggerSource = TriggerSource.MANUAL,
         )
-        transientFlow.value = transientFlow.value.copy(statusBanner = "เริ่มบันทึกทริป GPS สำหรับ ${vehicle.name}")
+        transientFlow.value = transientFlow.value.copy(
+            statusBanner = if (started) {
+                "เริ่มบันทึกทริป GPS สำหรับ ${vehicle.name}"
+            } else {
+                "ไม่สามารถเริ่ม Service จับทริป GPS ได้ — ตรวจสอบสิทธิ์ตำแหน่งและการทำงานเบื้องหลัง"
+            },
+        )
     }
 
     fun stopActiveDriveTrip(saveParking: Boolean = true) {

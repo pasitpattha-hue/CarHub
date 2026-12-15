@@ -1,5 +1,7 @@
 package com.carhub.app.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -59,20 +61,27 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -95,6 +104,11 @@ import com.carhub.app.ui.adaptive.CarHubWindowSpec
 import com.carhub.app.ui.adaptive.rememberCarHubWindowSpec
 import com.carhub.app.ui.components.CarTouchNumpadDialog
 import com.carhub.app.ui.components.NumpadPreset
+import com.carhub.app.ui.components.hasLocationPermission
+import com.carhub.app.ui.components.isDeviceLocationEnabled
+import com.carhub.app.ui.components.openAppPermissionSettings
+import com.carhub.app.ui.components.openDeviceLocationSettings
+import com.carhub.app.ui.components.requiredGpsPermissions
 import com.carhub.app.ui.components.resolveCurrentGpsLocation
 import com.carhub.app.ui.viewmodel.CarHubTab
 import com.carhub.app.ui.viewmodel.CarHubUiState
@@ -113,6 +127,13 @@ private data class RailDestination(
     val isAlertBadge: Boolean = false,
 )
 
+private enum class PendingGpsAction {
+    NONE,
+    START_TRIP,
+    SAVE_PARKING,
+    MAP_RECENTER,
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CarHubMainScreen(
@@ -128,24 +149,18 @@ fun CarHubMainScreen(
     )
 
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     var currentTab by remember(initialTab) { mutableStateOf(initialTab) }
     var showVehicleMenu by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
 
-    LaunchedEffect(state.statusBanner) {
-        val msg = state.statusBanner
-        if (!msg.isNullOrBlank()) {
-            snackbarHostState.showSnackbar(msg)
-            viewModel.dismissBanner()
-        }
-    }
+    var hasLocationPerm by remember { mutableStateOf(hasLocationPermission(context)) }
+    var isLocationOn by remember { mutableStateOf(isDeviceLocationEnabled(context)) }
+    var pendingGpsAction by remember { mutableStateOf(PendingGpsAction.NONE) }
+    var hasAutoPromptedLocation by rememberSaveable { mutableStateOf(false) }
 
-    val isCloudConfigured = state.googleSignedIn || state.cloudGasUrl.isNotBlank() || state.cloudSpreadsheetId.isNotBlank()
-    val urgentMaintCount = state.forecasts.count { it.isOverdue || it.isDueSoon }
-    val activeDtcCount = state.dtcLogs.count { !it.isCleared } + (state.liveObdSnapshot?.alerts?.size ?: 0)
-
-    val saveRealGpsParking: () -> Unit = {
+    val performSaveRealGpsParking: () -> Unit = {
         scope.launch {
             val loc = resolveCurrentGpsLocation(context)
             if (loc != null) {
@@ -162,6 +177,120 @@ fun CarHubMainScreen(
         }
     }
 
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        val granted = hasLocationPermission(context)
+        val enabled = isDeviceLocationEnabled(context)
+        hasLocationPerm = granted
+        isLocationOn = enabled
+        val actionToRun = pendingGpsAction
+        pendingGpsAction = PendingGpsAction.NONE
+
+        if (granted) {
+            if (!enabled) {
+                scope.launch {
+                    val res = snackbarHostState.showSnackbar(
+                        message = "ได้รับสิทธิ์ GPS แล้ว แต่สวิตช์ GPS เครื่องปิดอยู่",
+                        actionLabel = "เปิดตั้งค่า",
+                        duration = SnackbarDuration.Long,
+                    )
+                    if (res == SnackbarResult.ActionPerformed) {
+                        openDeviceLocationSettings(context)
+                    }
+                }
+            }
+            when (actionToRun) {
+                PendingGpsAction.START_TRIP -> viewModel.startManualDriveTrip()
+                PendingGpsAction.SAVE_PARKING -> performSaveRealGpsParking()
+                PendingGpsAction.NONE, PendingGpsAction.MAP_RECENTER -> {
+                    if (resolvedSpec.isAutomotiveSizing && state.autoTripOnHeadUnitBoot) {
+                        viewModel.ensureHeadUnitAutoTripStarted()
+                    }
+                }
+            }
+        } else {
+            scope.launch {
+                val res = snackbarHostState.showSnackbar(
+                    message = "ต้องอนุญาตสิทธิ์ตำแหน่ง (GPS) เพื่อใช้แผนที่และจับทริป",
+                    actionLabel = "เปิดตั้งค่า",
+                    duration = SnackbarDuration.Long,
+                )
+                if (res == SnackbarResult.ActionPerformed) {
+                    openAppPermissionSettings(context)
+                }
+            }
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, resolvedSpec.isAutomotiveSizing, state.autoTripOnHeadUnitBoot) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val granted = hasLocationPermission(context)
+                hasLocationPerm = granted
+                isLocationOn = isDeviceLocationEnabled(context)
+                if (granted && resolvedSpec.isAutomotiveSizing && state.autoTripOnHeadUnitBoot) {
+                    viewModel.ensureHeadUnitAutoTripStarted()
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(Unit) {
+        if (!hasLocationPerm && !hasAutoPromptedLocation) {
+            hasAutoPromptedLocation = true
+            locationPermissionLauncher.launch(requiredGpsPermissions())
+        }
+    }
+
+    fun requestLocationOrRun(action: PendingGpsAction, onGranted: () -> Unit) {
+        val granted = hasLocationPermission(context)
+        val enabled = isDeviceLocationEnabled(context)
+        hasLocationPerm = granted
+        isLocationOn = enabled
+        if (!granted) {
+            pendingGpsAction = action
+            locationPermissionLauncher.launch(requiredGpsPermissions())
+            return
+        }
+        if (!enabled) {
+            scope.launch {
+                val res = snackbarHostState.showSnackbar(
+                    message = "สวิตช์ GPS ของเครื่องปิดอยู่ — แตะเปิดตั้งค่าตำแหน่ง",
+                    actionLabel = "เปิดตั้งค่า",
+                    duration = SnackbarDuration.Long,
+                )
+                if (res == SnackbarResult.ActionPerformed) {
+                    openDeviceLocationSettings(context)
+                }
+            }
+        }
+        onGranted()
+    }
+
+    LaunchedEffect(state.statusBanner) {
+        val msg = state.statusBanner
+        if (!msg.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(msg)
+            viewModel.dismissBanner()
+        }
+    }
+
+    val isCloudConfigured = state.googleSignedIn || state.cloudGasUrl.isNotBlank() || state.cloudSpreadsheetId.isNotBlank()
+    val urgentMaintCount = state.forecasts.count { it.isOverdue || it.isDueSoon }
+    val activeDtcCount = state.dtcLogs.count { !it.isCleared } + (state.liveObdSnapshot?.alerts?.size ?: 0)
+
+    val saveRealGpsParking: () -> Unit = {
+        requestLocationOrRun(PendingGpsAction.SAVE_PARKING, performSaveRealGpsParking)
+    }
+    val startManualTripWithPermission: () -> Unit = {
+        requestLocationOrRun(PendingGpsAction.START_TRIP) {
+            viewModel.startManualDriveTrip()
+        }
+    }
+
     @Composable
     fun renderCurrentTab(modifier: Modifier = Modifier) {
         Box(modifier = modifier.fillMaxSize()) {
@@ -169,9 +298,13 @@ fun CarHubMainScreen(
                 CarHubTab.DASHBOARD -> DashboardScreen(
                     state = state,
                     windowSpec = resolvedSpec,
+                    hasLocationPermission = hasLocationPerm,
+                    isLocationEnabled = isLocationOn,
+                    onRequestLocationPermission = { requestLocationOrRun(PendingGpsAction.MAP_RECENTER) {} },
+                    onOpenLocationSettings = { openDeviceLocationSettings(context) },
                     onNavigate = { currentTab = it },
                     onRolloverYear = viewModel::performYearlyRollover,
-                    onStartDriveTrip = viewModel::startManualDriveTrip,
+                    onStartDriveTrip = startManualTripWithPermission,
                     onStopDriveTrip = { viewModel.stopActiveDriveTrip(saveParking = true) },
                     onQuickWash = {
                         viewModel.addCustomMaintenanceEntry(
@@ -223,7 +356,11 @@ fun CarHubMainScreen(
                 CarHubTab.TRIPS_PARKING -> TripsParkingScreen(
                     state = state,
                     windowSpec = resolvedSpec,
-                    onStartDriveTrip = viewModel::startManualDriveTrip,
+                    hasLocationPermission = hasLocationPerm,
+                    isLocationEnabled = isLocationOn,
+                    onRequestLocationPermission = { requestLocationOrRun(PendingGpsAction.MAP_RECENTER) {} },
+                    onOpenLocationSettings = { openDeviceLocationSettings(context) },
+                    onStartDriveTrip = startManualTripWithPermission,
                     onStopDriveTrip = { viewModel.stopActiveDriveTrip(saveParking = true) },
                     onReconcileTrips = viewModel::reconcilePendingTrips,
                     onSaveParking = viewModel::saveManualParkingSpot,

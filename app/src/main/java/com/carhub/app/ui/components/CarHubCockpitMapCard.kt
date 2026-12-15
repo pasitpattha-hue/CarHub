@@ -2,7 +2,10 @@ package com.carhub.app.ui.components
 
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.location.Location
+import android.location.LocationManager
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.LruCache
@@ -54,6 +57,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
@@ -75,6 +79,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.location.LocationListenerCompat
+import com.google.android.gms.location.LocationCallback
+import com.google.android.gms.location.LocationRequest
+import com.google.android.gms.location.LocationResult
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -116,6 +126,11 @@ fun CarHubCockpitMapCard(
     speedKmh: Double,
     onSwitchToAnalytics: () -> Unit,
     minimalOverlay: Boolean = false,
+    hasLocationPermission: Boolean = true,
+    isLocationEnabled: Boolean = true,
+    onRequestLocationPermission: () -> Unit = {},
+    onOpenLocationSettings: () -> Unit = {},
+    onStandbySpeedChange: ((Double) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -124,6 +139,9 @@ fun CarHubCockpitMapCard(
 
     var carLat by remember { mutableDoubleStateOf(liveLat ?: activeParkingLat ?: 13.7563) }
     var carLng by remember { mutableDoubleStateOf(liveLng ?: activeParkingLng ?: 100.5018) }
+    var hasRealGpsFix by remember {
+        mutableStateOf(liveLat != null && liveLng != null && isValidCoordinate(liveLat, liveLng))
+    }
     var destLat by remember { mutableStateOf<Double?>(null) }
     var destLng by remember { mutableStateOf<Double?>(null) }
     var destLabel by remember { mutableStateOf<String?>(null) }
@@ -135,23 +153,81 @@ fun CarHubCockpitMapCard(
     var mapWebViewRef by remember { mutableStateOf<WebView?>(null) }
 
     LaunchedEffect(liveLat, liveLng) {
-        if (liveLat != null && liveLng != null) {
+        if (liveLat != null && liveLng != null && isValidCoordinate(liveLat, liveLng)) {
             carLat = liveLat
             carLng = liveLng
+            hasRealGpsFix = true
         }
     }
 
-    // Periodically refresh real GPS location if active drive hasn't supplied one yet
-    LaunchedEffect(Unit) {
-        while (true) {
-            if (liveLat == null || liveLng == null) {
-                val loc = resolveCurrentGpsLocation(context)
-                if (loc != null) {
-                    carLat = loc.latitude
-                    carLng = loc.longitude
+    // Immediate fix lookup when permission or location toggle changes
+    LaunchedEffect(hasLocationPermission, isLocationEnabled, liveLat, liveLng) {
+        if (hasLocationPermission && (liveLat == null || liveLng == null)) {
+            val loc = resolveCurrentGpsLocation(context)
+            if (loc != null && isValidCoordinate(loc.latitude, loc.longitude)) {
+                carLat = loc.latitude
+                carLng = loc.longitude
+                hasRealGpsFix = true
+                if (loc.hasSpeed()) {
+                    onStandbySpeedChange?.invoke((loc.speed * 3.6).coerceAtLeast(0.0))
                 }
             }
-            delay(10_000L)
+        }
+    }
+
+    // Lightweight dual-provider standby GPS listener while parked/idle on head unit
+    @SuppressLint("MissingPermission")
+    DisposableEffect(context, hasLocationPermission, isLocationEnabled, liveLat == null || liveLng == null) {
+        val shouldListen = hasLocationPermission && isLocationEnabled && (liveLat == null || liveLng == null)
+        if (!shouldListen) {
+            onDispose { }
+        } else {
+            val lm = runCatching { context.getSystemService(android.content.Context.LOCATION_SERVICE) as? LocationManager }.getOrNull()
+            val fusedClient = runCatching { LocationServices.getFusedLocationProviderClient(context) }.getOrNull()
+
+            fun acceptStandbyFix(loc: Location) {
+                if (!isValidCoordinate(loc.latitude, loc.longitude)) return
+                carLat = loc.latitude
+                carLng = loc.longitude
+                hasRealGpsFix = true
+                if (loc.hasSpeed()) {
+                    onStandbySpeedChange?.invoke((loc.speed * 3.6).coerceAtLeast(0.0))
+                }
+            }
+
+            val nativeListener = object : LocationListenerCompat {
+                override fun onLocationChanged(location: Location) {
+                    acceptStandbyFix(location)
+                }
+            }
+            val gmsCallback = object : LocationCallback() {
+                override fun onLocationResult(result: LocationResult) {
+                    result.lastLocation?.let(::acceptStandbyFix)
+                }
+            }
+
+            runCatching {
+                lm?.requestLocationUpdates(LocationManager.GPS_PROVIDER, 3000L, 5f, nativeListener, Looper.getMainLooper())
+            }
+            val secondaryProvider = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                LocationManager.FUSED_PROVIDER
+            } else {
+                LocationManager.NETWORK_PROVIDER
+            }
+            runCatching {
+                lm?.requestLocationUpdates(secondaryProvider, 5000L, 10f, nativeListener, Looper.getMainLooper())
+            }
+            val gmsRequest = LocationRequest.Builder(Priority.PRIORITY_BALANCED_POWER_ACCURACY, 5000L)
+                .setMinUpdateDistanceMeters(5f)
+                .build()
+            runCatching {
+                fusedClient?.requestLocationUpdates(gmsRequest, gmsCallback, Looper.getMainLooper())
+            }
+
+            onDispose {
+                runCatching { lm?.removeUpdates(nativeListener) }
+                runCatching { fusedClient?.removeLocationUpdates(gmsCallback) }
+            }
         }
     }
 
@@ -199,6 +275,35 @@ fun CarHubCockpitMapCard(
             runCatching {
                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:$targetLat,$targetLng?q=$targetLat,$targetLng")))
             }
+        }
+    }
+
+    fun handleRecenterClick() {
+        if (!hasLocationPermission) {
+            onRequestLocationPermission()
+            return
+        }
+        if (!isLocationEnabled) {
+            onOpenLocationSettings()
+            return
+        }
+        followCar = true
+        scope.launch {
+            val fresh = resolveCurrentGpsLocation(context)
+            if (fresh != null && isValidCoordinate(fresh.latitude, fresh.longitude)) {
+                carLat = fresh.latitude
+                carLng = fresh.longitude
+                hasRealGpsFix = true
+                if (fresh.hasSpeed()) {
+                    onStandbySpeedChange?.invoke((fresh.speed * 3.6).coerceAtLeast(0.0))
+                }
+            }
+            val targetLat = fresh?.latitude ?: carLat
+            val targetLng = fresh?.longitude ?: carLng
+            mapWebViewRef?.evaluateJavascript(
+                String.format(Locale.US, "window.focusCockpitPoint && window.focusCockpitPoint(%.6f, %.6f);", targetLat, targetLng),
+                null,
+            )
         }
     }
 
@@ -343,10 +448,20 @@ fun CarHubCockpitMapCard(
                         }
                     }
                 }
+
+                if (!hasLocationPermission || !isLocationEnabled || !hasRealGpsFix) {
+                    CockpitGpsStatusBannerPill(
+                        hasLocationPermission = hasLocationPermission,
+                        isLocationEnabled = isLocationEnabled,
+                        isDarkMap = isDarkMap,
+                        onRequestLocationPermission = onRequestLocationPermission,
+                        onOpenLocationSettings = onOpenLocationSettings,
+                    )
+                }
             }
 
             if (minimalOverlay) {
-                // Ultra-clean 4-Row Cockpit Map Overlay: Top-Left Speed Pill + Bottom-Right Recenter ONLY
+                // Ultra-clean 4-Row Cockpit Map Overlay: Top-Left Speed Pill + Top-Right GPS warning (if needed) + Bottom-Right Recenter
                 Surface(
                     color = if (isDarkMap) Color(0xCC0F172A) else Color(0xE6FFFFFF),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
@@ -362,14 +477,20 @@ fun CarHubCockpitMapCard(
                     )
                 }
 
-                FilledTonalIconButton(
-                    onClick = {
-                        followCar = true
-                        mapWebViewRef?.evaluateJavascript(
-                            String.format(Locale.US, "window.focusCockpitPoint && window.focusCockpitPoint(%.6f, %.6f);", carLat, carLng),
-                            null,
+                if (!hasLocationPermission || !isLocationEnabled || !hasRealGpsFix) {
+                    Box(modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)) {
+                        CockpitGpsStatusBannerPill(
+                            hasLocationPermission = hasLocationPermission,
+                            isLocationEnabled = isLocationEnabled,
+                            isDarkMap = isDarkMap,
+                            onRequestLocationPermission = onRequestLocationPermission,
+                            onOpenLocationSettings = onOpenLocationSettings,
                         )
-                    },
+                    }
+                }
+
+                FilledTonalIconButton(
+                    onClick = ::handleRecenterClick,
                     modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp).size(36.dp),
                 ) {
                     Icon(Icons.Default.CenterFocusStrong, contentDescription = "กลับตำแหน่งรถ", modifier = Modifier.size(18.dp))
@@ -452,13 +573,7 @@ fun CarHubCockpitMapCard(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     FilledTonalIconButton(
-                        onClick = {
-                            followCar = true
-                            mapWebViewRef?.evaluateJavascript(
-                                String.format(Locale.US, "window.focusCockpitPoint && window.focusCockpitPoint(%.6f, %.6f);", carLat, carLng),
-                                null,
-                            )
-                        },
+                        onClick = ::handleRecenterClick,
                         modifier = Modifier.size(btnSize),
                     ) {
                         Icon(Icons.Default.CenterFocusStrong, contentDescription = "กลับตำแหน่งรถ", modifier = Modifier.size(iconSize))
@@ -486,6 +601,56 @@ fun CarHubCockpitMapCard(
             }
             }
         }
+    }
+}
+
+@Composable
+private fun CockpitGpsStatusBannerPill(
+    hasLocationPermission: Boolean,
+    isLocationEnabled: Boolean,
+    isDarkMap: Boolean,
+    onRequestLocationPermission: () -> Unit,
+    onOpenLocationSettings: () -> Unit,
+) {
+    val label = when {
+        !hasLocationPermission -> "⚠ แตะขอสิทธิ์ GPS"
+        !isLocationEnabled -> "⚠ เปิด GPS เครื่อง"
+        else -> "กำลังหาสัญญาณ GPS..."
+    }
+    val bgColor = when {
+        !hasLocationPermission -> Color(0xDC991B1B)
+        !isLocationEnabled -> Color(0xDC92400E)
+        isDarkMap -> Color(0xCC0F172A)
+        else -> Color(0xE6FFFFFF)
+    }
+    val textColor = if (!hasLocationPermission || !isLocationEnabled || isDarkMap) {
+        Color.White
+    } else {
+        Color(0xFF0F172A)
+    }
+
+    Surface(
+        color = bgColor,
+        border = BorderStroke(
+            1.dp,
+            if (!hasLocationPermission || !isLocationEnabled) Color.White.copy(alpha = 0.45f)
+            else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+        ),
+        shape = RoundedCornerShape(999.dp),
+        modifier = Modifier.clickable(enabled = !hasLocationPermission || !isLocationEnabled) {
+            if (!hasLocationPermission) onRequestLocationPermission()
+            else if (!isLocationEnabled) onOpenLocationSettings()
+        },
+    ) {
+        Text(
+            text = label,
+            color = textColor,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+        )
     }
 }
 

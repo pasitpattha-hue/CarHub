@@ -62,6 +62,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -101,6 +102,10 @@ import java.time.LocalDate
 fun DashboardScreen(
     state: CarHubUiState,
     windowSpec: CarHubWindowSpec,
+    hasLocationPermission: Boolean = true,
+    isLocationEnabled: Boolean = true,
+    onRequestLocationPermission: () -> Unit = {},
+    onOpenLocationSettings: () -> Unit = {},
     onNavigate: (CarHubTab) -> Unit,
     onRolloverYear: (Int) -> Unit,
     onStartDriveTrip: () -> Unit,
@@ -125,6 +130,7 @@ fun DashboardScreen(
     var showQuickTollDialog by remember { mutableStateOf(false) }
     var showAnalyticsOnRight by remember { mutableStateOf(false) }
     var elapsedSec by remember { mutableLongStateOf(0L) }
+    var standbyGpsSpeedKmh by remember { mutableDoubleStateOf(0.0) }
 
     LaunchedEffect(state.activeDrive.isRecording, state.activeDrive.startedAtEpochMs) {
         if (!state.activeDrive.isRecording || state.activeDrive.startedAtEpochMs <= 0L) {
@@ -175,7 +181,7 @@ fun DashboardScreen(
     val liveSpeedForMap = if (state.activeDrive.isRecording) {
         state.activeDrive.liveSpeedKmh
     } else {
-        state.liveObdSnapshot?.speedKmh ?: state.obdTelemetry.firstOrNull()?.speedKmh ?: 0.0
+        state.liveObdSnapshot?.speedKmh ?: standbyGpsSpeedKmh
     }
 
     if (windowSpec.isTwoPane) {
@@ -193,6 +199,7 @@ fun DashboardScreen(
                 TopLeftTelemetryPanelCard(
                     state = state,
                     elapsedSeconds = elapsedSec,
+                    standbySpeedKmh = standbyGpsSpeedKmh,
                     urgentForecasts = urgentForecasts,
                     hasOverdue = hasOverdue,
                     onNavigateSettings = { onNavigate(CarHubTab.SETTINGS) },
@@ -222,6 +229,11 @@ fun DashboardScreen(
                         activeSpotLng = activeSpotForMap?.lng,
                         activeSpotLabel = activeSpotForMap?.floorZonePillar,
                         liveSpeedKmh = liveSpeedForMap,
+                        hasLocationPermission = hasLocationPermission,
+                        isLocationEnabled = isLocationEnabled,
+                        onRequestLocationPermission = onRequestLocationPermission,
+                        onOpenLocationSettings = onOpenLocationSettings,
+                        onStandbySpeedChange = { standbyGpsSpeedKmh = it },
                         showAnalyticsToggle = true,
                         onToggleAnalytics = { showAnalyticsOnRight = true },
                         onToggleGpsTrip = {
@@ -303,6 +315,11 @@ fun DashboardScreen(
             activeSpotLng = activeSpotForMap?.lng,
             activeSpotLabel = activeSpotForMap?.floorZonePillar,
             liveSpeedKmh = liveSpeedForMap,
+            hasLocationPermission = hasLocationPermission,
+            isLocationEnabled = isLocationEnabled,
+            onRequestLocationPermission = onRequestLocationPermission,
+            onOpenLocationSettings = onOpenLocationSettings,
+            onStandbySpeedChange = { standbyGpsSpeedKmh = it },
             showAnalyticsToggle = false,
             onToggleAnalytics = {},
             onToggleGpsTrip = {
@@ -767,6 +784,7 @@ fun DashboardScreen(
 private fun TopLeftTelemetryPanelCard(
     state: CarHubUiState,
     elapsedSeconds: Long,
+    standbySpeedKmh: Double,
     urgentForecasts: List<com.carhub.app.domain.ScheduleForecast>,
     hasOverdue: Boolean,
     onNavigateSettings: () -> Unit,
@@ -791,7 +809,7 @@ private fun TopLeftTelemetryPanelCard(
     val displaySpeed = if (drive.isRecording) {
         drive.liveSpeedKmh.toInt()
     } else {
-        (snap?.speedKmh ?: latestObd?.speedKmh ?: 0.0).toInt()
+        (snap?.speedKmh ?: standbySpeedKmh).toInt()
     }
     val psiSchedule = state.schedules.firstOrNull { it.itemKey == "tire_pressure" }
     val psiText = if (psiSchedule?.frontPsiTarget != null) {
@@ -1081,7 +1099,7 @@ private fun InCarInstrumentClusterCard(
     val displaySpeed = if (drive.isRecording) {
         drive.liveSpeedKmh.toInt()
     } else {
-        (snap?.speedKmh ?: latestObd?.speedKmh ?: 0.0).toInt()
+        (snap?.speedKmh ?: 0.0).toInt()
     }
     val psiSchedule = state.schedules.firstOrNull { it.itemKey == "tire_pressure" }
     val psiText = if (psiSchedule?.frontPsiTarget != null) {
@@ -1827,6 +1845,11 @@ private fun MinimalFourRowCarCockpit(
     activeSpotLng: Double?,
     activeSpotLabel: String?,
     liveSpeedKmh: Double,
+    hasLocationPermission: Boolean,
+    isLocationEnabled: Boolean,
+    onRequestLocationPermission: () -> Unit,
+    onOpenLocationSettings: () -> Unit,
+    onStandbySpeedChange: (Double) -> Unit,
     showAnalyticsToggle: Boolean,
     onToggleAnalytics: () -> Unit,
     onToggleGpsTrip: () -> Unit,
@@ -1972,6 +1995,11 @@ private fun MinimalFourRowCarCockpit(
                 speedKmh = liveSpeedKmh,
                 onSwitchToAnalytics = onToggleAnalytics,
                 minimalOverlay = true,
+                hasLocationPermission = hasLocationPermission,
+                isLocationEnabled = isLocationEnabled,
+                onRequestLocationPermission = onRequestLocationPermission,
+                onOpenLocationSettings = onOpenLocationSettings,
+                onStandbySpeedChange = onStandbySpeedChange,
                 modifier = Modifier.fillMaxSize(),
             )
 

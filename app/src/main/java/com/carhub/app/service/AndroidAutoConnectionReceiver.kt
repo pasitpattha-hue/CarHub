@@ -36,8 +36,12 @@ object DriveTriggerLauncher {
         context: Context,
         vehicleId: String?,
         triggerSource: TriggerSource,
-    ) {
+    ): Boolean {
         val appContext = context.applicationContext
+        if (!CarTripForegroundService.canStartForegroundTripService(appContext)) {
+            postPermissionRequiredNotification(appContext, triggerSource)
+            return false
+        }
         val serviceIntent = Intent(appContext, CarTripForegroundService::class.java).apply {
             action = CarTripForegroundService.ACTION_START_TRIP
             if (!vehicleId.isNullOrBlank()) {
@@ -45,10 +49,12 @@ object DriveTriggerLauncher {
             }
             putExtra(CarTripForegroundService.EXTRA_TRIGGER_SOURCE, triggerSource.name)
         }
-        runCatching {
+        return runCatching {
             ContextCompat.startForegroundService(appContext, serviceIntent)
-        }.onFailure {
+            true
+        }.getOrElse {
             postTapToStartNotification(appContext, triggerSource)
+            false
         }
     }
 
@@ -103,6 +109,42 @@ object DriveTriggerLauncher {
             .setSmallIcon(android.R.drawable.ic_menu_compass)
             .setContentTitle("เชื่อมต่อ $sourceLabel แล้ว")
             .setContentText("แตะเพื่อเปิด CarHub และเริ่มบันทึกทริป")
+            .setContentIntent(pi)
+            .setAutoCancel(true)
+            .build()
+        manager.notify(FALLBACK_NOTIFICATION_ID, notification)
+    }
+
+    private fun postPermissionRequiredNotification(context: Context, triggerSource: TriggerSource) {
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (manager.getNotificationChannel(FALLBACK_CHANNEL_ID) == null) {
+            manager.createNotificationChannel(
+                NotificationChannel(
+                    FALLBACK_CHANNEL_ID,
+                    "Android Auto Drive Prompt",
+                    NotificationManager.IMPORTANCE_HIGH,
+                )
+            )
+        }
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(ParkingAutoSaver.EXTRA_NAV_TAB, "TRIPS_PARKING")
+        }
+        val pi = PendingIntent.getActivity(
+            context,
+            206,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val sourceLabel = when (triggerSource) {
+            TriggerSource.ANDROID_AUTO -> "Android Auto"
+            TriggerSource.HEAD_UNIT -> "จอรถ Android"
+            else -> triggerSource.name
+        }
+        val notification = NotificationCompat.Builder(context, FALLBACK_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_dialog_alert)
+            .setContentTitle("ต้องอนุญาตสิทธิ์ GPS ก่อนจับทริป ($sourceLabel)")
+            .setContentText("แตะเพื่อเปิด CarHub แล้วกดอนุญาตสิทธิ์ตำแหน่ง")
             .setContentIntent(pi)
             .setAutoCancel(true)
             .build()

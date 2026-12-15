@@ -71,6 +71,10 @@ private val TIMER_PRESETS_MIN = listOf(30, 60, 120, 180, 240)
 fun TripsParkingScreen(
     state: CarHubUiState,
     windowSpec: CarHubWindowSpec,
+    hasLocationPermission: Boolean = true,
+    isLocationEnabled: Boolean = true,
+    onRequestLocationPermission: () -> Unit = {},
+    onOpenLocationSettings: () -> Unit = {},
     onStartDriveTrip: () -> Unit,
     onStopDriveTrip: () -> Unit,
     onReconcileTrips: (Double) -> Unit,
@@ -186,6 +190,16 @@ fun TripsParkingScreen(
                     )
                     FilledTonalButton(
                         onClick = {
+                            if (!hasLocationPermission) {
+                                gpsStatusNote = "กรุณาอนุญาตสิทธิ์ GPS เพื่อดึงพิกัดปัจจุบัน"
+                                onRequestLocationPermission()
+                                return@FilledTonalButton
+                            }
+                            if (!isLocationEnabled) {
+                                gpsStatusNote = "กรุณาเปิดสวิตช์ GPS ของเครื่อง"
+                                onOpenLocationSettings()
+                                return@FilledTonalButton
+                            }
                             isFetchingGps = true
                             gpsStatusNote = "กำลังค้นหาพิกัด GPS จริง..."
                             scope.launch {
