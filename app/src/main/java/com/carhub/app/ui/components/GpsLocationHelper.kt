@@ -12,7 +12,7 @@ import android.os.Build
 import android.provider.Settings
 import androidx.core.content.ContextCompat
 import androidx.core.location.LocationManagerCompat
-import androidx.core.os.CancellationSignal
+import android.os.CancellationSignal
 import com.carhub.app.service.LiveDriveBus
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority

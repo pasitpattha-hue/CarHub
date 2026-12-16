@@ -3,9 +3,12 @@ import { createDummyDataset } from '../data/dummySeed';
 import {
   buildTwelveTabPayload,
   CARHUB_APPS_SCRIPT_TEMPLATE,
+  mergeDriveAppConfig,
   mergeRemoteSheetsIntoYearData,
   parseCsvToRows,
 } from './carhubCloudSync';
+import { CARHUB_GOOGLE_CLIENT_ID_KEY } from './googleDriveAuth';
+import { getCarHubGeminiApiKey, setCarHubGeminiApiKey } from './carhubGeminiService';
 
 describe('carhubCloudSync 12-tab bidirectional engine', () => {
   it('round-trips all 12 tabs including mobile GPS Ratio (calibrationFactor) and trips', () => {
@@ -271,5 +274,45 @@ describe('carhubCloudSync 12-tab bidirectional engine', () => {
     expect(activeParks).toHaveLength(1);
     expect(activeParks[0].floorZonePillar).toBe('2F B4');
     expect(activeParks[0].localPhotoPath).toBe('pillar.jpg');
+  });
+
+  it('mergeDriveAppConfig preserves remote Gemini/Google/GitHub keys and uses canonical storage keys', () => {
+    const merged = mergeDriveAppConfig(
+      {
+        schemaVersion: 1,
+        spreadsheetId: 'sheet_desktop',
+        gasUrl: '',
+        activeYear: 2026,
+        autoCloudSync: true,
+        updatedAt: '2026-12-17T01:00:00Z',
+        updatedBy: 'desktop',
+        googleClientId: 'client-new.apps.googleusercontent.com',
+      },
+      {
+        schemaVersion: 1,
+        spreadsheetId: 'sheet_old',
+        gasUrl: 'https://script.google.com/macros/s/old/exec',
+        activeYear: 2026,
+        autoCloudSync: true,
+        updatedAt: '2026-12-16T01:00:00Z',
+        updatedBy: 'desktop',
+        geminiApiKey: 'AIzaExistingKey',
+        googleClientId: 'client-old.apps.googleusercontent.com',
+        githubReadToken: 'ghp_existing',
+      },
+    );
+
+    expect(merged.spreadsheetId).toBe('sheet_desktop');
+    expect(merged.gasUrl).toBe('https://script.google.com/macros/s/old/exec');
+    expect(merged.googleClientId).toBe('client-new.apps.googleusercontent.com');
+    expect(merged.geminiApiKey).toBe('AIzaExistingKey');
+    expect(merged.githubReadToken).toBe('ghp_existing');
+    expect(CARHUB_GOOGLE_CLIENT_ID_KEY).toBe('carhub_google_client_id_v1');
+
+    if (typeof localStorage !== 'undefined') {
+      setCarHubGeminiApiKey('AIzaRoundTripKey');
+      expect(getCarHubGeminiApiKey()).toBe('AIzaRoundTripKey');
+      setCarHubGeminiApiKey('');
+    }
   });
 });

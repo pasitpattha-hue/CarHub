@@ -47,7 +47,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Monitor
-import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.SystemUpdate
@@ -557,7 +557,7 @@ fun SettingsScreen(
                         },
                         modifier = Modifier.heightIn(min = windowSpec.minTouchHeightDp.dp),
                     ) {
-                        Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
                         Text("GitHub")
                     }
@@ -915,7 +915,7 @@ fun SettingsScreen(
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(if (hasBoundBt) "เปลี่ยน Bluetooth รถ" else "เลือก Bluetooth รถ")
                             }
-                            if (hasBoundBt && activeVeh != null) {
+                            if (hasBoundBt) {
                                 OutlinedButton(
                                     onClick = { onUpdateVehicleCarBluetooth(activeVeh.id, "", "") },
                                     modifier = Modifier.heightIn(min = 46.dp),
@@ -1193,7 +1193,7 @@ fun SettingsScreen(
                             },
                             modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                         ) {
-                            Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("เปิด Google Sheet", maxLines = 1)
                         }

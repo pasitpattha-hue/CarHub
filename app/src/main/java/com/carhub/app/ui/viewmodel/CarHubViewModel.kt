@@ -1246,7 +1246,7 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
             val usePhysical = vehicle != null &&
                 vehicle.obdConnectionType != ObdConnectionType.MOCK &&
                 vehicle.obdAddress.isNotBlank()
-            val ok = if (usePhysical && vehicle != null) {
+            val ok = if (usePhysical) {
                 val transport = ObdProtocolEngine.createTransport(
                     context = getApplication(),
                     profile = ObdConnectionProfile(

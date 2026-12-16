@@ -18,6 +18,9 @@ data class CarHubDriveAppConfig(
     val autoCloudSync: Boolean = true,
     val updatedAt: String = "",
     val updatedBy: String = "android",
+    val geminiApiKey: String = "",
+    val googleClientId: String = "",
+    val githubReadToken: String = "",
 )
 
 class GoogleAuthExpiredException(message: String) : IllegalStateException(message)
@@ -65,6 +68,9 @@ object CarHubGoogleDriveClient {
             put("autoCloudSync", config.autoCloudSync)
             put("updatedAt", config.updatedAt)
             put("updatedBy", config.updatedBy)
+            if (config.geminiApiKey.isNotBlank()) put("geminiApiKey", config.geminiApiKey)
+            if (config.googleClientId.isNotBlank()) put("googleClientId", config.googleClientId)
+            if (config.githubReadToken.isNotBlank()) put("githubReadToken", config.githubReadToken)
         }.toString(2)
 
     internal fun parseDriveConfigJson(rawJson: String): CarHubDriveAppConfig? {
@@ -80,9 +86,23 @@ object CarHubGoogleDriveClient {
                 autoCloudSync = obj.optBoolean("autoCloudSync", true),
                 updatedAt = obj.optString("updatedAt", "").trim(),
                 updatedBy = obj.optString("updatedBy", "").trim(),
+                geminiApiKey = obj.optString("geminiApiKey", "").trim(),
+                googleClientId = obj.optString("googleClientId", "").trim(),
+                githubReadToken = obj.optString("githubReadToken", "").trim(),
             )
         }.getOrNull()
     }
+
+    internal fun mergePreservingRemoteFields(
+        existing: CarHubDriveAppConfig?,
+        incoming: CarHubDriveAppConfig,
+    ): CarHubDriveAppConfig = incoming.copy(
+        spreadsheetId = incoming.spreadsheetId.ifBlank { existing?.spreadsheetId.orEmpty() },
+        gasUrl = incoming.gasUrl.ifBlank { existing?.gasUrl.orEmpty() },
+        geminiApiKey = incoming.geminiApiKey.ifBlank { existing?.geminiApiKey.orEmpty() },
+        googleClientId = incoming.googleClientId.ifBlank { existing?.googleClientId.orEmpty() },
+        githubReadToken = incoming.githubReadToken.ifBlank { existing?.githubReadToken.orEmpty() },
+    )
 
     internal fun buildWorkbookSearchQuery(year: Int): String =
         "name = '${year}_CarHub' and mimeType = 'application/vnd.google-apps.spreadsheet' and trashed = false"
@@ -154,8 +174,10 @@ object CarHubGoogleDriveClient {
     }
 
     suspend fun saveAppDataConfig(accessToken: String, config: CarHubDriveAppConfig): Boolean {
-        val existingId = runCatching { readAppDataConfig(accessToken)?.first }.getOrNull().orEmpty()
-        val payloadJson = serializeDriveConfigJson(config)
+        val existingEntry = runCatching { readAppDataConfig(accessToken) }.getOrNull()
+        val existingId = existingEntry?.first.orEmpty()
+        val mergedConfig = mergePreservingRemoteFields(existingEntry?.second, config)
+        val payloadJson = serializeDriveConfigJson(mergedConfig)
         return if (existingId.isNotBlank()) {
             val url = "https://www.googleapis.com/upload/drive/v3/files/${URLEncoder.encode(existingId, "UTF-8")}?uploadType=media&fields=id"
             val req = Request.Builder()

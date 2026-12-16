@@ -17,8 +17,10 @@ import type {
 } from '../types/carhub';
 import { CARHUB_SHEET_TABS, DEFAULT_GAS_URL, DEFAULT_SPREADSHEET_ID } from '../utils/constants';
 import { extractSpreadsheetId, roundMoney } from '../utils/formatters';
-import { clearStoredGoogleAuth } from './googleDriveAuth';
+import { CARHUB_GOOGLE_CLIENT_ID_KEY, clearStoredGoogleAuth } from './googleDriveAuth';
+import { getCarHubGeminiApiKey, setCarHubGeminiApiKey } from './carhubGeminiService';
 import {
+  type CarHubDriveAppConfig,
   createCarHubWorkbookInDrive,
   findCarHubWorkbookInDrive,
   GoogleAuthExpiredError,
@@ -27,6 +29,26 @@ import {
   readDriveAppConfig,
   saveDriveAppConfig,
 } from './googleSheetsDirectSync';
+
+export function mergeDriveAppConfig(
+  incoming: CarHubDriveAppConfig,
+  existing?: CarHubDriveAppConfig | null,
+): CarHubDriveAppConfig {
+  return {
+    ...incoming,
+    spreadsheetId: incoming.spreadsheetId || existing?.spreadsheetId || '',
+    gasUrl: incoming.gasUrl || existing?.gasUrl || '',
+    ...(incoming.googleClientId || existing?.googleClientId
+      ? { googleClientId: incoming.googleClientId || existing?.googleClientId }
+      : {}),
+    ...(incoming.geminiApiKey || existing?.geminiApiKey
+      ? { geminiApiKey: incoming.geminiApiKey || existing?.geminiApiKey }
+      : {}),
+    ...(incoming.githubReadToken || existing?.githubReadToken
+      ? { githubReadToken: incoming.githubReadToken || existing?.githubReadToken }
+      : {}),
+  };
+}
 
 export const CARHUB_APPS_SCRIPT_TEMPLATE = `// === CarHub Unified 12-Tab Sync Hub (Mobile Android + Desktop PC + Money Expense Bridge) ===
 // วิธีติดตั้ง (ครั้งเดียว ใช้ได้ทั้งมือถือและคอม):
@@ -1140,33 +1162,36 @@ export async function syncCarHubCloud(params: {
   if (accessToken && accessToken.trim()) {
     const cleanToken = accessToken.trim();
     try {
-      if (!resolvedSheetId || !validGas) {
-        try {
-          const appCfg = await readDriveAppConfig(cleanToken);
-          if (appCfg?.config) {
-            if (!resolvedSheetId && isValidSpreadsheetId(appCfg.config.spreadsheetId)) {
-              resolvedSheetId = extractSpreadsheetId(appCfg.config.spreadsheetId);
-            }
-            if (!validGas && isValidGasUrl(appCfg.config.gasUrl)) {
-              validGas = appCfg.config.gasUrl.trim();
-              discoveredGasUrl = validGas;
-            }
-            try {
-              if (typeof localStorage !== 'undefined') {
-                if (appCfg.config.googleClientId && !localStorage.getItem('carhub_google_client_id')) {
-                  localStorage.setItem('carhub_google_client_id', appCfg.config.googleClientId);
-                }
-                if (appCfg.config.githubReadToken && !localStorage.getItem('carhub_github_token')) {
-                  localStorage.setItem('carhub_github_token', appCfg.config.githubReadToken);
-                }
-              }
-            } catch {
-              // Ignore storage access errors
-            }
+      let existingAppCfg: CarHubDriveAppConfig | null = null;
+      try {
+        const appCfg = await readDriveAppConfig(cleanToken);
+        if (appCfg?.config) {
+          existingAppCfg = appCfg.config;
+          if (!resolvedSheetId && isValidSpreadsheetId(appCfg.config.spreadsheetId)) {
+            resolvedSheetId = extractSpreadsheetId(appCfg.config.spreadsheetId);
           }
-        } catch (err) {
-          if (err instanceof GoogleAuthExpiredError) throw err;
+          if (!validGas && isValidGasUrl(appCfg.config.gasUrl)) {
+            validGas = appCfg.config.gasUrl.trim();
+            discoveredGasUrl = validGas;
+          }
+          try {
+            if (typeof localStorage !== 'undefined') {
+              if (appCfg.config.googleClientId && !localStorage.getItem(CARHUB_GOOGLE_CLIENT_ID_KEY)) {
+                localStorage.setItem(CARHUB_GOOGLE_CLIENT_ID_KEY, appCfg.config.googleClientId);
+              }
+              if (appCfg.config.geminiApiKey && !getCarHubGeminiApiKey()) {
+                setCarHubGeminiApiKey(appCfg.config.geminiApiKey);
+              }
+              if (appCfg.config.githubReadToken && !localStorage.getItem('carhub_github_token')) {
+                localStorage.setItem('carhub_github_token', appCfg.config.githubReadToken);
+              }
+            }
+          } catch {
+            // Ignore storage access errors
+          }
         }
+      } catch (err) {
+        if (err instanceof GoogleAuthExpiredError) throw err;
       }
 
       if (!resolvedSheetId) {
@@ -1217,20 +1242,28 @@ export async function syncCarHubCloud(params: {
               return '';
             }
           };
-          const googleClientId = lsGet('carhub_google_client_id');
+          const googleClientId = lsGet(CARHUB_GOOGLE_CLIENT_ID_KEY);
+          const geminiApiKey = getCarHubGeminiApiKey().trim();
           const githubReadToken = lsGet('carhub_github_token');
 
-          await saveDriveAppConfig(cleanToken, {
-            schemaVersion: 1,
-            spreadsheetId: resolvedSheetId,
-            gasUrl: validGas,
-            activeYear: workingYearData.year,
-            autoCloudSync: true,
-            updatedAt: new Date().toISOString(),
-            updatedBy: 'desktop',
-            ...(googleClientId ? { googleClientId } : {}),
-            ...(githubReadToken ? { githubReadToken } : {}),
-          });
+          await saveDriveAppConfig(
+            cleanToken,
+            mergeDriveAppConfig(
+              {
+                schemaVersion: 1,
+                spreadsheetId: resolvedSheetId,
+                gasUrl: validGas,
+                activeYear: workingYearData.year,
+                autoCloudSync: true,
+                updatedAt: new Date().toISOString(),
+                updatedBy: 'desktop',
+                ...(googleClientId ? { googleClientId } : {}),
+                ...(geminiApiKey ? { geminiApiKey } : {}),
+                ...(githubReadToken ? { githubReadToken } : {}),
+              },
+              existingAppCfg,
+            ),
+          );
         } catch (err) {
           if (err instanceof GoogleAuthExpiredError) throw err;
         }

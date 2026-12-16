@@ -8,6 +8,7 @@ import com.carhub.app.data.remote.CarHubGoogleDriveClient
 import com.carhub.app.service.CarHubAutomationPrefs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -91,5 +92,44 @@ class CarHubGoogleDriveClientTest {
         assertEquals("", CarHubAutomationPrefs.getGoogleAccountName(context))
         assertEquals("", CarHubAutomationPrefs.getGoogleAccessToken(context))
         assertEquals(0L, CarHubAutomationPrefs.getGoogleTokenExpiresAt(context))
+    }
+
+    @Test
+    fun `Drive app config round-trips Desktop keys and preserves remote fields on Android merge`() {
+        val existing = CarHubDriveAppConfig(
+            schemaVersion = 1,
+            spreadsheetId = "sheet_old",
+            gasUrl = "https://script.google.com/macros/s/old/exec",
+            activeYear = 2026,
+            autoCloudSync = true,
+            updatedAt = "2026-12-16T08:00:00Z",
+            updatedBy = "desktop",
+            geminiApiKey = "AIzaTestKey123",
+            googleClientId = "123456-abc.apps.googleusercontent.com",
+            githubReadToken = "github_pat_test",
+        )
+        val json = CarHubGoogleDriveClient.serializeDriveConfigJson(existing)
+        val parsed = CarHubGoogleDriveClient.parseDriveConfigJson(json)
+        assertNotNull(parsed)
+        assertEquals("AIzaTestKey123", parsed?.geminiApiKey)
+        assertEquals("123456-abc.apps.googleusercontent.com", parsed?.googleClientId)
+        assertEquals("github_pat_test", parsed?.githubReadToken)
+
+        val androidIncoming = CarHubDriveAppConfig(
+            schemaVersion = 1,
+            spreadsheetId = "sheet_new",
+            gasUrl = "",
+            activeYear = 2026,
+            autoCloudSync = true,
+            updatedAt = "2026-12-17T01:00:00Z",
+            updatedBy = "android",
+        )
+        val merged = CarHubGoogleDriveClient.mergePreservingRemoteFields(parsed, androidIncoming)
+        assertEquals("sheet_new", merged.spreadsheetId)
+        assertEquals("https://script.google.com/macros/s/old/exec", merged.gasUrl)
+        assertEquals("AIzaTestKey123", merged.geminiApiKey)
+        assertEquals("123456-abc.apps.googleusercontent.com", merged.googleClientId)
+        assertEquals("github_pat_test", merged.githubReadToken)
+        assertEquals("android", merged.updatedBy)
     }
 }

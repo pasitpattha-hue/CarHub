@@ -29,13 +29,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeDown
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
-import androidx.compose.material.icons.filled.VolumeDown
-import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledIconButton
@@ -337,7 +337,7 @@ fun CarHubNowPlayingCard(
                                 shape = CircleShape,
                                 modifier = Modifier.size(36.dp),
                             ) {
-                                Icon(Icons.Default.VolumeDown, contentDescription = "ลดเสียง", modifier = Modifier.size(18.dp))
+                                Icon(Icons.AutoMirrored.Filled.VolumeDown, contentDescription = "ลดเสียง", modifier = Modifier.size(18.dp))
                             }
                             Text(
                                 text = "$volPct%",
@@ -353,7 +353,7 @@ fun CarHubNowPlayingCard(
                                 shape = CircleShape,
                                 modifier = Modifier.size(36.dp),
                             ) {
-                                Icon(Icons.Default.VolumeUp, contentDescription = "เพิ่มเสียง", modifier = Modifier.size(18.dp))
+                                Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = "เพิ่มเสียง", modifier = Modifier.size(18.dp))
                             }
                         }
                     }
@@ -524,7 +524,7 @@ fun CarHubNowPlayingCard(
                                 shape = CircleShape,
                                 modifier = Modifier.size(44.dp),
                             ) {
-                                Icon(Icons.Default.VolumeDown, contentDescription = "ลดเสียง", modifier = Modifier.size(20.dp))
+                                Icon(Icons.AutoMirrored.Filled.VolumeDown, contentDescription = "ลดเสียง", modifier = Modifier.size(20.dp))
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
@@ -545,7 +545,7 @@ fun CarHubNowPlayingCard(
                                 shape = CircleShape,
                                 modifier = Modifier.size(44.dp),
                             ) {
-                                Icon(Icons.Default.VolumeUp, contentDescription = "เพิ่มเสียง", modifier = Modifier.size(20.dp))
+                                Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = "เพิ่มเสียง", modifier = Modifier.size(20.dp))
                             }
                         }
                     }
