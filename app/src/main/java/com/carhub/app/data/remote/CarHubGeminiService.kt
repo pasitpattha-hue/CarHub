@@ -70,9 +70,6 @@ object CarHubGeminiService {
     }
 
     fun getConfiguredApiKey(context: Context): String {
-        if (Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) {
-            return ""
-        }
         val prefsKey = context
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getString(KEY_RUNTIME_API_KEY, "")
@@ -80,6 +77,9 @@ object CarHubGeminiService {
             .trim()
         if (prefsKey.isNotBlank() && prefsKey != "MY_GEMINI_API_KEY") {
             return prefsKey
+        }
+        if (Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) {
+            return ""
         }
         val buildKey = BuildConfig.GEMINI_API_KEY.trim()
         return if (buildKey.isNotBlank() && buildKey != "MY_GEMINI_API_KEY") {

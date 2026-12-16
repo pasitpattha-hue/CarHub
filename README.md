@@ -1,4 +1,4 @@
-# CarHub — Vehicle Telemetry, TCO & Maintenance Suite (v1.3.6)
+# CarHub — Vehicle Telemetry, TCO & Maintenance Suite (v1.3.7)
 
 **CarHub** is a dual-platform vehicle telemetry, fuel & EV efficiency, OBD-II diagnostics, trip/ODO reconciliation, maintenance forecasting, parking auto-saver, and Money Expense Hub integration suite built with **Android Native (Kotlin + Jetpack Compose + Room + Android Auto)** and **Desktop (React 19 + TypeScript + Vite 6 + Tailwind + Electron)**.
 

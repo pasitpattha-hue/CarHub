@@ -7,9 +7,12 @@ import {
   Copy,
   Database,
   ExternalLink,
+  Eye,
+  EyeOff,
   FileSpreadsheet,
   FileText,
   HardDriveDownload,
+  KeyRound,
   Loader2,
   LogIn,
   LogOut,
@@ -31,6 +34,10 @@ import {
   CARHUB_APPS_SCRIPT_TEMPLATE,
   isValidSpreadsheetId,
 } from '../../services/carhubCloudSync';
+import {
+  getCarHubGeminiApiKey,
+  setCarHubGeminiApiKey,
+} from '../../services/carhubGeminiService';
 import {
   CARHUB_DESKTOP_VERSION,
   CARHUB_GITHUB_RELEASES_URL,
@@ -116,12 +123,16 @@ export function SettingsModal({
   const [checkingOta, setCheckingOta] = useState(false);
   const [otaInfo, setOtaInfo] = useState<DesktopOtaReleaseInfo | null>(null);
   const [otaError, setOtaError] = useState<string | null>(null);
+  const [geminiKeyInput, setGeminiKeyInput] = useState(() => getCarHubGeminiApiKey());
+  const [showGeminiKey, setShowGeminiKey] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
       setSheetInput(spreadsheetId);
       setGasInput(gasUrl);
       setGoogleClientIdInput(googleAuth.clientId);
+      setGeminiKeyInput(getCarHubGeminiApiKey());
+      setShowGeminiKey(false);
       setRolloverTargetYear(dataset.activeYear + 1);
       setShowAdvancedFallback(
         !shouldCollapseDesktopSyncFallback(googleAuth.isSignedIn, spreadsheetId)
@@ -373,6 +384,73 @@ export function SettingsModal({
                   </button>
                 </div>
               )}
+            </div>
+
+            {/* Primary 1.5: Gemini AI API Key (Cross-Device Sync Ready) */}
+            <div className="space-y-2.5 crystal-well rounded-2xl p-4">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2 text-xs font-semibold text-amber-300">
+                  <KeyRound className="w-4 h-4 shrink-0" />
+                  <span>Gemini AI API Key (สแกนใบเสร็จ / กรมธรรม์ / OBD AI)</span>
+                </div>
+                {getCarHubGeminiApiKey() && (
+                  <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 font-medium">
+                    ตั้งค่าแล้ว
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] text-slate-400 leading-relaxed">
+                ใช้สำหรับวิเคราะห์โค้ด OBD-II สแกนใบเสร็จซ่อม และอ่านกรมธรรม์ประกันภัย (ซิงค์เข้า Drive <span className="font-mono text-sky-300">carhub-config.json</span> ร่วมกับ Android อัตโนมัติเมื่อซิงค์)
+              </p>
+              <div className="flex items-center gap-2 flex-wrap">
+                <div className="relative flex-1 min-w-[200px]">
+                  <input
+                    type={showGeminiKey ? 'text' : 'password'}
+                    value={geminiKeyInput}
+                    onChange={(e) => setGeminiKeyInput(e.target.value)}
+                    placeholder="AIza..."
+                    className="crystal-input rounded-xl px-3 py-2 pr-9 text-xs w-full font-mono"
+                  />
+                  <button
+                    type="button"
+                    aria-label={showGeminiKey ? 'ซ่อน Gemini API Key' : 'แสดง Gemini API Key'}
+                    onClick={() => setShowGeminiKey((prev) => !prev)}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white p-1 cursor-pointer"
+                  >
+                    {showGeminiKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const clean = geminiKeyInput.trim();
+                    setCarHubGeminiApiKey(clean);
+                    setGeminiKeyInput(clean);
+                    onToast(
+                      clean
+                        ? 'บันทึก Gemini API Key แล้ว (ซิงค์ข้ามเครื่องอัตโนมัติเมื่อกดซิงค์ Drive)'
+                        : 'ล้าง Gemini API Key แล้ว',
+                      'success'
+                    );
+                  }}
+                  className="crystal-btn-primary rounded-xl px-3.5 py-2 min-h-10 text-xs font-semibold cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                >
+                  บันทึก Key
+                </button>
+                {geminiKeyInput.trim() && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCarHubGeminiApiKey('');
+                      setGeminiKeyInput('');
+                      onToast('ล้าง Gemini API Key แล้ว', 'info');
+                    }}
+                    className="crystal-btn-ghost rounded-xl px-3 py-2 min-h-10 text-xs font-medium cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                  >
+                    ล้าง
+                  </button>
+                )}
+              </div>
             </div>
 
             {/* Primary 2: GitHub Releases OTA Version Check */}

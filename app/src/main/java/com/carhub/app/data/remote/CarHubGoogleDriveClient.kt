@@ -173,8 +173,12 @@ object CarHubGoogleDriveClient {
         }
     }
 
-    suspend fun saveAppDataConfig(accessToken: String, config: CarHubDriveAppConfig): Boolean {
-        val existingEntry = runCatching { readAppDataConfig(accessToken) }.getOrNull()
+    suspend fun saveAppDataConfig(
+        accessToken: String,
+        config: CarHubDriveAppConfig,
+        existingEntryOverride: Pair<String, CarHubDriveAppConfig>? = null,
+    ): Boolean {
+        val existingEntry = existingEntryOverride ?: runCatching { readAppDataConfig(accessToken) }.getOrNull()
         val existingId = existingEntry?.first.orEmpty()
         val mergedConfig = mergePreservingRemoteFields(existingEntry?.second, config)
         val payloadJson = serializeDriveConfigJson(mergedConfig)

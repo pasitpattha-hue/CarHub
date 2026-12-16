@@ -119,14 +119,17 @@ export async function readDriveAppConfig(
 
 export async function saveDriveAppConfig(
   accessToken: string,
-  config: CarHubDriveAppConfig
+  config: CarHubDriveAppConfig,
+  existingFileId?: string
 ): Promise<boolean> {
   const payload = buildDriveConfigPayload(config);
-  let existingId = '';
-  try {
-    existingId = (await readDriveAppConfig(accessToken))?.fileId || '';
-  } catch (err) {
-    if (err instanceof GoogleAuthExpiredError) throw err;
+  let existingId = (existingFileId || '').trim();
+  if (!existingId) {
+    try {
+      existingId = (await readDriveAppConfig(accessToken))?.fileId || '';
+    } catch (err) {
+      if (err instanceof GoogleAuthExpiredError) throw err;
+    }
   }
 
   if (existingId) {

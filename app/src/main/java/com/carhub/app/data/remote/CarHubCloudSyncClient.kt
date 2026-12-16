@@ -439,6 +439,41 @@ object CarHubCloudSyncClient {
         return tabs
     }
 
+    internal fun restoreDriveConfigLocally(
+        context: Context,
+        driveConfig: CarHubDriveAppConfig?,
+        preferRemoteSheetId: Boolean = false,
+    ): Pair<String, String> {
+        val localSheet = CarHubAutomationPrefs.getSpreadsheetId(context)
+        val remoteSheet = driveConfig?.spreadsheetId?.let(::extractSpreadsheetId).orEmpty()
+        val adoptedSheetId = if (preferRemoteSheetId && remoteSheet.isNotBlank()) {
+            remoteSheet
+        } else {
+            localSheet.ifBlank { remoteSheet }
+        }
+        val localGas = CarHubAutomationPrefs.getGasUrl(context)
+        val adoptedGas = if (localGas.isBlank() && driveConfig != null && isValidGasUrl(driveConfig.gasUrl)) {
+            driveConfig.gasUrl.trim()
+        } else {
+            localGas
+        }
+        if (adoptedSheetId.isNotBlank() && adoptedSheetId != localSheet) {
+            CarHubAutomationPrefs.setSpreadsheetId(context, adoptedSheetId)
+        }
+        if (adoptedGas.isNotBlank() && localGas.isBlank()) {
+            CarHubAutomationPrefs.setGasUrl(context, adoptedGas)
+        }
+        if (driveConfig != null) {
+            if (preferRemoteSheetId) {
+                CarHubAutomationPrefs.setAutoCloudSyncEnabled(context, driveConfig.autoCloudSync)
+            }
+            if (driveConfig.geminiApiKey.isNotBlank() && CarHubGeminiService.getConfiguredApiKey(context).isBlank()) {
+                CarHubGeminiService.setRuntimeApiKey(context, driveConfig.geminiApiKey)
+            }
+        }
+        return adoptedSheetId to adoptedGas
+    }
+
     /**
      * Restores cloud configuration (`carhub-config.json` from Google Drive appDataFolder)
      * and runs a full 2-way sync using the freshly obtained Google OAuth [accessToken].
@@ -450,25 +485,11 @@ object CarHubCloudSyncClient {
         accessToken: String,
     ): CloudSyncOutcome = withContext(Dispatchers.IO) {
         val driveConfig = runCatching { CarHubGoogleDriveClient.readAppDataConfig(accessToken)?.second }.getOrNull()
-        val adoptedSheetId = driveConfig?.spreadsheetId
-            ?.let(::extractSpreadsheetId)
-            ?.takeIf { it.isNotBlank() }
-            ?: CarHubAutomationPrefs.getSpreadsheetId(context)
-        val localGas = CarHubAutomationPrefs.getGasUrl(context)
-        val adoptedGas = if (localGas.isBlank() && driveConfig != null && isValidGasUrl(driveConfig.gasUrl)) {
-            driveConfig.gasUrl.trim()
-        } else {
-            localGas
-        }
-        if (adoptedSheetId.isNotBlank()) {
-            CarHubAutomationPrefs.setSpreadsheetId(context, adoptedSheetId)
-        }
-        if (adoptedGas.isNotBlank() && localGas.isBlank()) {
-            CarHubAutomationPrefs.setGasUrl(context, adoptedGas)
-        }
-        if (driveConfig != null) {
-            CarHubAutomationPrefs.setAutoCloudSyncEnabled(context, driveConfig.autoCloudSync)
-        }
+        val (adoptedSheetId, adoptedGas) = restoreDriveConfigLocally(
+            context = context,
+            driveConfig = driveConfig,
+            preferRemoteSheetId = true,
+        )
         syncBidirectional(
             context = context,
             dao = dao,
@@ -635,20 +656,14 @@ object CarHubCloudSyncClient {
         initialSheetId: String,
         gasUrl: String,
     ): CloudSyncOutcome {
-        var resolvedId = initialSheetId
-        var driveGasUrl = gasUrl
-
-        if (resolvedId.isBlank()) {
-            val driveCfg = runCatching { CarHubGoogleDriveClient.readAppDataConfig(accessToken)?.second }.getOrNull()
-            val cfgSheet = driveCfg?.spreadsheetId?.let(::extractSpreadsheetId).orEmpty()
-            if (cfgSheet.isNotBlank()) {
-                resolvedId = cfgSheet
-            }
-            if (driveGasUrl.isBlank() && driveCfg != null && isValidGasUrl(driveCfg.gasUrl)) {
-                driveGasUrl = driveCfg.gasUrl.trim()
-                CarHubAutomationPrefs.setGasUrl(context, driveGasUrl)
-            }
-        }
+        val existingDriveEntry = runCatching { CarHubGoogleDriveClient.readAppDataConfig(accessToken) }.getOrNull()
+        val (restoredSheet, restoredGas) = restoreDriveConfigLocally(
+            context = context,
+            driveConfig = existingDriveEntry?.second,
+            preferRemoteSheetId = false,
+        )
+        var resolvedId = initialSheetId.ifBlank { restoredSheet }
+        var driveGasUrl = gasUrl.ifBlank { restoredGas }
         if (resolvedId.isBlank()) {
             resolvedId = CarHubGoogleDriveClient.findWorkbookSpreadsheetId(accessToken, year).orEmpty()
         }
@@ -704,7 +719,9 @@ object CarHubCloudSyncClient {
                     autoCloudSync = CarHubAutomationPrefs.isAutoCloudSyncEnabled(context),
                     updatedAt = Instant.now().toString(),
                     updatedBy = "android",
+                    geminiApiKey = CarHubGeminiService.getConfiguredApiKey(context),
                 ),
+                existingEntryOverride = existingDriveEntry,
             )
         }
 

@@ -13,6 +13,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import type { Vehicle, WorkspaceView } from '../types/carhub';
+import { CARHUB_DESKTOP_VERSION } from '../services/carhubOtaService';
 import { DEFAULT_SPREADSHEET_ID, getWorkbookNameForYear } from '../utils/constants';
 
 interface HeaderProps {
@@ -88,8 +89,8 @@ export function Header({
                 <h1 className="text-base sm:text-lg font-bold tracking-tight text-white">
                   CarHub Crystal
                 </h1>
-                <span className="text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-sky-400/15 text-sky-300 border border-sky-400/30">
-                  v1.0.0
+                <span className="text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-sky-400/15 text-sky-300 border border-sky-400/30 tabular-nums">
+                  v{CARHUB_DESKTOP_VERSION}
                 </span>
                 <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-400/15 text-emerald-300 border border-emerald-400/30">
                   {getWorkbookNameForYear(activeYear)}

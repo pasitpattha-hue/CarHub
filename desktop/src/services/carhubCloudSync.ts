@@ -1163,10 +1163,12 @@ export async function syncCarHubCloud(params: {
     const cleanToken = accessToken.trim();
     try {
       let existingAppCfg: CarHubDriveAppConfig | null = null;
+      let existingAppCfgFileId = '';
       try {
         const appCfg = await readDriveAppConfig(cleanToken);
         if (appCfg?.config) {
           existingAppCfg = appCfg.config;
+          existingAppCfgFileId = appCfg.fileId;
           if (!resolvedSheetId && isValidSpreadsheetId(appCfg.config.spreadsheetId)) {
             resolvedSheetId = extractSpreadsheetId(appCfg.config.spreadsheetId);
           }
@@ -1263,6 +1265,7 @@ export async function syncCarHubCloud(params: {
               },
               existingAppCfg,
             ),
+            existingAppCfgFileId,
           );
         } catch (err) {
           if (err instanceof GoogleAuthExpiredError) throw err;

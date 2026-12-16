@@ -170,7 +170,7 @@ fun SettingsScreen(
     var sheetIdDraft by remember(state.cloudSpreadsheetId) { mutableStateOf(state.cloudSpreadsheetId) }
     var gasUrlDraft by remember(state.cloudGasUrl) { mutableStateOf(state.cloudGasUrl) }
     var autoSyncDraft by remember(state.autoCloudSyncEnabled) { mutableStateOf(state.autoCloudSyncEnabled) }
-    var geminiKeyDraft by remember { mutableStateOf(CarHubGeminiService.getConfiguredApiKey(context)) }
+    var geminiKeyDraft by remember(state.lastCloudSyncTime) { mutableStateOf(CarHubGeminiService.getConfiguredApiKey(context)) }
     var permissionRefreshNonce by remember { mutableIntStateOf(0) }
 
     var isCheckingOta by remember { mutableStateOf(false) }
@@ -480,7 +480,7 @@ fun SettingsScreen(
                     Button(
                         onClick = {
                             CarHubGeminiService.setRuntimeApiKey(context, geminiKeyDraft)
-                            Toast.makeText(context, "บันทึก Gemini API Key แล้ว", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, "บันทึก Gemini API Key แล้ว (ซิงค์ข้ามเครื่องเมื่อซิงค์ Drive)", Toast.LENGTH_SHORT).show()
                         },
                         modifier = Modifier.heightIn(min = 52.dp),
                     ) {
@@ -697,109 +697,6 @@ fun SettingsScreen(
                             text = "ติดตั้งทับปกติ (สำหรับจอรถ Android)",
                             fontWeight = FontWeight.SemiBold,
                         )
-                    }
-                }
-            }
-        }
-    }
-
-    @Composable
-    fun GoogleAccountDriveCard() {
-        Card(
-            colors = CardDefaults.cardColors(
-                containerColor = if (state.googleSignedIn) {
-                    MaterialTheme.colorScheme.secondaryContainer
-                } else {
-                    MaterialTheme.colorScheme.surfaceVariant
-                },
-            ),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        Icon(
-                            imageVector = if (state.googleSignedIn) Icons.Default.CloudDone else Icons.Default.AccountCircle,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "บัญชี Google & ซิงค์อัตโนมัติ (Gmail / Drive)",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-                }
-
-                if (state.googleSignedIn) {
-                    val displayLabel = buildString {
-                        if (state.googleAccountName.isNotBlank()) append(state.googleAccountName)
-                        if (state.googleAccountEmail.isNotBlank()) {
-                            if (isNotEmpty()) append(" • ")
-                            append(state.googleAccountEmail)
-                        }
-                    }.ifBlank { "เชื่อมต่อบัญชี Gmail แล้ว" }
-
-                    Text(
-                        text = displayLabel,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                    )
-                    Text(
-                        text = "ซิงค์ตรงผ่าน Google Drive & Sheets API v4 (ค้นหา ${state.activeYear}_CarHub + สำรองค่าตั้งอัตโนมัติ ไม่ต้องวาง Apps Script URL)",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        Button(
-                            enabled = !state.isGoogleAuthBusy && !state.isCloudSyncing,
-                            onClick = { launchGoogleDriveSignIn() },
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                        ) {
-                            if (state.isGoogleAuthBusy || state.isCloudSyncing) {
-                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                                Spacer(modifier = Modifier.width(6.dp))
-                            }
-                            Text("ซิงค์ Drive ทันที", maxLines = 1)
-                        }
-                        OutlinedButton(
-                            enabled = !state.isGoogleAuthBusy && !state.isCloudSyncing,
-                            onClick = onSignOutGoogle,
-                            modifier = Modifier.heightIn(min = 48.dp),
-                        ) {
-                            Text("ออกจากระบบ")
-                        }
-                    }
-                } else {
-                    Text(
-                        text = "เข้าสู่ระบบด้วย Gmail ครั้งเดียว เพื่อดึงไฟล์ ${state.activeYear}_CarHub และค่าตั้งเดิมจาก drive.google.com กลับมาทันที (ลบ Demo อัตโนมัติ และซิงค์ตรงผ่าน Google Sheets API โดยไม่ต้องวาง Apps Script URL)",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Button(
-                        enabled = !state.isGoogleAuthBusy && !state.isCloudSyncing,
-                        onClick = { launchGoogleDriveSignIn() },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
-                    ) {
-                        if (state.isGoogleAuthBusy || state.isCloudSyncing) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.onPrimary,
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("กำลังเชื่อมต่อบัญชี Google & Drive...")
-                        } else {
-                            Icon(Icons.Default.AccountCircle, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("เข้าสู่ระบบด้วย Gmail (Google Drive)", fontWeight = FontWeight.Bold)
-                        }
                     }
                 }
             }
@@ -1120,37 +1017,121 @@ fun SettingsScreen(
     val minChipTouchDp = maxOf(48, windowSpec.minTouchHeightDp)
 
     @Composable
-    fun CloudSyncSettingsCard() {
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    fun GoogleSyncAndCloudCard() {
+        Card(
+            colors = CardDefaults.cardColors(
+                containerColor = if (state.googleSignedIn) {
+                    MaterialTheme.colorScheme.secondaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surface
+                },
+            ),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Default.CloudSync, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Icon(
+                            imageVector = if (state.googleSignedIn) Icons.Default.CloudDone else Icons.Default.CloudSync,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "ซิงค์ Google Sheets & Money Expense Hub",
+                            text = "บัญชี Google & ซิงค์ Google Sheets",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                         )
                     }
                 }
+
+                if (state.googleSignedIn) {
+                    val displayLabel = buildString {
+                        if (state.googleAccountName.isNotBlank()) append(state.googleAccountName)
+                        if (state.googleAccountEmail.isNotBlank()) {
+                            if (isNotEmpty()) append(" • ")
+                            append(state.googleAccountEmail)
+                        }
+                    }.ifBlank { "เชื่อมต่อบัญชี Gmail แล้ว" }
+
+                    Text(
+                        text = displayLabel,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                } else {
+                    Text(
+                        text = "เข้าสู่ระบบด้วย Gmail ครั้งเดียว เพื่อดึงไฟล์ ${state.activeYear}_CarHub และค่าตั้งเดิมจาก drive.google.com กลับมาทันที (ลบ Demo อัตโนมัติ)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
                 Text(
                     text = if (state.lastCloudSyncTime.isNotBlank()) {
-                        "ซิงค์ล่าสุด: ${state.lastCloudSyncTime} (${state.activeYear}_CarHub 12 แท็บ)"
+                        "ซิงค์ล่าสุด: ${state.lastCloudSyncTime} (${state.activeYear}_CarHub 12 แท็บ <-> Money Expense Hub)"
                     } else {
-                        "ซิงค์ข้อมูล 2 ทาง มือถือ <-> จอรถ <-> คอมพิวเตอร์ <-> Money Expense Hub"
+                        "ซิงค์ 2 ทาง มือถือ <-> จอรถ <-> คอมพิวเตอร์ <-> Money Expense Hub (Google Sheets API v4)"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = if (state.lastCloudSyncTime.isNotBlank()) {
                         MaterialTheme.colorScheme.primary
+                    } else if (state.googleSignedIn) {
+                        MaterialTheme.colorScheme.onSecondaryContainer
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
                 )
+
+                if (state.googleSignedIn) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(
+                            enabled = !state.isGoogleAuthBusy && !state.isCloudSyncing,
+                            onClick = { launchGoogleDriveSignIn() },
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        ) {
+                            if (state.isGoogleAuthBusy || state.isCloudSyncing) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                Spacer(modifier = Modifier.width(6.dp))
+                            }
+                            Text("ซิงค์ Drive & Sheets ทันที", maxLines = 1)
+                        }
+                        OutlinedButton(
+                            enabled = !state.isGoogleAuthBusy && !state.isCloudSyncing,
+                            onClick = onSignOutGoogle,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
+                            Text("ออกจากระบบ")
+                        }
+                    }
+                } else {
+                    Button(
+                        enabled = !state.isGoogleAuthBusy && !state.isCloudSyncing,
+                        onClick = { launchGoogleDriveSignIn() },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
+                    ) {
+                        if (state.isGoogleAuthBusy || state.isCloudSyncing) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("กำลังเชื่อมต่อบัญชี Google & Drive...")
+                        } else {
+                            Icon(Icons.Default.AccountCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("เข้าสู่ระบบด้วย Gmail (Google Drive)", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
+                HorizontalDivider()
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1679,8 +1660,7 @@ fun SettingsScreen(
                             modifier = Modifier.weight(1f).fillMaxHeight(),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            item { GoogleAccountDriveCard() }
-                            item { CloudSyncSettingsCard() }
+                            item { GoogleSyncAndCloudCard() }
                         }
                         LazyColumn(
                             modifier = Modifier.weight(1f).fillMaxHeight(),
@@ -1747,9 +1727,8 @@ fun SettingsScreen(
             ) {
                 when (selectedCategory) {
                     SettingsCategory.SYNC_UPDATE -> {
-                        item { GoogleAccountDriveCard() }
+                        item { GoogleSyncAndCloudCard() }
                         item { OtaUpdateCard() }
-                        item { CloudSyncSettingsCard() }
                     }
 
                     SettingsCategory.VEHICLE_BLUETOOTH -> {

@@ -5,6 +5,7 @@ import {
   buildDriveConfigPayload,
   parseBatchGetValueRanges,
   parseDriveConfigPayload,
+  saveDriveAppConfig,
 } from './googleSheetsDirectSync';
 
 describe('googleSheetsDirectSync & Drive restore', () => {
@@ -131,5 +132,34 @@ describe('googleSheetsDirectSync & Drive restore', () => {
     expect(result.discoveredGasUrl).toBe('https://script.google.com/macros/s/AKfycbRestored/exec');
     expect(result.mergedYearData.vehicles.some((v) => v.vehicleId === 'veh_real_1')).toBe(true);
     expect(result.mergedYearData.vehicles.some((v) => v.vehicleId === 'veh-demo-sedan')).toBe(false);
+  });
+
+  it('saveDriveAppConfig skips duplicate readDriveAppConfig lookup when existingFileId is provided', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const method = (init?.method || 'GET').toUpperCase();
+      expect(method).toBe('PATCH');
+      expect(url).toContain('/upload/drive/v3/files/known_cfg_id?uploadType=media');
+      return new Response(JSON.stringify({ id: 'known_cfg_id' }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const saved = await saveDriveAppConfig(
+      'ya29.mock-token',
+      {
+        schemaVersion: 1,
+        spreadsheetId: 'sheet_123',
+        gasUrl: '',
+        activeYear: 2026,
+        autoCloudSync: true,
+        updatedAt: '2026-12-17T01:10:00Z',
+        updatedBy: 'desktop',
+        geminiApiKey: 'AIzaTestKey',
+      },
+      'known_cfg_id'
+    );
+
+    expect(saved).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

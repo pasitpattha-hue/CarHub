@@ -3,7 +3,9 @@ package com.carhub.app
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.carhub.app.data.remote.CarHubCloudSyncClient
 import com.carhub.app.data.remote.CarHubDriveAppConfig
+import com.carhub.app.data.remote.CarHubGeminiService
 import com.carhub.app.data.remote.CarHubGoogleDriveClient
 import com.carhub.app.service.CarHubAutomationPrefs
 import org.junit.Assert.assertEquals
@@ -131,5 +133,38 @@ class CarHubGoogleDriveClientTest {
         assertEquals("123456-abc.apps.googleusercontent.com", merged.googleClientId)
         assertEquals("github_pat_test", merged.githubReadToken)
         assertEquals("android", merged.updatedBy)
+    }
+
+    @Test
+    fun `restoreDriveConfigLocally restores Gemini API key when blank without overwriting local override`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        CarHubGeminiService.setRuntimeApiKey(context, "")
+        CarHubAutomationPrefs.setSpreadsheetId(context, "")
+        CarHubAutomationPrefs.setGasUrl(context, "")
+
+        val remoteCfg = CarHubDriveAppConfig(
+            schemaVersion = 1,
+            spreadsheetId = "1RestoredSheetABC",
+            gasUrl = "https://script.google.com/macros/s/AKfycbTestRestore/exec",
+            activeYear = 2026,
+            autoCloudSync = true,
+            updatedAt = "2026-12-17T01:10:00Z",
+            updatedBy = "desktop",
+            geminiApiKey = "AIzaRestoredFromDriveKey",
+        )
+
+        val (sheet, gas) = CarHubCloudSyncClient.restoreDriveConfigLocally(context, remoteCfg)
+        assertEquals("1RestoredSheetABC", sheet)
+        assertEquals("https://script.google.com/macros/s/AKfycbTestRestore/exec", gas)
+        assertEquals("AIzaRestoredFromDriveKey", CarHubGeminiService.getConfiguredApiKey(context))
+
+        // Local override must NOT be overwritten by a different remote key
+        CarHubGeminiService.setRuntimeApiKey(context, "AIzaLocalOverrideKey")
+        CarHubCloudSyncClient.restoreDriveConfigLocally(
+            context,
+            remoteCfg.copy(geminiApiKey = "AIzaDifferentRemoteKey"),
+        )
+        assertEquals("AIzaLocalOverrideKey", CarHubGeminiService.getConfiguredApiKey(context))
+        CarHubGeminiService.setRuntimeApiKey(context, "")
     }
 }
