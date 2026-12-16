@@ -45,6 +45,7 @@ data class ActiveDriveSnapshot(
     val startedAtEpochMs: Long = 0L,
     val lastLat: Double? = null,
     val lastLng: Double? = null,
+    val liveHeadingDeg: Float? = null,
     val arrivedHomeGeofenceName: String? = null,
     val baselineOdoKm: Double = 0.0,
     val sessionResetId: Long = 0L,
@@ -298,7 +299,7 @@ object CarHubAutomationPrefs {
     }
 
     fun isAutoTripOnHeadUnitBoot(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_AUTO_TRIP_ON_HEAD_UNIT_BOOT, false)
+        prefs(context).getBoolean(KEY_AUTO_TRIP_ON_HEAD_UNIT_BOOT, true)
 
     fun setAutoTripOnHeadUnitBoot(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_AUTO_TRIP_ON_HEAD_UNIT_BOOT, enabled).apply()

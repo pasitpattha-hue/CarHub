@@ -349,12 +349,53 @@ fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "เริ่มจับทริป GPS อัตโนมัติเมื่อเปิดจอรถ / สตาร์ทเครื่อง (ACC ON + เซฟระยะกันไฟดับ)",
+                        text = "เปิดใช้งาน & จับทริป GPS อัตโนมัติ (ใช้สิทธิ์แค่ขณะใช้แอป — จับต่อเนื่องแม้สลับแอป)",
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.weight(1f).padding(end = 8.dp),
                     )
                     Switch(checked = state.autoTripOnHeadUnitBoot, onCheckedChange = onSetAutoTripOnHeadUnitBoot)
+                }
+
+                Text(
+                    text = "บทบาทเครื่องนี้ (กันชนเมื่อใช้จอรถ + มือถือพร้อมกัน • แก้จากเครื่องไหนยึดเครื่องนั้นล่าสุด)",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    val isHeadUnitPrimary = state.autoTripOnHeadUnitBoot && !state.autoTripOnBluetooth && !state.autoTripOnAndroidAuto
+                    val isPhoneCompanion = !state.autoTripOnHeadUnitBoot && !state.autoTripOnBluetooth && !state.autoTripOnAndroidAuto
+                    val isPhoneFallback = !state.autoTripOnHeadUnitBoot && (state.autoTripOnBluetooth || state.autoTripOnAndroidAuto)
+                    FilterChip(
+                        selected = isHeadUnitPrimary,
+                        onClick = {
+                            onSetAutoTripOnHeadUnitBoot(true)
+                            onSetAutoTripOnBluetooth(false)
+                            onSetAutoTripOnAndroidAuto(false)
+                        },
+                        label = { Text("จอรถหลัก (Head Unit)", fontWeight = FontWeight.SemiBold) },
+                    )
+                    FilterChip(
+                        selected = isPhoneCompanion,
+                        onClick = {
+                            onSetAutoTripOnHeadUnitBoot(false)
+                            onSetAutoTripOnBluetooth(false)
+                            onSetAutoTripOnAndroidAuto(false)
+                        },
+                        label = { Text("มือถือเสริม (แก้/ถ่ายรูป/ซิงค์)", fontWeight = FontWeight.SemiBold) },
+                    )
+                    FilterChip(
+                        selected = isPhoneFallback,
+                        onClick = {
+                            onSetAutoTripOnHeadUnitBoot(false)
+                            onSetAutoTripOnBluetooth(true)
+                            onSetAutoTripOnAndroidAuto(true)
+                        },
+                        label = { Text("มือถือหลัก (จับ BT/AA)", fontWeight = FontWeight.SemiBold) },
+                    )
                 }
             }
         }

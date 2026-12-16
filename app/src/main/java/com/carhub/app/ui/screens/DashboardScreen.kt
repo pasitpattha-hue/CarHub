@@ -1989,6 +1989,7 @@ private fun MinimalFourRowCarCockpit(
             CarHubCockpitMapCard(
                 liveLat = state.activeDrive.lastLat,
                 liveLng = state.activeDrive.lastLng,
+                liveHeadingDeg = state.activeDrive.liveHeadingDeg,
                 activeParkingLat = activeSpotLat,
                 activeParkingLng = activeSpotLng,
                 activeParkingLabel = activeSpotLabel,

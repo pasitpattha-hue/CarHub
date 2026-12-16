@@ -9,7 +9,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.carhub.app.data.local.CarHubConverters
 import com.carhub.app.data.local.CarHubDatabase
 import com.carhub.app.data.local.ParkingLogEntity
+import com.carhub.app.data.local.TripLogEntity
 import com.carhub.app.data.model.TriggerSource
+import com.carhub.app.data.remote.CarHubCloudSyncClient
 import com.carhub.app.service.ActiveTripCheckpoint
 import com.carhub.app.service.BluetoothCarReceiver
 import com.carhub.app.service.CarHubAutomationPrefs
@@ -24,9 +26,11 @@ import com.carhub.app.service.ParkingAutoSaver
 import com.carhub.app.service.TriggerEvent
 import com.carhub.app.ui.adaptive.CarHubLayoutClass
 import com.carhub.app.ui.adaptive.resolveCarHubWindowSpec
+import com.carhub.app.ui.components.computeBearingDegrees
 import com.carhub.app.ui.components.hasLocationPermission
 import com.carhub.app.ui.components.isValidCoordinate
 import com.carhub.app.ui.components.requiredGpsPermissions
+import com.carhub.app.ui.components.smoothHeadingDegrees
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -252,5 +256,124 @@ class HeadUnitAndSecurityAuditTest {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             assertTrue(Manifest.permission.POST_NOTIFICATIONS in perms)
         }
+    }
+
+    @Test
+    fun `heading math computes cardinal bearings and smooths cleanly across 350 to 10 degrees North`() {
+        val north = computeBearingDegrees(13.7500, 100.5000, 13.7600, 100.5000)
+        val east = computeBearingDegrees(13.7500, 100.5000, 13.7500, 100.5100)
+        val south = computeBearingDegrees(13.7600, 100.5000, 13.7500, 100.5000)
+        val west = computeBearingDegrees(13.7500, 100.5100, 13.7500, 100.5000)
+
+        assertTrue("Expected ~0° North, got $north", north < 2f || north > 358f)
+        assertEquals(90f, east, 2f)
+        assertEquals(180f, south, 2f)
+        assertEquals(270f, west, 2f)
+
+        // Crossing 350° -> 10° with alpha=0.5 must land right on 0° (NOT 180°)
+        val crossNorth = smoothHeadingDegrees(350f, 10f, alpha = 0.5f)
+        assertTrue("Expected ~0°, got $crossNorth", crossNorth < 1f || crossNorth > 359f)
+
+        val ccwCross = smoothHeadingDegrees(10f, 350f, alpha = 0.5f)
+        assertTrue("Expected ~0°, got $ccwCross", ccwCross < 1f || ccwCross > 359f)
+    }
+
+    @Test
+    fun `HeadUnit auto-trip defaults enabled for while-using-app startup`() {
+        assertTrue(CarHubAutomationPrefs.isAutoTripOnHeadUnitBoot(context))
+    }
+
+    @Test
+    fun `CloudSync LWW handles ISO fractional timestamps and deduplicates simultaneous car + phone trips`() {
+        // 1. ISO fractional seconds comparison: .999Z is newer than :00Z despite ASCII 'Z' > '.'
+        assertFalse(CarHubCloudSyncClient.shouldKeepLocal("2026-12-16T10:00:00Z", "2026-12-16T10:00:00.999Z"))
+        assertTrue(CarHubCloudSyncClient.shouldKeepLocal("2026-12-16T10:00:01Z", "2026-12-16T10:00:00.999Z"))
+
+        // 2. Concurrent Head Unit vs BT Stereo -> Head Unit wins by default
+        val huTrip = TripLogEntity(
+            id = "trip_hu_1",
+            vehicleId = "veh_1",
+            year = 2026,
+            startTime = "2026-12-16T08:00:00Z",
+            endTime = "2026-12-16T08:30:00Z",
+            rawGpsKm = 15.2,
+            obdDistanceKm = 0.0,
+            adjustedOdoKm = 15.2,
+            scaleFactor = 1.0,
+            checkpointStart = 1000.0,
+            checkpointEnd = 1015.2,
+            triggerSource = TriggerSource.HEAD_UNIT,
+            isReconciled = false,
+            updatedAt = "2026-12-16T08:30:05Z",
+        )
+        val btTrip = huTrip.copy(
+            id = "trip_bt_1",
+            triggerSource = TriggerSource.BT_STEREO,
+            rawGpsKm = 15.0,
+        )
+        val (kept1, dropped1) = CarHubCloudSyncClient.deduplicateOverlappingTrips(listOf(btTrip, huTrip))
+        assertEquals(listOf("trip_hu_1"), kept1.map { it.id })
+        assertEquals(listOf("trip_bt_1"), dropped1)
+
+        // 3. Reconciled/manually edited BT trip beats unedited Head Unit trip
+        val editedBtTrip = btTrip.copy(
+            isReconciled = true,
+            updatedAt = "2026-12-16T09:00:00Z",
+        )
+        val (kept2, dropped2) = CarHubCloudSyncClient.deduplicateOverlappingTrips(listOf(huTrip, editedBtTrip))
+        assertEquals(listOf("trip_bt_1"), kept2.map { it.id })
+        assertEquals(listOf("trip_hu_1"), dropped2)
+    }
+
+    @Test
+    fun `CloudSync consolidateParkingLogs merges phone pillar photo with head unit spot and enforces 1 active`() {
+        val olderSpot = ParkingLogEntity(
+            id = "park_old",
+            vehicleId = "veh_1",
+            year = 2026,
+            lat = 13.7000,
+            lng = 100.5000,
+            floorZonePillar = "B1",
+            triggerSource = TriggerSource.HEAD_UNIT,
+            isActive = true,
+            savedAt = "2026-12-15T10:00:00Z",
+            updatedAt = "2026-12-15T10:00:00Z",
+        )
+        val headUnitNow = ParkingLogEntity(
+            id = "park_hu_now",
+            vehicleId = "veh_1",
+            year = 2026,
+            lat = 13.75630,
+            lng = 100.50180,
+            floorZonePillar = "จุดจอด GPS",
+            triggerSource = TriggerSource.HEAD_UNIT,
+            isActive = true,
+            savedAt = "2026-12-16T12:00:00Z",
+            updatedAt = "2026-12-16T12:00:00Z",
+        )
+        val phoneNow = ParkingLogEntity(
+            id = "park_phone_now",
+            vehicleId = "veh_1",
+            year = 2026,
+            lat = 13.75635,
+            lng = 100.50182,
+            floorZonePillar = "3F เสา C12",
+            localPhotoPath = "content://media/photo_pillar.jpg",
+            timerMinutes = 120,
+            triggerSource = TriggerSource.BT_STEREO,
+            isActive = true,
+            savedAt = "2026-12-16T12:00:30Z",
+            updatedAt = "2026-12-16T12:01:00Z",
+        )
+
+        val (kept, dropped) = CarHubCloudSyncClient.consolidateParkingLogs(listOf(olderSpot, headUnitNow, phoneNow))
+        assertEquals(2, kept.size)
+        assertEquals(listOf("park_hu_now"), dropped)
+        val activeSpots = kept.filter { it.isActive }
+        assertEquals(1, activeSpots.size)
+        assertEquals("3F เสา C12", activeSpots.first().floorZonePillar)
+        assertEquals("content://media/photo_pillar.jpg", activeSpots.first().localPhotoPath)
+        assertEquals(120, activeSpots.first().timerMinutes)
+        assertFalse(kept.first { it.id == "park_old" }.isActive)
     }
 }

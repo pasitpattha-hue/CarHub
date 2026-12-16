@@ -29,6 +29,7 @@ import com.carhub.app.data.model.formatMoney2Dec
 import com.carhub.app.data.model.roundMoney
 import com.carhub.app.domain.MaintenanceForecastEngine
 import com.carhub.app.domain.MaintenancePresetCatalog
+import com.carhub.app.domain.ParkingAndGeofenceEngine
 import com.carhub.app.service.CarHubAutomationPrefs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -965,23 +966,28 @@ object CarHubCloudSyncClient {
             val id = m["vehicleid"]?.ifBlank { null } ?: m["id"]?.ifBlank { null } ?: return@mapNotNull null
             val existing = localVehiclesById[id]
             val remoteUpdated = m["updatedat"].orEmpty()
+            val localMs = parseUpdatedAtEpochMs(existing?.updatedAt)
+            val remoteMs = parseUpdatedAtEpochMs(remoteUpdated)
+            val hasTimestampOrder = localMs > 0L && remoteMs > 0L && localMs != remoteMs
             val remoteOdo = m["currentodokm"]?.toDoubleOrNull() ?: 0.0
             val remoteConfirmedOdo = m["lastconfirmedodokm"]?.toDoubleOrNull() ?: 0.0
-            // Monotonic progress exception: even with no remote updatedAt, accept a vehicle row
-            // when it carries a strictly higher odometer than what we already have locally.
-            val hasMonotonicProgress = existing != null && (
+            // Monotonic progress fallback only applies when timestamps cannot determine who edited last.
+            val hasMonotonicProgress = !hasTimestampOrder && existing != null && (
                 remoteOdo > existing.currentOdoKm + 0.001 ||
                     remoteConfirmedOdo > existing.lastConfirmedOdoKm + 0.001
                 )
             if (shouldKeepLocal(existing?.updatedAt, remoteUpdated, hasMonotonicProgress)) {
                 return@mapNotNull null
             }
+            val remoteStrictlyNewer = existing != null && remoteMs > 0L && localMs > 0L && remoteMs > localMs
             val modeRaw = (m["powertrain"] ?: m["fuelmode"]).orEmpty().uppercase()
             val fuelMode = VehicleFuelMode.entries.firstOrNull { it.name == modeRaw } ?: existing?.fuelMode ?: VehicleFuelMode.GASOLINE
             val obdProtoRaw = (m["obdprotocol"] ?: m["obdconnectiontype"]).orEmpty().uppercase()
             val obdType = ObdConnectionType.entries.firstOrNull { it.name == obdProtoRaw } ?: existing?.obdConnectionType ?: ObdConnectionType.MOCK
-            val currentOdo = (m["currentodokm"]?.toDoubleOrNull() ?: existing?.currentOdoKm ?: 0.0)
+            val currentOdo = m["currentodokm"]?.toDoubleOrNull() ?: existing?.currentOdoKm ?: 0.0
             val confirmedOdo = m["lastconfirmedodokm"]?.toDoubleOrNull() ?: existing?.lastConfirmedOdoKm ?: currentOdo
+            val resolvedCurrentOdo = if (remoteStrictlyNewer || existing == null) currentOdo else maxOf(currentOdo, existing.currentOdoKm)
+            val resolvedConfirmedOdo = if (remoteStrictlyNewer || existing == null) confirmedOdo else maxOf(confirmedOdo, existing.lastConfirmedOdoKm)
             val ratio = (m["calibrationfactor"] ?: m["odoscaleratio"])?.toDoubleOrNull()?.takeIf { it in 0.5..2.0 }
                 ?: existing?.odoScaleRatio ?: 1.0
             VehicleEntity(
@@ -991,8 +997,8 @@ object CarHubCloudSyncClient {
                 plateNumber = m["platenumber"]?.ifBlank { existing?.plateNumber.orEmpty() } ?: existing?.plateNumber.orEmpty(),
                 makeModel = m["makemodel"]?.ifBlank { existing?.makeModel.orEmpty() } ?: existing?.makeModel.orEmpty(),
                 fuelMode = fuelMode,
-                currentOdoKm = roundMoney(maxOf(currentOdo, existing?.currentOdoKm ?: 0.0)),
-                lastConfirmedOdoKm = roundMoney(maxOf(confirmedOdo, existing?.lastConfirmedOdoKm ?: 0.0)),
+                currentOdoKm = roundMoney(resolvedCurrentOdo),
+                lastConfirmedOdoKm = roundMoney(resolvedConfirmedOdo),
                 tankCapacityLiters = roundMoney(m["tankcapacityliters"]?.toDoubleOrNull() ?: existing?.tankCapacityLiters ?: 45.0),
                 gaugeTotalTicks = m["gaugetotalticks"]?.toIntOrNull()?.coerceIn(4, 20) ?: existing?.gaugeTotalTicks ?: 10,
                 odoScaleRatio = ratio,
@@ -1039,10 +1045,11 @@ object CarHubCloudSyncClient {
         }
         if (remoteFuel.isNotEmpty()) dao.upsertFuelLogs(remoteFuel)
 
-        // 3. TRIP_LOGS
+        // 3. TRIP_LOGS (with multi-device overlap deduplication)
         val localTripsById = dao.getTripsByYear(year).associateBy { it.id }
         val remoteTrips = parseTableMaps(tabs["TRIP_LOGS"]).mapNotNull { m ->
             val id = m["tripid"]?.ifBlank { null } ?: m["id"]?.ifBlank { null } ?: return@mapNotNull null
+            if (id in deletedIds) return@mapNotNull null
             val existing = localTripsById[id]
             val remoteUpdated = m["updatedat"].orEmpty()
             val remoteReconciled = parseBool(m["reconciled"] ?: m["isreconciled"], false)
@@ -1081,6 +1088,11 @@ object CarHubCloudSyncClient {
             )
         }
         if (remoteTrips.isNotEmpty()) dao.upsertTrips(remoteTrips)
+        val (_, droppedTripIds) = deduplicateOverlappingTrips(dao.getTripsByYear(year))
+        if (droppedTripIds.isNotEmpty()) {
+            droppedTripIds.forEach { dao.deleteTripById(it) }
+            CarHubAutomationPrefs.addDeletedEntityIds(context, droppedTripIds)
+        }
 
         // 4. MAINTENANCE_SCHEDULES
         val localSchedById = dao.getSchedulesByYear(year).associateBy { it.id }
@@ -1182,10 +1194,11 @@ object CarHubCloudSyncClient {
         }
         if (remoteMaint.isNotEmpty()) dao.upsertMaintenanceLogs(remoteMaint)
 
-        // 6. PARKING_LOGS
+        // 6. PARKING_LOGS (merge concurrent spots & enforce 1 active spot per vehicle)
         val localParkingById = dao.getParkingLogsByYear(year).associateBy { it.id }
         parseTableMaps(tabs["PARKING_LOGS"]).forEach { m ->
             val id = m["parkingid"]?.ifBlank { null } ?: m["id"]?.ifBlank { null } ?: return@forEach
+            if (id in deletedIds) return@forEach
             val existing = localParkingById[id]
             val remoteUpdated = m["updatedat"].orEmpty()
             if (shouldKeepLocal(existing?.updatedAt, remoteUpdated)) return@forEach
@@ -1206,6 +1219,12 @@ object CarHubCloudSyncClient {
                     updatedAt = remoteUpdated.ifBlank { existing?.updatedAt ?: nowIso },
                 )
             )
+        }
+        val (consolidatedParking, droppedParkingIds) = consolidateParkingLogs(dao.getParkingLogsByYear(year))
+        consolidatedParking.forEach { dao.upsertParkingLog(it) }
+        if (droppedParkingIds.isNotEmpty()) {
+            droppedParkingIds.forEach { dao.deleteParkingById(it) }
+            CarHubAutomationPrefs.addDeletedEntityIds(context, droppedParkingIds)
         }
 
         // 7. TOLLS_OTHER
@@ -1401,21 +1420,173 @@ object CarHubCloudSyncClient {
         }
     }
 
+    internal fun parseUpdatedAtEpochMs(raw: String?): Long {
+        val text = raw?.trim().orEmpty()
+        if (text.isBlank()) return 0L
+        runCatching { return Instant.parse(text).toEpochMilli() }
+        runCatching { return LocalDate.parse(text.take(10)).atStartOfDay().toInstant(java.time.ZoneOffset.UTC).toEpochMilli() }
+        return 0L
+    }
+
     /**
      * Decides whether an existing local row should be kept (skip the remote row).
-     * - No local row -> never skip (merge remote in).
-     * - Remote has an updatedAt -> skip when local is strictly newer.
-     * - Remote has NO updatedAt -> keep local, unless the remote carries a monotonic-progress
-     *   signal (e.g. higher vehicle ODO or a newly reconciled trip).
+     * Uses parsed epoch millis (Last-Write-Wins across all devices) instead of raw string comparison.
      */
-    private fun shouldKeepLocal(
+    internal fun shouldKeepLocal(
         existingUpdatedAt: String?,
         remoteUpdated: String,
         remoteHasProgress: Boolean = false,
     ): Boolean {
         if (existingUpdatedAt == null) return false
         if (remoteUpdated.isBlank()) return !remoteHasProgress
-        return existingUpdatedAt > remoteUpdated
+        val localMs = parseUpdatedAtEpochMs(existingUpdatedAt)
+        val remoteMs = parseUpdatedAtEpochMs(remoteUpdated)
+        if (localMs == 0L || remoteMs == 0L) {
+            return existingUpdatedAt > remoteUpdated
+        }
+        return localMs > remoteMs
+    }
+
+    private fun triggerPriority(source: TriggerSource): Int = when (source) {
+        TriggerSource.HEAD_UNIT -> 5
+        TriggerSource.OBD_AUTO -> 4
+        TriggerSource.ANDROID_AUTO -> 3
+        TriggerSource.BT_STEREO -> 2
+        TriggerSource.MANUAL -> 1
+        TriggerSource.UNLOGGED_BUCKET -> 0
+    }
+
+    private fun isTripManuallyEdited(trip: TripLogEntity): Boolean {
+        val upd = parseUpdatedAtEpochMs(trip.updatedAt)
+        val end = parseUpdatedAtEpochMs(trip.endTime)
+        return upd > 0L && end > 0L && upd > end + 120_000L
+    }
+
+    private fun choosePreferredTrip(a: TripLogEntity, b: TripLogEntity): TripLogEntity {
+        if (a.isReconciled != b.isReconciled) return if (a.isReconciled) a else b
+        val aEdited = isTripManuallyEdited(a)
+        val bEdited = isTripManuallyEdited(b)
+        if (aEdited != bEdited) return if (aEdited) a else b
+        if (aEdited && bEdited) {
+            val aUpd = parseUpdatedAtEpochMs(a.updatedAt)
+            val bUpd = parseUpdatedAtEpochMs(b.updatedAt)
+            if (aUpd != bUpd) return if (aUpd > bUpd) a else b
+        }
+        val aPri = triggerPriority(a.triggerSource)
+        val bPri = triggerPriority(b.triggerSource)
+        if (aPri != bPri) return if (aPri > bPri) a else b
+        if (kotlin.math.abs(a.rawGpsKm - b.rawGpsKm) > 0.05) {
+            return if (a.rawGpsKm > b.rawGpsKm) a else b
+        }
+        return if (parseUpdatedAtEpochMs(a.updatedAt) >= parseUpdatedAtEpochMs(b.updatedAt)) a else b
+    }
+
+    /**
+     * Deduplicates overlapping trips recorded simultaneously by the car head unit and phone.
+     * Policy: Manual edits / reconciled trips always win (Last-Write-Wins); otherwise Head Unit wins.
+     */
+    internal fun deduplicateOverlappingTrips(trips: List<TripLogEntity>): Pair<List<TripLogEntity>, List<String>> {
+        val unlogged = trips.filter { it.triggerSource == TriggerSource.UNLOGGED_BUCKET }
+        val normal = trips.filter { it.triggerSource != TriggerSource.UNLOGGED_BUCKET }
+        val winners = mutableListOf<TripLogEntity>()
+        val droppedIds = mutableListOf<String>()
+
+        normal.groupBy { it.vehicleId }.values.forEach { vehicleTrips ->
+            val sorted = vehicleTrips.sortedBy { parseUpdatedAtEpochMs(it.startTime) }
+            val keptForVehicle = mutableListOf<TripLogEntity>()
+            for (cand in sorted) {
+                val candStart = parseUpdatedAtEpochMs(cand.startTime)
+                val candEnd = parseUpdatedAtEpochMs(cand.endTime)
+                var merged = false
+                if (candStart > 0L && candEnd >= candStart) {
+                    for (idx in keptForVehicle.indices) {
+                        val existing = keptForVehicle[idx]
+                        val exStart = parseUpdatedAtEpochMs(existing.startTime)
+                        val exEnd = parseUpdatedAtEpochMs(existing.endTime)
+                        if (exStart <= 0L || exEnd < exStart) continue
+                        val overlapStart = maxOf(candStart, exStart)
+                        val overlapEnd = minOf(candEnd, exEnd)
+                        val overlapMs = (overlapEnd - overlapStart).coerceAtLeast(0L)
+                        val minDur = minOf((candEnd - candStart).coerceAtLeast(1L), (exEnd - exStart).coerceAtLeast(1L))
+                        val isOverlap = overlapMs >= (minDur * 0.60) ||
+                            (kotlin.math.abs(candStart - exStart) <= 180_000L && kotlin.math.abs(candEnd - exEnd) <= 180_000L)
+                        if (isOverlap) {
+                            val winner = choosePreferredTrip(existing, cand)
+                            val loser = if (winner.id == existing.id) cand else existing
+                            keptForVehicle[idx] = winner
+                            droppedIds.add(loser.id)
+                            merged = true
+                            break
+                        }
+                    }
+                }
+                if (!merged) keptForVehicle.add(cand)
+            }
+            winners.addAll(keptForVehicle)
+        }
+        return (winners + unlogged) to droppedIds.distinct()
+    }
+
+    /**
+     * Merges duplicate parking spots recorded at the same time/place (e.g. head unit + phone)
+     * preserving phone pillar/photo/timer details and ensuring at most 1 active spot per vehicle.
+     */
+    internal fun consolidateParkingLogs(logs: List<ParkingLogEntity>): Pair<List<ParkingLogEntity>, List<String>> {
+        val result = mutableListOf<ParkingLogEntity>()
+        val droppedIds = mutableListOf<String>()
+
+        logs.groupBy { it.vehicleId }.values.forEach { vehicleLogs ->
+            val sorted = vehicleLogs.sortedByDescending {
+                maxOf(parseUpdatedAtEpochMs(it.savedAt), parseUpdatedAtEpochMs(it.updatedAt))
+            }
+            val mergedList = mutableListOf<ParkingLogEntity>()
+            for (cand in sorted) {
+                val candTime = parseUpdatedAtEpochMs(cand.savedAt).takeIf { it > 0L } ?: parseUpdatedAtEpochMs(cand.updatedAt)
+                var mergedIdx = -1
+                for (i in mergedList.indices) {
+                    val ex = mergedList[i]
+                    val exTime = parseUpdatedAtEpochMs(ex.savedAt).takeIf { it > 0L } ?: parseUpdatedAtEpochMs(ex.updatedAt)
+                    val timeClose = candTime > 0L && exTime > 0L && kotlin.math.abs(candTime - exTime) <= 180_000L
+                    val distClose = ParkingAndGeofenceEngine.distanceMeters(ex.lat, ex.lng, cand.lat, cand.lng) <= 80.0
+                    if (timeClose && distClose) {
+                        mergedIdx = i
+                        break
+                    }
+                }
+                if (mergedIdx >= 0) {
+                    val ex = mergedList[mergedIdx]
+                    val exUpd = parseUpdatedAtEpochMs(ex.updatedAt)
+                    val candUpd = parseUpdatedAtEpochMs(cand.updatedAt)
+                    val newer = if (candUpd > exUpd) cand else ex
+                    val older = if (newer.id == ex.id) cand else ex
+                    val pickSpecificPillar = listOf(newer.floorZonePillar, older.floorZonePillar)
+                        .firstOrNull { it.isNotBlank() && it != "จุดจอด GPS" }
+                        ?: newer.floorZonePillar.ifBlank { older.floorZonePillar }
+                    mergedList[mergedIdx] = newer.copy(
+                        floorZonePillar = pickSpecificPillar,
+                        localPhotoPath = newer.localPhotoPath.ifBlank { older.localPhotoPath },
+                        driveUrl = newer.driveUrl.ifBlank { older.driveUrl },
+                        timerMinutes = if (newer.timerMinutes > 0) newer.timerMinutes else older.timerMinutes,
+                        timerExpiresAtMs = newer.timerExpiresAtMs ?: older.timerExpiresAtMs,
+                        isActive = newer.isActive || older.isActive,
+                    )
+                    droppedIds.add(older.id)
+                } else {
+                    mergedList.add(cand)
+                }
+            }
+
+            val firstActiveIdx = mergedList.indexOfFirst { it.isActive }
+            val normalized = if (firstActiveIdx >= 0) {
+                mergedList.mapIndexed { idx, spot ->
+                    if (idx != firstActiveIdx && spot.isActive) spot.copy(isActive = false) else spot
+                }
+            } else {
+                mergedList
+            }
+            result.addAll(normalized)
+        }
+        return result to droppedIds.distinct()
     }
 
     private fun maintenanceCategoryFromName(raw: String): MaintenanceCategory? {

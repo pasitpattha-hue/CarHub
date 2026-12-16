@@ -38,6 +38,7 @@ export interface Vehicle {
   obdDeviceAddress: string;
   obdProtocol: 'bt_spp' | 'ble_gatt' | 'wifi_tcp' | 'mock';
   suggestedWalletId?: string;
+  updatedAt?: string;
 }
 
 export interface FuelLog {
@@ -75,6 +76,7 @@ export interface TripLog {
   checkpointEndOdo?: number;
   triggerSource: 'bt_stereo' | 'obd' | 'android_auto' | 'head_unit' | 'manual' | 'unlogged_gap';
   isReconciled: boolean;
+  updatedAt?: string;
 }
 
 export interface ObdTelemetry {
@@ -165,6 +167,7 @@ export interface ParkingLog {
   timerMinutes?: number;
   parkingFee: number;
   isActive: boolean;
+  updatedAt?: string;
 }
 
 export interface TollOtherLog {

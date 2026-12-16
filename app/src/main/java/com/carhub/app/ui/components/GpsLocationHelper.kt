@@ -21,6 +21,9 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
 
 fun hasLocationPermission(context: Context): Boolean {
     val fine = ContextCompat.checkSelfPermission(
@@ -57,6 +60,25 @@ fun isValidCoordinate(lat: Double, lng: Double): Boolean {
     if (!lat.isFinite() || !lng.isFinite()) return false
     if (lat !in -90.0..90.0 || lng !in -180.0..180.0) return false
     return abs(lat) >= 0.0001 || abs(lng) >= 0.0001
+}
+
+fun computeBearingDegrees(fromLat: Double, fromLng: Double, toLat: Double, toLng: Double): Float {
+    val phi1 = Math.toRadians(fromLat)
+    val phi2 = Math.toRadians(toLat)
+    val dLambda = Math.toRadians(toLng - fromLng)
+    val y = sin(dLambda) * cos(phi2)
+    val x = cos(phi1) * sin(phi2) - sin(phi1) * cos(phi2) * cos(dLambda)
+    val theta = Math.toDegrees(atan2(y, x))
+    return (((theta % 360.0) + 360.0) % 360.0).toFloat()
+}
+
+fun smoothHeadingDegrees(currentDeg: Float?, targetDeg: Float, alpha: Float = 0.35f): Float {
+    val normalizedTarget = ((targetDeg % 360f) + 360f) % 360f
+    if (currentDeg == null || !currentDeg.isFinite()) return normalizedTarget
+    val normalizedCurrent = ((currentDeg % 360f) + 360f) % 360f
+    val diff = ((normalizedTarget - normalizedCurrent + 540f) % 360f) - 180f
+    val next = normalizedCurrent + alpha * diff
+    return ((next % 360f) + 360f) % 360f
 }
 
 fun openAppPermissionSettings(context: Context) {

@@ -77,6 +77,7 @@ export function buildCarHubExportTabs(
         'obdDeviceAddress',
         'obdProtocol',
         'suggestedWalletId',
+        'updatedAt',
       ],
       rows: yearData.vehicles.map((v) => [
         v.vehicleId,
@@ -96,6 +97,7 @@ export function buildCarHubExportTabs(
         v.obdDeviceAddress,
         v.obdProtocol,
         v.suggestedWalletId ?? '',
+        v.updatedAt ?? '',
       ]),
     },
     {
@@ -155,6 +157,7 @@ export function buildCarHubExportTabs(
         'checkpointEndOdo',
         'triggerSource',
         'isReconciled',
+        'updatedAt',
       ],
       rows: yearData.tripLogs.map((t) => [
         t.tripId,
@@ -172,6 +175,7 @@ export function buildCarHubExportTabs(
         t.checkpointEndOdo ?? '',
         t.triggerSource,
         t.isReconciled ? 'TRUE' : 'FALSE',
+        t.updatedAt ?? '',
       ]),
     },
     {
@@ -329,6 +333,7 @@ export function buildCarHubExportTabs(
         'timerMinutes',
         'parkingFee',
         'isActive',
+        'updatedAt',
       ],
       rows: yearData.parkingLogs.map((p) => [
         p.parkingId,
@@ -343,6 +348,7 @@ export function buildCarHubExportTabs(
         p.timerMinutes ?? '',
         roundMoney(p.parkingFee),
         p.isActive ? 'TRUE' : 'FALSE',
+        p.updatedAt ?? '',
       ]),
     },
     {

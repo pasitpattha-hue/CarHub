@@ -279,6 +279,179 @@ function toNum(raw: string | undefined, fallback = 0): number {
   return Number.isFinite(n) ? n : fallback;
 }
 
+export function parseIsoEpochMs(raw?: string): number {
+  const s = (raw ?? '').trim();
+  if (!s) return 0;
+  const ms = Date.parse(s);
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+function haversineDistanceMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const r = 6371000;
+  const p1 = (lat1 * Math.PI) / 180;
+  const p2 = (lat2 * Math.PI) / 180;
+  const dp = ((lat2 - lat1) * Math.PI) / 180;
+  const dl = ((lng2 - lng1) * Math.PI) / 180;
+  const a = Math.sin(dp / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) ** 2;
+  return 2 * r * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+const TRIP_TRIGGER_PRIORITY: Record<TripLog['triggerSource'], number> = {
+  head_unit: 5,
+  obd: 4,
+  android_auto: 3,
+  bt_stereo: 2,
+  manual: 1,
+  unlogged_gap: 0,
+};
+
+function isTripManuallyEdited(t: TripLog): boolean {
+  const upd = parseIsoEpochMs(t.updatedAt);
+  const end = parseIsoEpochMs(t.endTime);
+  return upd > 0 && end > 0 && upd > end + 120_000;
+}
+
+function choosePreferredTrip(a: TripLog, b: TripLog): TripLog {
+  if (a.isReconciled !== b.isReconciled) return a.isReconciled ? a : b;
+  const aEdited = isTripManuallyEdited(a);
+  const bEdited = isTripManuallyEdited(b);
+  if (aEdited !== bEdited) return aEdited ? a : b;
+  if (aEdited && bEdited) {
+    const aUpd = parseIsoEpochMs(a.updatedAt);
+    const bUpd = parseIsoEpochMs(b.updatedAt);
+    if (aUpd !== bUpd) return aUpd > bUpd ? a : b;
+  }
+  const aPri = TRIP_TRIGGER_PRIORITY[a.triggerSource] ?? 1;
+  const bPri = TRIP_TRIGGER_PRIORITY[b.triggerSource] ?? 1;
+  if (aPri !== bPri) return aPri > bPri ? a : b;
+  if (Math.abs(a.rawGpsKm - b.rawGpsKm) > 0.05) return a.rawGpsKm > b.rawGpsKm ? a : b;
+  return parseIsoEpochMs(a.updatedAt) >= parseIsoEpochMs(b.updatedAt) ? a : b;
+}
+
+export function deduplicateOverlappingTrips(trips: TripLog[]): {
+  kept: TripLog[];
+  droppedIds: string[];
+} {
+  const unlogged = trips.filter((t) => t.triggerSource === 'unlogged_gap');
+  const normal = trips.filter((t) => t.triggerSource !== 'unlogged_gap');
+  const kept: TripLog[] = [];
+  const droppedIds: string[] = [];
+
+  const byVehicle = new Map<string, TripLog[]>();
+  for (const t of normal) {
+    const list = byVehicle.get(t.vehicleId) ?? [];
+    list.push(t);
+    byVehicle.set(t.vehicleId, list);
+  }
+
+  for (const vehicleTrips of byVehicle.values()) {
+    const sorted = [...vehicleTrips].sort(
+      (a, b) => parseIsoEpochMs(a.startTime) - parseIsoEpochMs(b.startTime)
+    );
+    const vehicleKept: TripLog[] = [];
+    for (const cand of sorted) {
+      const cStart = parseIsoEpochMs(cand.startTime);
+      const cEnd = parseIsoEpochMs(cand.endTime);
+      let merged = false;
+      if (cStart > 0 && cEnd >= cStart) {
+        for (let i = 0; i < vehicleKept.length; i += 1) {
+          const ex = vehicleKept[i];
+          const eStart = parseIsoEpochMs(ex.startTime);
+          const eEnd = parseIsoEpochMs(ex.endTime);
+          if (eStart <= 0 || eEnd < eStart) continue;
+          const overlapMs = Math.max(0, Math.min(cEnd, eEnd) - Math.max(cStart, eStart));
+          const minDur = Math.max(1, Math.min(cEnd - cStart, eEnd - eStart));
+          const isOverlap =
+            overlapMs >= minDur * 0.6 ||
+            (Math.abs(cStart - eStart) <= 180_000 && Math.abs(cEnd - eEnd) <= 180_000);
+          if (isOverlap) {
+            const winner = choosePreferredTrip(ex, cand);
+            const loser = winner.tripId === ex.tripId ? cand : ex;
+            vehicleKept[i] = winner;
+            droppedIds.push(loser.tripId);
+            merged = true;
+            break;
+          }
+        }
+      }
+      if (!merged) vehicleKept.push(cand);
+    }
+    kept.push(...vehicleKept);
+  }
+
+  return { kept: [...kept, ...unlogged], droppedIds: [...new Set(droppedIds)] };
+}
+
+export function consolidateParkingLogs(logs: ParkingLog[]): {
+  kept: ParkingLog[];
+  droppedIds: string[];
+} {
+  const kept: ParkingLog[] = [];
+  const droppedIds: string[] = [];
+  const byVehicle = new Map<string, ParkingLog[]>();
+  for (const p of logs) {
+    const list = byVehicle.get(p.vehicleId) ?? [];
+    list.push(p);
+    byVehicle.set(p.vehicleId, list);
+  }
+
+  for (const vLogs of byVehicle.values()) {
+    const sorted = [...vLogs].sort(
+      (a, b) =>
+        Math.max(parseIsoEpochMs(b.parkedAt), parseIsoEpochMs(b.updatedAt)) -
+        Math.max(parseIsoEpochMs(a.parkedAt), parseIsoEpochMs(a.updatedAt))
+    );
+    const merged: ParkingLog[] = [];
+    for (const cand of sorted) {
+      const cTime = parseIsoEpochMs(cand.parkedAt) || parseIsoEpochMs(cand.updatedAt);
+      let hitIdx = -1;
+      for (let i = 0; i < merged.length; i += 1) {
+        const ex = merged[i];
+        const eTime = parseIsoEpochMs(ex.parkedAt) || parseIsoEpochMs(ex.updatedAt);
+        const timeClose = cTime > 0 && eTime > 0 && Math.abs(cTime - eTime) <= 180_000;
+        const distClose = haversineDistanceMeters(ex.lat, ex.lng, cand.lat, cand.lng) <= 80;
+        if (timeClose && distClose) {
+          hitIdx = i;
+          break;
+        }
+      }
+      if (hitIdx >= 0) {
+        const ex = merged[hitIdx];
+        const newer = parseIsoEpochMs(cand.updatedAt) > parseIsoEpochMs(ex.updatedAt) ? cand : ex;
+        const older = newer.parkingId === ex.parkingId ? cand : ex;
+        const pillar =
+          [newer.floorZonePillar, older.floorZonePillar].find(
+            (x) => Boolean(x) && x !== 'จุดจอด GPS'
+          ) ||
+          newer.floorZonePillar ||
+          older.floorZonePillar;
+        merged[hitIdx] = {
+          ...newer,
+          floorZonePillar: pillar,
+          localPhotoPath: newer.localPhotoPath || older.localPhotoPath,
+          driveUrl: newer.driveUrl || older.driveUrl,
+          timerMinutes:
+            (newer.timerMinutes ?? 0) > 0 ? newer.timerMinutes : older.timerMinutes,
+          isActive: newer.isActive || older.isActive,
+        };
+        droppedIds.push(older.parkingId);
+      } else {
+        merged.push(cand);
+      }
+    }
+    const firstActiveIdx = merged.findIndex((p) => p.isActive);
+    kept.push(
+      ...merged.map((p, idx) =>
+        firstActiveIdx >= 0 && idx !== firstActiveIdx && p.isActive
+          ? { ...p, isActive: false }
+          : p
+      )
+    );
+  }
+
+  return { kept, droppedIds: [...new Set(droppedIds)] };
+}
+
 function mergeById<T>(local: T[], remote: T[], getId: (item: T) => string, mergeItem?: (loc: T, rem: T) => T): T[] {
   const map = new Map<string, T>();
   for (const item of local) {
@@ -466,6 +639,7 @@ export function mergeRemoteSheetsIntoYearData(
         obdDeviceAddress: m.obddeviceaddress || '',
         obdProtocol,
         ...(m.suggestedwalletid ? { suggestedWalletId: m.suggestedwalletid } : {}),
+        ...(m.updatedat ? { updatedAt: m.updatedat } : {}),
       };
     })
     .filter((v): v is Vehicle => v !== null);
@@ -498,7 +672,7 @@ export function mergeRemoteSheetsIntoYearData(
   const remoteTrips: TripLog[] = rowsToMaps(sheets.TRIP_LOGS)
     .map((m): TripLog | null => {
       const tripId = m.tripid || m.id;
-      if (!tripId) return null;
+      if (!tripId || deletedIds.has(tripId)) return null;
       const start = m.startedat || m.starttime || '';
       const trigRaw = (m.triggersource || 'manual').toLowerCase();
       const triggerSource: TripLog['triggerSource'] =
@@ -529,6 +703,7 @@ export function mergeRemoteSheetsIntoYearData(
         ...(m.checkpointendodo ? { checkpointEndOdo: roundMoney(toNum(m.checkpointendodo, 0)) } : {}),
         triggerSource,
         isReconciled: toBool(m.reconciled || m.isreconciled, false),
+        ...(m.updatedat ? { updatedAt: m.updatedat } : {}),
       };
     })
     .filter((t): t is TripLog => t !== null);
@@ -595,7 +770,7 @@ export function mergeRemoteSheetsIntoYearData(
   const remoteParking: ParkingLog[] = rowsToMaps(sheets.PARKING_LOGS)
     .map((m): ParkingLog | null => {
       const parkingId = m.parkingid || m.id;
-      if (!parkingId) return null;
+      if (!parkingId || deletedIds.has(parkingId)) return null;
       return {
         parkingId,
         vehicleId: m.vehicleid || '',
@@ -609,6 +784,7 @@ export function mergeRemoteSheetsIntoYearData(
         ...(m.timerminutes ? { timerMinutes: toNum(m.timerminutes, 0) } : {}),
         parkingFee: roundMoney(toNum(m.parkingfee, 0)),
         isActive: toBool(m.isactive, false),
+        ...(m.updatedat ? { updatedAt: m.updatedat } : {}),
       };
     })
     .filter((p): p is ParkingLog => p !== null);
@@ -821,6 +997,38 @@ export function mergeRemoteSheetsIntoYearData(
     return true;
   });
 
+  const mergedTripsRaw = mergeById(
+    baseTripLogs.filter((t) => !deletedIds.has(t.tripId)),
+    remoteTrips,
+    (t) => t.tripId,
+    (loc, rem) => {
+      const locMs = parseIsoEpochMs(loc.updatedAt);
+      const remMs = parseIsoEpochMs(rem.updatedAt);
+      if (locMs > 0 && remMs > 0 && locMs !== remMs) {
+        return remMs > locMs ? rem : loc;
+      }
+      if (rem.isReconciled && !loc.isReconciled) return rem;
+      if (loc.isReconciled && !rem.isReconciled) return loc;
+      return rem;
+    }
+  );
+  const { kept: dedupedTrips } = deduplicateOverlappingTrips(mergedTripsRaw);
+
+  const mergedParkingRaw = mergeById(
+    baseParking.filter((p) => !deletedIds.has(p.parkingId)),
+    remoteParking,
+    (p) => p.parkingId,
+    (loc, rem) => {
+      const locMs = parseIsoEpochMs(loc.updatedAt);
+      const remMs = parseIsoEpochMs(rem.updatedAt);
+      if (locMs > 0 && remMs > 0 && locMs !== remMs) {
+        return remMs > locMs ? rem : loc;
+      }
+      return rem;
+    }
+  );
+  const { kept: consolidatedParking } = consolidateParkingLogs(mergedParkingRaw);
+
   return {
     ...current,
     vehicles:
@@ -829,20 +1037,27 @@ export function mergeRemoteSheetsIntoYearData(
             baseVehicles,
             remoteVehicles,
             (v) => v.vehicleId,
-            (loc, rem) => ({
-              ...loc,
-              ...rem,
-              currentOdoKm: Math.max(loc.currentOdoKm, rem.currentOdoKm),
-            })
+            (loc, rem) => {
+              const locMs = parseIsoEpochMs(loc.updatedAt);
+              const remMs = parseIsoEpochMs(rem.updatedAt);
+              if (locMs > 0 && remMs > 0 && locMs !== remMs) {
+                return remMs > locMs ? rem : loc;
+              }
+              return {
+                ...loc,
+                ...rem,
+                currentOdoKm: Math.max(loc.currentOdoKm, rem.currentOdoKm),
+              };
+            }
           )
         : baseVehicles,
     fuelLogs: mergeById(baseFuelLogs, remoteFuelLogs, (f) => f.fuelLogId),
-    tripLogs: mergeById(baseTripLogs, remoteTrips, (t) => t.tripId),
+    tripLogs: dedupedTrips,
     obdTelemetry: mergeById(baseObd, remoteObd, (o) => o.telemetryId),
     dtcLogs: mergeById(baseDtcs, remoteDtcs, (d) => d.dtcId),
     maintenanceSchedules: mergeById(baseSchedules, remoteSchedules, (s) => s.scheduleId),
     maintenanceLogs: mergeById(baseMaintLogs, remoteMaintLogs, (m) => m.maintenanceId),
-    parkingLogs: mergeById(baseParking, remoteParking, (p) => p.parkingId),
+    parkingLogs: consolidatedParking,
     tollsOther: mergeById(baseTolls, remoteTolls, (t) => t.tollId),
     emergencyDocs: mergeById(baseDocs, remoteDocs, (e) => e.docId),
     geofences: mergeById(baseGeofences, filteredRemoteGeofences, (g) => g.geofenceId),

@@ -28,9 +28,11 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import androidx.core.location.LocationListenerCompat
 import com.carhub.app.MainActivity
+import com.carhub.app.ui.components.computeBearingDegrees
 import com.carhub.app.ui.components.isValidCoordinate
 import com.carhub.app.ui.components.nativeLocationProviderOrder
 import com.carhub.app.ui.components.resolveCurrentGpsLocation
+import com.carhub.app.ui.components.smoothHeadingDegrees
 import com.carhub.app.data.local.CarHubDao
 import com.carhub.app.data.local.CarHubDatabase
 import com.carhub.app.data.local.GeofenceEntity
@@ -145,6 +147,7 @@ class CarTripForegroundService : Service() {
     private var hasFix = false
     private var rawGpsKm = 0.0
     private var currentSpeedKmh = 0.0
+    private var currentHeadingDeg: Float? = null
     private var lastGpsProviderFixMs = 0L
     private var lastFixEpochMs = 0L
     private var lastCheckpointKm = 0.0
@@ -312,6 +315,18 @@ class CarTripForegroundService : Service() {
             if (dtSec in 0.5..10.0) {
                 currentSpeedKmh = roundMoney(((distMeters / dtSec) * 3.6).coerceAtLeast(0.0))
             }
+        }
+        val candidateBearing: Float? = when {
+            loc.hasBearing() && (!loc.hasSpeed() || loc.speed >= 1.0f) -> {
+                ((loc.bearing % 360f) + 360f) % 360f
+            }
+            hasFix && prevLat != null && prevLng != null && distMeters >= 5.0 -> {
+                computeBearingDegrees(prevLat, prevLng, loc.latitude, loc.longitude)
+            }
+            else -> null
+        }
+        if (candidateBearing != null && (currentSpeedKmh >= 3.5 || distMeters >= 5.0)) {
+            currentHeadingDeg = smoothHeadingDegrees(currentHeadingDeg, candidateBearing)
         }
         lastFixEpochMs = nowMs
         evaluateHomeGeofenceArrival(loc.latitude, loc.longitude)
@@ -513,6 +528,7 @@ class CarTripForegroundService : Service() {
             tripStartEpochMs = System.currentTimeMillis()
             rawGpsKm = 0.0
             currentSpeedKmh = 0.0
+            currentHeadingDeg = null
             lastCheckpointKm = 0.0
             lastCheckpointTimeMs = tripStartEpochMs
             sessionBaselineOdoKm = 0.0
@@ -833,6 +849,7 @@ class CarTripForegroundService : Service() {
             isTripActive = false
             activeTriggers.clear()
             currentSpeedKmh = 0.0
+            currentHeadingDeg = null
             sessionBaselineOdoKm = 0.0
             lastSessionResetId = 0L
             LiveDriveBus.activeDrive.value = ActiveDriveSnapshot()
@@ -951,6 +968,7 @@ class CarTripForegroundService : Service() {
             startedAtEpochMs = tripStartEpochMs,
             lastLat = lastLat,
             lastLng = lastLng,
+            liveHeadingDeg = currentHeadingDeg,
             arrivedHomeGeofenceName = arrivedHomeFenceName,
             baselineOdoKm = sessionBaselineOdoKm,
             sessionResetId = lastSessionResetId,
@@ -1042,6 +1060,7 @@ class CarTripForegroundService : Service() {
         activeVehicleEntity = null
         activeTriggers.clear()
         currentSpeedKmh = 0.0
+        currentHeadingDeg = null
         sessionBaselineOdoKm = 0.0
         lastSessionResetId = 0L
         LiveDriveBus.activeDrive.value = ActiveDriveSnapshot()

@@ -197,6 +197,12 @@ interface CarHubDao {
     @Query("DELETE FROM trip_logs WHERE vehicleId = :vehicleId")
     suspend fun deleteTripsByVehicle(vehicleId: String)
 
+    @Query("DELETE FROM trip_logs WHERE id = :tripId")
+    suspend fun deleteTripById(tripId: String)
+
+    @Query("DELETE FROM parking_logs WHERE id = :parkingId")
+    suspend fun deleteParkingById(parkingId: String)
+
     @Query("DELETE FROM obd_telemetry WHERE vehicleId = :vehicleId")
     suspend fun deleteObdByVehicle(vehicleId: String)
 

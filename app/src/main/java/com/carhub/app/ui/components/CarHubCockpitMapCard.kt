@@ -40,6 +40,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.CenterFocusStrong
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.LocalParking
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Navigation
@@ -61,9 +62,11 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -120,6 +123,7 @@ private val cockpitTileCache = LruCache<String, ByteArray>(96)
 fun CarHubCockpitMapCard(
     liveLat: Double?,
     liveLng: Double?,
+    liveHeadingDeg: Float? = null,
     activeParkingLat: Double?,
     activeParkingLng: Double?,
     activeParkingLabel: String?,
@@ -139,6 +143,8 @@ fun CarHubCockpitMapCard(
 
     var carLat by remember { mutableDoubleStateOf(liveLat ?: activeParkingLat ?: 13.7563) }
     var carLng by remember { mutableDoubleStateOf(liveLng ?: activeParkingLng ?: 100.5018) }
+    var carHeadingDeg by remember { mutableFloatStateOf(liveHeadingDeg ?: 0f) }
+    var headingUpMode by rememberSaveable { mutableStateOf(true) }
     var hasRealGpsFix by remember {
         mutableStateOf(liveLat != null && liveLng != null && isValidCoordinate(liveLat, liveLng))
     }
@@ -152,11 +158,14 @@ fun CarHubCockpitMapCard(
     var isSearching by remember { mutableStateOf(false) }
     var mapWebViewRef by remember { mutableStateOf<WebView?>(null) }
 
-    LaunchedEffect(liveLat, liveLng) {
+    LaunchedEffect(liveLat, liveLng, liveHeadingDeg) {
         if (liveLat != null && liveLng != null && isValidCoordinate(liveLat, liveLng)) {
             carLat = liveLat
             carLng = liveLng
             hasRealGpsFix = true
+        }
+        if (liveHeadingDeg != null && liveHeadingDeg.isFinite()) {
+            carHeadingDeg = liveHeadingDeg
         }
     }
 
@@ -168,6 +177,9 @@ fun CarHubCockpitMapCard(
                 carLat = loc.latitude
                 carLng = loc.longitude
                 hasRealGpsFix = true
+                if (loc.hasBearing() && (!loc.hasSpeed() || loc.speed >= 1.0f)) {
+                    carHeadingDeg = smoothHeadingDegrees(carHeadingDeg, loc.bearing)
+                }
                 if (loc.hasSpeed()) {
                     onStandbySpeedChange?.invoke((loc.speed * 3.6).coerceAtLeast(0.0))
                 }
@@ -184,14 +196,34 @@ fun CarHubCockpitMapCard(
         } else {
             val lm = runCatching { context.getSystemService(android.content.Context.LOCATION_SERVICE) as? LocationManager }.getOrNull()
             val fusedClient = runCatching { LocationServices.getFusedLocationProviderClient(context) }.getOrNull()
+            var prevStandbyLat: Double? = null
+            var prevStandbyLng: Double? = null
 
             fun acceptStandbyFix(loc: Location) {
                 if (!isValidCoordinate(loc.latitude, loc.longitude)) return
+                val pLat = prevStandbyLat
+                val pLng = prevStandbyLng
+                val distM = if (pLat != null && pLng != null) {
+                    com.carhub.app.domain.ParkingAndGeofenceEngine.distanceMeters(pLat, pLng, loc.latitude, loc.longitude)
+                } else {
+                    0.0
+                }
+                val speedKmhVal = if (loc.hasSpeed()) (loc.speed * 3.6).coerceAtLeast(0.0) else 0.0
+                val candidateBearing: Float? = when {
+                    loc.hasBearing() && (!loc.hasSpeed() || loc.speed >= 1.0f) -> loc.bearing
+                    pLat != null && pLng != null && distM >= 5.0 -> computeBearingDegrees(pLat, pLng, loc.latitude, loc.longitude)
+                    else -> null
+                }
+                if (candidateBearing != null && (speedKmhVal >= 3.5 || distM >= 5.0)) {
+                    carHeadingDeg = smoothHeadingDegrees(carHeadingDeg, candidateBearing)
+                }
+                prevStandbyLat = loc.latitude
+                prevStandbyLng = loc.longitude
                 carLat = loc.latitude
                 carLng = loc.longitude
                 hasRealGpsFix = true
                 if (loc.hasSpeed()) {
-                    onStandbySpeedChange?.invoke((loc.speed * 3.6).coerceAtLeast(0.0))
+                    onStandbySpeedChange?.invoke(speedKmhVal)
                 }
             }
 
@@ -231,7 +263,18 @@ fun CarHubCockpitMapCard(
         }
     }
 
-    LaunchedEffect(carLat, carLng, destLat, destLng, activeParkingLat, activeParkingLng, followCar, mapWebViewRef) {
+    LaunchedEffect(
+        carLat,
+        carLng,
+        carHeadingDeg,
+        headingUpMode,
+        destLat,
+        destLng,
+        activeParkingLat,
+        activeParkingLng,
+        followCar,
+        mapWebViewRef,
+    ) {
         val webView = mapWebViewRef ?: return@LaunchedEffect
         val dLatStr = destLat?.let { String.format(Locale.US, "%.6f", it) } ?: "null"
         val dLngStr = destLng?.let { String.format(Locale.US, "%.6f", it) } ?: "null"
@@ -239,7 +282,7 @@ fun CarHubCockpitMapCard(
         val pLngStr = activeParkingLng?.let { String.format(Locale.US, "%.6f", it) } ?: "null"
         val js = String.format(
             Locale.US,
-            "if (window.updateCockpitMap) window.updateCockpitMap(%.6f, %.6f, %s, %s, %s, %s, %s);",
+            "if (window.updateCockpitMap) window.updateCockpitMap(%.6f, %.6f, %s, %s, %s, %s, %s, %.2f, %s);",
             carLat,
             carLng,
             dLatStr,
@@ -247,6 +290,8 @@ fun CarHubCockpitMapCard(
             pLatStr,
             pLngStr,
             if (followCar) "true" else "false",
+            carHeadingDeg,
+            if (headingUpMode) "true" else "false",
         )
         webView.evaluateJavascript(js, null)
     }
@@ -489,11 +534,27 @@ fun CarHubCockpitMapCard(
                     }
                 }
 
-                FilledTonalIconButton(
-                    onClick = ::handleRecenterClick,
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp).size(36.dp),
+                Row(
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Icon(Icons.Default.CenterFocusStrong, contentDescription = "กลับตำแหน่งรถ", modifier = Modifier.size(18.dp))
+                    FilledTonalIconButton(
+                        onClick = { headingUpMode = !headingUpMode },
+                        modifier = Modifier.size(36.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (headingUpMode) Icons.Default.Navigation else Icons.Default.Explore,
+                            contentDescription = if (headingUpMode) "แผนที่ตามหัวรถ" else "แผนที่ทิศเหนือ",
+                            tint = if (headingUpMode) Color(0xFF10B981) else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    FilledTonalIconButton(
+                        onClick = ::handleRecenterClick,
+                        modifier = Modifier.size(36.dp),
+                    ) {
+                        Icon(Icons.Default.CenterFocusStrong, contentDescription = "กลับตำแหน่งรถ", modifier = Modifier.size(18.dp))
+                    }
                 }
             } else {
             // Bottom-Left Destination / Parking Info Banner
@@ -572,6 +633,17 @@ fun CarHubCockpitMapCard(
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilledTonalIconButton(
+                        onClick = { headingUpMode = !headingUpMode },
+                        modifier = Modifier.size(btnSize),
+                    ) {
+                        Icon(
+                            imageVector = if (headingUpMode) Icons.Default.Navigation else Icons.Default.Explore,
+                            contentDescription = if (headingUpMode) "แผนที่ตามหัวรถ" else "แผนที่ทิศเหนือ",
+                            tint = if (headingUpMode) Color(0xFF10B981) else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(iconSize),
+                        )
+                    }
                     FilledTonalIconButton(
                         onClick = ::handleRecenterClick,
                         modifier = Modifier.size(btnSize),
@@ -804,6 +876,7 @@ private fun buildCockpitMapHtml(initLat: Double, initLng: Double, isDarkMap: Boo
             body.dark-map, body.dark-map #map { background: #0b1120; }
             body.light-map, body.light-map #map { background: #e2e8f0; }
             #map { position: relative; width: 100vw; height: 100vh; overflow: hidden; }
+            #mapRotator { position: absolute; left: 0; top: 0; transform-origin: 50%% 50%%; transition: transform 0.22s ease-out; will-change: transform; }
             body.dark-map #grid { position: absolute; inset: 0; background-image: linear-gradient(to right, rgba(56,189,248,0.10) 1px, transparent 1px), linear-gradient(to bottom, rgba(56,189,248,0.10) 1px, transparent 1px); background-size: 36px 36px; }
             body.light-map #grid { position: absolute; inset: 0; background-image: linear-gradient(to right, rgba(100,116,139,0.16) 1px, transparent 1px), linear-gradient(to bottom, rgba(100,116,139,0.16) 1px, transparent 1px); background-size: 36px 36px; }
             #tiles { position: absolute; inset: 0; overflow: hidden; }
@@ -815,8 +888,10 @@ private fun buildCockpitMapHtml(initLat: Double, initLng: Double, isDarkMap: Boo
         </head>
         <body class="$initialBodyClass">
           <div id="map">
-            <div id="grid"></div>
-            <div id="tiles"></div>
+            <div id="mapRotator">
+              <div id="grid"></div>
+              <div id="tiles"></div>
+            </div>
             <svg id="overlay" width="100%%" height="100%%">
               <g id="parkPin" style="display:none">
                 <circle cx="0" cy="0" r="13" fill="#0d9488" stroke="#ffffff" stroke-width="2.5"/>
@@ -827,14 +902,15 @@ private fun buildCockpitMapHtml(initLat: Double, initLng: Double, isDarkMap: Boo
                 <circle cx="0" cy="-14" r="4.5" fill="#ffffff" />
               </g>
               <g id="carPin">
-                <circle cx="0" cy="0" r="22" fill="rgba(52,211,153,0.22)" />
-                <circle cx="0" cy="0" r="10" fill="#10b981" stroke="#ffffff" stroke-width="3" />
+                <circle cx="0" cy="0" r="24" fill="rgba(16,185,129,0.22)" />
+                <path d="M0,-20 L13,12 L0,5 L-13,12 Z" fill="#10b981" stroke="#ffffff" stroke-width="2.5" stroke-linejoin="round" />
               </g>
             </svg>
           </div>
           <script>
             (function() {
               var mapEl = document.getElementById('map');
+              var rotatorEl = document.getElementById('mapRotator');
               var tilesEl = document.getElementById('tiles');
               var carPin = document.getElementById('carPin');
               var destPin = document.getElementById('destPin');
@@ -849,7 +925,11 @@ private fun buildCockpitMapHtml(initLat: Double, initLng: Double, isDarkMap: Boo
                 destLng: null,
                 parkLat: null,
                 parkLng: null,
-                zoom: 16
+                zoom: 16,
+                heading: 0,
+                headingUp: true,
+                followCar: true,
+                renderedMapAngle: 0
               };
 
               function clampLat(lat) { return Math.max(-85.0511, Math.min(85.0511, lat)); }
@@ -871,30 +951,54 @@ private fun buildCockpitMapHtml(initLat: Double, initLng: Double, isDarkMap: Boo
                 return { lat: lat, lng: lng };
               }
 
-              function placePin(el, lat, lng, centerWorld, w, h) {
+              function activeAnchor(w, h) {
+                return {
+                  x: w / 2,
+                  y: (state.headingUp && state.followCar) ? (h * 0.62) : (h / 2)
+                };
+              }
+
+              function placePin(el, lat, lng, centerWorld, anchor, angleDeg, pinRotateDeg) {
                 if (lat === null || lng === null) {
                   el.style.display = 'none';
                   return;
                 }
                 el.style.display = 'block';
                 var pt = latLngToWorld(lat, lng, state.zoom);
-                var sx = (w / 2) + (pt.x - centerWorld.x);
-                var sy = (h / 2) + (pt.y - centerWorld.y);
-                el.setAttribute('transform', 'translate(' + sx + ',' + sy + ')');
+                var dx = pt.x - centerWorld.x;
+                var dy = pt.y - centerWorld.y;
+                var rad = angleDeg * Math.PI / 180;
+                var cosR = Math.cos(rad);
+                var sinR = Math.sin(rad);
+                var sx = anchor.x + (dx * cosR - dy * sinR);
+                var sy = anchor.y + (dx * sinR + dy * cosR);
+                el.setAttribute('transform', 'translate(' + sx + ',' + sy + ') rotate(' + pinRotateDeg + ')');
               }
 
               function render() {
                 var w = mapEl.clientWidth || 400;
                 var h = mapEl.clientHeight || 300;
+                var anchor = activeAnchor(w, h);
+                var targetMapAngle = state.headingUp ? -state.heading : 0;
+                var diff = ((targetMapAngle - state.renderedMapAngle) %% 360 + 540) %% 360 - 180;
+                state.renderedMapAngle += diff;
+
+                var rotSize = Math.ceil(Math.hypot(w, h)) + 512;
+                rotatorEl.style.width = rotSize + 'px';
+                rotatorEl.style.height = rotSize + 'px';
+                rotatorEl.style.left = Math.round(anchor.x - rotSize / 2) + 'px';
+                rotatorEl.style.top = Math.round(anchor.y - rotSize / 2) + 'px';
+                rotatorEl.style.transform = 'rotate(' + state.renderedMapAngle.toFixed(1) + 'deg)';
+
                 var centerWorld = latLngToWorld(state.viewLat, state.viewLng, state.zoom);
-                var topLeftX = centerWorld.x - w / 2;
-                var topLeftY = centerWorld.y - h / 2;
+                var topLeftX = centerWorld.x - rotSize / 2;
+                var topLeftY = centerWorld.y - rotSize / 2;
                 var maxTiles = Math.pow(2, state.zoom);
 
                 var startCol = Math.floor(topLeftX / 256);
-                var endCol = Math.floor((topLeftX + w) / 256);
+                var endCol = Math.floor((topLeftX + rotSize) / 256);
                 var startRow = Math.floor(topLeftY / 256);
-                var endRow = Math.floor((topLeftY + h) / 256);
+                var endRow = Math.floor((topLeftY + rotSize) / 256);
 
                 tilesEl.innerHTML = '';
                 for (var col = startCol; col <= endCol; col++) {
@@ -911,18 +1015,26 @@ private fun buildCockpitMapHtml(initLat: Double, initLng: Double, isDarkMap: Boo
                   }
                 }
 
-                placePin(parkPin, state.parkLat, state.parkLng, centerWorld, w, h);
-                placePin(destPin, state.destLat, state.destLng, centerWorld, w, h);
-                placePin(carPin, state.carLat, state.carLng, centerWorld, w, h);
+                var carPinAngle = state.headingUp ? 0 : state.heading;
+                placePin(parkPin, state.parkLat, state.parkLng, centerWorld, anchor, state.renderedMapAngle, 0);
+                placePin(destPin, state.destLat, state.destLng, centerWorld, anchor, state.renderedMapAngle, 0);
+                placePin(carPin, state.carLat, state.carLng, centerWorld, anchor, state.renderedMapAngle, carPinAngle);
               }
 
-              window.updateCockpitMap = function(carLat, carLng, destLat, destLng, parkLat, parkLng, followCar) {
+              window.updateCockpitMap = function(carLat, carLng, destLat, destLng, parkLat, parkLng, followCar, headingDeg, headingUp) {
                 state.carLat = carLat;
                 state.carLng = carLng;
                 state.destLat = destLat;
                 state.destLng = destLng;
                 state.parkLat = parkLat;
                 state.parkLng = parkLng;
+                state.followCar = !!followCar;
+                if (typeof headingDeg === 'number' && isFinite(headingDeg)) {
+                  state.heading = headingDeg;
+                }
+                if (typeof headingUp === 'boolean') {
+                  state.headingUp = headingUp;
+                }
                 if (followCar) {
                   state.viewLat = carLat;
                   state.viewLng = carLng;
@@ -961,8 +1073,14 @@ private fun buildCockpitMapHtml(initLat: Double, initLng: Double, isDarkMap: Boo
                 var dx = e.clientX - startX;
                 var dy = e.clientY - startY;
                 if (Math.abs(dx) > 6 || Math.abs(dy) > 6) {
+                  state.followCar = false;
                   if (window.CarHubCockpitMapBridge) window.CarHubCockpitMapBridge.onUserDrag();
-                  var nextLatLng = worldToLatLng(startCenterWorld.x - dx, startCenterWorld.y - dy, state.zoom);
+                  var rad = state.renderedMapAngle * Math.PI / 180;
+                  var cosR = Math.cos(rad);
+                  var sinR = Math.sin(rad);
+                  var worldDx = dx * cosR + dy * sinR;
+                  var worldDy = -dx * sinR + dy * cosR;
+                  var nextLatLng = worldToLatLng(startCenterWorld.x - worldDx, startCenterWorld.y - worldDy, state.zoom);
                   state.viewLat = nextLatLng.lat;
                   state.viewLng = nextLatLng.lng;
                   render();

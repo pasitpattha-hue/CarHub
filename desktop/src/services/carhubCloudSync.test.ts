@@ -157,4 +157,119 @@ describe('carhubCloudSync 12-tab bidirectional engine', () => {
 
     expect(merged.maintenanceSchedules).toHaveLength(0);
   });
+
+  it('enforces Last-Write-Wins across devices even when edited ODO decreases, and deduplicates overlapping trips/parking', () => {
+    const seed = createDummyDataset();
+    const baseYear = seed.yearArchives[seed.activeYear];
+    const baseVehicle = baseYear.vehicles[0];
+    const yearWithLocalTypo = {
+      ...baseYear,
+      vehicles: [
+        {
+          ...baseVehicle,
+          currentOdoKm: 99999,
+          updatedAt: '2026-12-16T08:00:00Z',
+        },
+      ],
+      tripLogs: [
+        {
+          tripId: 'trip_bt_local',
+          vehicleId: baseVehicle.vehicleId,
+          date: '2026-12-16',
+          startTime: '2026-12-16T08:00:00Z',
+          endTime: '2026-12-16T08:25:00Z',
+          originLabel: '',
+          destinationLabel: '',
+          rawGpsKm: 12.1,
+          adjustedOdoKm: 12.1,
+          scaleFactor: 1.0,
+          checkpointStartOdo: 40000,
+          triggerSource: 'bt_stereo' as const,
+          isReconciled: false,
+          updatedAt: '2026-12-16T08:25:00Z',
+        },
+      ],
+      parkingLogs: [
+        {
+          parkingId: 'park_phone_local',
+          vehicleId: baseVehicle.vehicleId,
+          parkedAt: '2026-12-16T08:26:00Z',
+          locationName: '2F B4',
+          floorZonePillar: '2F B4',
+          lat: 13.7563,
+          lng: 100.5018,
+          localPhotoPath: 'pillar.jpg',
+          timerMinutes: 90,
+          parkingFee: 0,
+          isActive: true,
+          updatedAt: '2026-12-16T08:27:00Z',
+        },
+      ],
+    };
+
+    const sheets = buildTwelveTabPayload(yearWithLocalTypo);
+    const updatedAtColVeh = sheets.VEHICLES[0].indexOf('updatedAt');
+    const odoColVeh = sheets.VEHICLES[0].indexOf('currentOdoKm');
+    const remoteVehicleRow = sheets.VEHICLES[1].map((cell, idx) =>
+      idx === odoColVeh
+        ? '41250'
+        : idx === updatedAtColVeh
+          ? '2026-12-16T09:00:00.500Z'
+          : cell
+    );
+
+    const merged = mergeRemoteSheetsIntoYearData(yearWithLocalTypo, {
+      ...sheets,
+      VEHICLES: [sheets.VEHICLES[0], remoteVehicleRow],
+      TRIP_LOGS: [
+        ...sheets.TRIP_LOGS,
+        [
+          'trip_hu_remote',
+          baseVehicle.vehicleId,
+          '2026-12-16',
+          '2026-12-16T08:00:10Z',
+          '2026-12-16T08:25:15Z',
+          '',
+          '',
+          '12.30',
+          '',
+          '12.30',
+          '1.0',
+          '40000',
+          '40012.30',
+          'head_unit',
+          'FALSE',
+          '2026-12-16T08:25:15Z',
+        ],
+      ],
+      PARKING_LOGS: [
+        ...sheets.PARKING_LOGS,
+        [
+          'park_hu_remote',
+          baseVehicle.vehicleId,
+          '2026-12-16T08:25:50Z',
+          'จุดจอด GPS',
+          'จุดจอด GPS',
+          '13.75632',
+          '100.50181',
+          '',
+          '',
+          '',
+          '0',
+          'TRUE',
+          '2026-12-16T08:25:50Z',
+        ],
+      ],
+    });
+
+    // Newer remote timestamp wins even though 41,250 < 99,999
+    expect(merged.vehicles[0].currentOdoKm).toBe(41250);
+    // Overlapping head_unit vs bt_stereo trips collapse to 1 (head_unit wins default)
+    expect(merged.tripLogs.map((t) => t.tripId)).toEqual(['trip_hu_remote']);
+    // Concurrent parking spots consolidate into 1 active spot preserving phone pillar & photo
+    const activeParks = merged.parkingLogs.filter((p) => p.isActive);
+    expect(activeParks).toHaveLength(1);
+    expect(activeParks[0].floorZonePillar).toBe('2F B4');
+    expect(activeParks[0].localPhotoPath).toBe('pillar.jpg');
+  });
 });

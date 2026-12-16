@@ -140,7 +140,7 @@ data class CarHubUiState(
     val headUnitRailSide: HeadUnitRailSide = HeadUnitRailSide.RIGHT,
     val avoidRightEdgeOverlays: Boolean = true,
     val keepScreenOnInCar: Boolean = true,
-    val autoTripOnHeadUnitBoot: Boolean = false,
+    val autoTripOnHeadUnitBoot: Boolean = true,
     val autoCaptureTollNotifications: Boolean = false,
     val drivingSummary: DrivingSummaryStats = DrivingSummaryStats(),
 ) {
@@ -179,7 +179,7 @@ private data class TransientState(
     val headUnitRailSide: HeadUnitRailSide = HeadUnitRailSide.RIGHT,
     val avoidRightEdgeOverlays: Boolean = true,
     val keepScreenOnInCar: Boolean = true,
-    val autoTripOnHeadUnitBoot: Boolean = false,
+    val autoTripOnHeadUnitBoot: Boolean = true,
     val autoCaptureTollNotifications: Boolean = false,
 )
 
