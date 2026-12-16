@@ -26,10 +26,14 @@ import com.carhub.app.service.ParkingAutoSaver
 import com.carhub.app.service.TriggerEvent
 import com.carhub.app.ui.adaptive.CarHubLayoutClass
 import com.carhub.app.ui.adaptive.resolveCarHubWindowSpec
+import com.carhub.app.ui.components.SPOTIFY_PACKAGES
+import com.carhub.app.ui.components.YOUTUBE_PACKAGES
+import com.carhub.app.ui.components.YT_MUSIC_PACKAGES
 import com.carhub.app.ui.components.computeBearingDegrees
 import com.carhub.app.ui.components.hasLocationPermission
 import com.carhub.app.ui.components.isValidCoordinate
 import com.carhub.app.ui.components.requiredGpsPermissions
+import com.carhub.app.ui.components.resolveFirstLaunchIntentForPackages
 import com.carhub.app.ui.components.smoothHeadingDegrees
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -375,5 +379,19 @@ class HeadUnitAndSecurityAuditTest {
         assertEquals("content://media/photo_pillar.jpg", activeSpots.first().localPhotoPath)
         assertEquals(120, activeSpots.first().timerMinutes)
         assertFalse(kept.first { it.id == "park_old" }.isActive)
+    }
+
+    @Test
+    fun `YouTube and YT Music package lists are disjoint and do not fall back to generic music app`() {
+        assertTrue(YT_MUSIC_PACKAGES.intersect(YOUTUBE_PACKAGES.toSet()).isEmpty())
+        assertTrue(YT_MUSIC_PACKAGES.intersect(SPOTIFY_PACKAGES.toSet()).isEmpty())
+        assertTrue(YOUTUBE_PACKAGES.intersect(SPOTIFY_PACKAGES.toSet()).isEmpty())
+
+        assertTrue("com.google.android.apps.youtube.music" in YT_MUSIC_PACKAGES)
+        assertTrue("com.google.android.youtube" in YOUTUBE_PACKAGES)
+
+        // When none of the target packages are installed, resolver must return null
+        // (so caller opens the target app web URL instead of hijacking to default music player).
+        assertNull(resolveFirstLaunchIntentForPackages(context.packageManager, YOUTUBE_PACKAGES))
     }
 }

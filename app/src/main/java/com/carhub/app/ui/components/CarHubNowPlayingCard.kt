@@ -2,8 +2,11 @@ package com.carhub.app.ui.components
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.AudioManager
+import android.net.Uri
 import android.view.KeyEvent
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -64,6 +67,37 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 
+internal val YT_MUSIC_PACKAGES = listOf(
+    "com.google.android.apps.youtube.music",
+    "app.revanced.android.apps.youtube.music",
+    "app.rvx.android.apps.youtube.music",
+)
+
+internal val YOUTUBE_PACKAGES = listOf(
+    "com.google.android.youtube",
+    "app.revanced.android.youtube",
+    "app.rvx.android.youtube",
+    "com.teamsmart.videomanager.tv",
+    "com.liskovsoft.smarttubetv.beta",
+)
+
+internal val SPOTIFY_PACKAGES = listOf(
+    "com.spotify.music",
+)
+
+internal fun resolveFirstLaunchIntentForPackages(
+    pm: PackageManager,
+    packages: List<String>,
+): Intent? {
+    for (pkg in packages) {
+        val intent = runCatching {
+            pm.getLaunchIntentForPackage(pkg) ?: pm.getLeanbackLaunchIntentForPackage(pkg)
+        }.getOrNull()
+        if (intent != null) return intent
+    }
+    return null
+}
+
 /**
  * Android Auto Coolwalk-style media controller widget for bottom-left of the RHD cockpit.
  * Controls system media playback & stream volume directly via AudioManager without needing
@@ -113,24 +147,50 @@ fun CarHubNowPlayingCard(
         }
     }
 
-    fun launchMusicApp(packageName: String?) {
+    fun launchSpecificMediaApp(
+        packages: List<String>,
+        fallbackWebUrl: String,
+        appLabel: String,
+    ) {
         val pm = context.packageManager
-        val intent = if (!packageName.isNullOrBlank()) {
-            pm.getLaunchIntentForPackage(packageName)
-        } else {
-            null
-        } ?: Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_MUSIC).apply {
+        val resolvedIntent = resolveFirstLaunchIntentForPackages(pm, packages)
+        if (resolvedIntent != null) {
+            val adjacentOk = runCatching {
+                val adjIntent = Intent(resolvedIntent).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT or Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(adjIntent)
+            }.isSuccess
+            if (adjacentOk) return
+
+            val normalOk = runCatching {
+                val plainIntent = Intent(resolvedIntent).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(plainIntent)
+            }.isSuccess
+            if (normalOk) return
+        }
+
+        val webOk = runCatching {
+            context.startActivity(
+                Intent(Intent.ACTION_VIEW, Uri.parse(fallbackWebUrl)).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            )
+        }.isSuccess
+        if (!webOk) {
+            Toast.makeText(context, "ไม่พบแอป $appLabel ในเครื่อง", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun launchDefaultMusicSelector() {
+        val intent = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_MUSIC).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        runCatching {
-            intent.addFlags(Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT or Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(intent)
-        }.onFailure {
-            val fallback = packageName?.let { pm.getLaunchIntentForPackage(it) }
-            if (fallback != null) {
-                fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                runCatching { context.startActivity(fallback) }
-            }
+        val started = runCatching { context.startActivity(intent) }.isSuccess
+        if (!started) {
+            Toast.makeText(context, "ไม่พบแอปเล่นเพลงในเครื่อง", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -192,7 +252,13 @@ fun CarHubNowPlayingCard(
                             Surface(
                                 color = MaterialTheme.colorScheme.secondaryContainer,
                                 shape = RoundedCornerShape(999.dp),
-                                onClick = { launchMusicApp("com.google.android.apps.youtube.music") },
+                                onClick = {
+                                    launchSpecificMediaApp(
+                                        packages = YT_MUSIC_PACKAGES,
+                                        fallbackWebUrl = "https://music.youtube.com",
+                                        appLabel = "YouTube Music",
+                                    )
+                                },
                             ) {
                                 Text(
                                     text = "▶ YT Music",
@@ -205,7 +271,13 @@ fun CarHubNowPlayingCard(
                             Surface(
                                 color = MaterialTheme.colorScheme.surfaceVariant,
                                 shape = RoundedCornerShape(999.dp),
-                                onClick = { launchMusicApp("com.google.android.youtube") },
+                                onClick = {
+                                    launchSpecificMediaApp(
+                                        packages = YOUTUBE_PACKAGES,
+                                        fallbackWebUrl = "https://m.youtube.com",
+                                        appLabel = "YouTube",
+                                    )
+                                },
                             ) {
                                 Text(
                                     text = "▶ YouTube",
@@ -293,25 +365,43 @@ fun CarHubNowPlayingCard(
                     ) {
                         FilterChip(
                             selected = false,
-                            onClick = { launchMusicApp("com.google.android.apps.youtube.music") },
+                            onClick = {
+                                launchSpecificMediaApp(
+                                    packages = YT_MUSIC_PACKAGES,
+                                    fallbackWebUrl = "https://music.youtube.com",
+                                    appLabel = "YouTube Music",
+                                )
+                            },
                             label = { Text("▶ YT Music", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
                             modifier = Modifier.heightIn(min = 32.dp),
                         )
                         FilterChip(
                             selected = false,
-                            onClick = { launchMusicApp("com.google.android.youtube") },
+                            onClick = {
+                                launchSpecificMediaApp(
+                                    packages = YOUTUBE_PACKAGES,
+                                    fallbackWebUrl = "https://m.youtube.com",
+                                    appLabel = "YouTube",
+                                )
+                            },
                             label = { Text("▶ YouTube", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
                             modifier = Modifier.heightIn(min = 32.dp),
                         )
                         FilterChip(
                             selected = false,
-                            onClick = { launchMusicApp("com.spotify.music") },
+                            onClick = {
+                                launchSpecificMediaApp(
+                                    packages = SPOTIFY_PACKAGES,
+                                    fallbackWebUrl = "https://open.spotify.com",
+                                    appLabel = "Spotify",
+                                )
+                            },
                             label = { Text("Spotify", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
                             modifier = Modifier.heightIn(min = 32.dp),
                         )
                         FilterChip(
                             selected = false,
-                            onClick = { launchMusicApp(null) },
+                            onClick = { launchDefaultMusicSelector() },
                             label = { Text("แอปเพลง", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
                             modifier = Modifier.heightIn(min = 32.dp),
                         )
@@ -468,25 +558,43 @@ fun CarHubNowPlayingCard(
                     ) {
                         FilterChip(
                             selected = false,
-                            onClick = { launchMusicApp("com.google.android.apps.youtube.music") },
+                            onClick = {
+                                launchSpecificMediaApp(
+                                    packages = YT_MUSIC_PACKAGES,
+                                    fallbackWebUrl = "https://music.youtube.com",
+                                    appLabel = "YouTube Music",
+                                )
+                            },
                             label = { Text("▶ YT Music", fontSize = 12.sp, fontWeight = FontWeight.Bold) },
                             modifier = Modifier.heightIn(min = 38.dp),
                         )
                         FilterChip(
                             selected = false,
-                            onClick = { launchMusicApp("com.google.android.youtube") },
+                            onClick = {
+                                launchSpecificMediaApp(
+                                    packages = YOUTUBE_PACKAGES,
+                                    fallbackWebUrl = "https://m.youtube.com",
+                                    appLabel = "YouTube",
+                                )
+                            },
                             label = { Text("▶ YouTube", fontSize = 12.sp, fontWeight = FontWeight.Bold) },
                             modifier = Modifier.heightIn(min = 38.dp),
                         )
                         FilterChip(
                             selected = false,
-                            onClick = { launchMusicApp("com.spotify.music") },
+                            onClick = {
+                                launchSpecificMediaApp(
+                                    packages = SPOTIFY_PACKAGES,
+                                    fallbackWebUrl = "https://open.spotify.com",
+                                    appLabel = "Spotify",
+                                )
+                            },
                             label = { Text("Spotify", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) },
                             modifier = Modifier.heightIn(min = 38.dp),
                         )
                         FilterChip(
                             selected = false,
-                            onClick = { launchMusicApp(null) },
+                            onClick = { launchDefaultMusicSelector() },
                             label = { Text("แอปเพลงในเครื่อง", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) },
                             modifier = Modifier.heightIn(min = 38.dp),
                         )
