@@ -69,7 +69,7 @@ describe('carhubCloudSync 12-tab bidirectional engine', () => {
       VEHICLES: [
         templateHeaders.VEHICLES[0],
         [
-          'veh-user-march',
+          'veh-user-compact',
           'Primary Car',
           'Demo Compact',
           '2015',
@@ -95,7 +95,7 @@ describe('carhubCloudSync 12-tab bidirectional engine', () => {
     };
 
     const merged = mergeRemoteSheetsIntoYearData(yearData, remoteSheets);
-    expect(merged.vehicles.map((v) => v.vehicleId)).toEqual(['veh-user-march']);
+    expect(merged.vehicles.map((v) => v.vehicleId)).toEqual(['veh-user-compact']);
     expect(merged.fuelLogs.some((f) => f.vehicleId === 'veh-demo-sedan')).toBe(false);
     expect(merged.tripLogs.some((t) => t.vehicleId === 'veh-demo-sedan')).toBe(false);
     expect(merged.emergencyDocs.some((d) => d.docId === 'doc-1')).toBe(false);

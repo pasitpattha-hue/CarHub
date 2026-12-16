@@ -8,7 +8,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.util.LruCache
 import android.view.MotionEvent
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
@@ -95,7 +94,6 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
-import java.io.ByteArrayInputStream
 import java.net.URLEncoder
 import java.util.Locale
 import java.util.concurrent.TimeUnit
@@ -112,8 +110,6 @@ private val cockpitMapHttpClient: OkHttpClient by lazy {
         .readTimeout(10, TimeUnit.SECONDS)
         .build()
 }
-
-private val cockpitTileCache = LruCache<String, ByteArray>(96)
 
 /**
  * Full-height right-pane live GPS map card for the RHD Android Auto Coolwalk Cockpit
@@ -763,11 +759,11 @@ private fun CockpitSlippyMapWebView(
                     ): WebResourceResponse? {
                         val uri = request?.url ?: return null
                         if (uri.host == "carhub.tiles" && uri.pathSegments.size >= 3) {
-                            return fetchCockpitMapTile(
+                            return CarHubMapTileClient.fetchTileResponse(
+                                context = ctx,
                                 z = uri.pathSegments[0],
                                 x = uri.pathSegments[1],
                                 yPng = uri.pathSegments[2],
-                                dark = isDarkMap,
                             )
                         }
                         return super.shouldInterceptRequest(view, request)
@@ -803,33 +799,6 @@ private fun CockpitSlippyMapWebView(
             webView.destroy()
         },
     )
-}
-
-private fun fetchCockpitMapTile(z: String, x: String, yPng: String, dark: Boolean): WebResourceResponse? {
-    val cacheKey = "$z/$x/$yPng"
-    cockpitTileCache.get(cacheKey)?.let { cached ->
-        return WebResourceResponse("image/png", null, ByteArrayInputStream(cached))
-    }
-    val urls = listOf(
-        "https://tile.openstreetmap.org/$z/$x/$yPng",
-        "https://a.tile.openstreetmap.fr/hot/$z/$x/$yPng",
-    )
-    for (url in urls) {
-        val bytes = runCatching {
-            val req = Request.Builder()
-                .url(url)
-                .header("User-Agent", "CarHub-Android/1.0 (+https://github.com/pasitpattha-hue/CarHub)")
-                .build()
-            cockpitMapHttpClient.newCall(req).execute().use { resp ->
-                if (resp.isSuccessful) resp.body?.bytes() else null
-            }
-        }.getOrNull()
-        if (bytes != null && bytes.isNotEmpty()) {
-            cockpitTileCache.put(cacheKey, bytes)
-            return WebResourceResponse("image/png", null, ByteArrayInputStream(bytes))
-        }
-    }
-    return null
 }
 
 private suspend fun searchCockpitPlacesNominatim(query: String): List<CockpitPlaceResult> =

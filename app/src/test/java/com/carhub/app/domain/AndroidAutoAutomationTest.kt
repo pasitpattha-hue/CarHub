@@ -112,18 +112,18 @@ class AndroidAutoAutomationTest {
     @Test
     fun `BluetoothCarReceiver enforces strict whitelist and ignores unselected audio devices`() {
         val realCar = com.carhub.app.data.local.VehicleEntity(
-            id = "veh_march_real",
+            id = "veh_demo_compact",
             year = 2026,
             name = "Primary Car",
-            plateNumber = "9895",
-            makeModel = "Nissan March",
+            plateNumber = "AB-1234",
+            makeModel = "Demo Compact",
             fuelMode = com.carhub.app.data.model.VehicleFuelMode.GASOLINE,
-            currentOdoKm = 240000.0,
-            lastConfirmedOdoKm = 240000.0,
+            currentOdoKm = 45200.0,
+            lastConfirmedOdoKm = 45200.0,
             tankCapacityLiters = 41.0,
             gaugeTotalTicks = 10,
-            btStereoName = "ALPHA FINNIX",
-            btStereoMac = "B4:62:2E:AD:C3:B9",
+            btStereoName = "CAR-HEADUNIT-BT",
+            btStereoMac = "02:00:00:AA:BB:CC",
             isPrimary = true,
             updatedAt = "2026-12-13T00:00:00Z",
         )
@@ -131,7 +131,7 @@ class AndroidAutoAutomationTest {
         // Exact bound MAC -> starts BT_STEREO trip
         val exactMac = com.carhub.app.service.BluetoothCarReceiver.matchVehicleForBluetoothDevice(
             vehicles = listOf(realCar),
-            deviceAddress = "B4:62:2E:AD:C3:B9",
+            deviceAddress = "02:00:00:AA:BB:CC",
             deviceName = "Unknown",
             isCarAudioClass = false,
         )
@@ -151,7 +151,7 @@ class AndroidAutoAutomationTest {
         val wrongMacSameName = com.carhub.app.service.BluetoothCarReceiver.matchVehicleForBluetoothDevice(
             vehicles = listOf(realCar),
             deviceAddress = "11:22:33:44:55:66",
-            deviceName = "ALPHA FINNIX Clone",
+            deviceName = "CAR-HEADUNIT-BT Clone",
             isCarAudioClass = true,
         )
         assertEquals(null, wrongMacSameName)

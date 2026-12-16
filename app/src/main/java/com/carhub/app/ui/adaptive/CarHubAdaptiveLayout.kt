@@ -27,7 +27,7 @@ data class CarHubWindowSpec(
 
 /**
  * Resolves the responsive layout profile for:
- * - Full-screen aftermarket Android head units like ALPHA FINNIX (2000x1200 across 240/280/320/400 dpi)
+ * - Full-screen aftermarket wide Android head units (2000x1200 across 240/280/320/400 dpi)
  * - 50/50 split-screen side-by-side with Google Maps (~1000x1200 px -> ~500x600 dp)
  * - Standard portrait smartphones
  */

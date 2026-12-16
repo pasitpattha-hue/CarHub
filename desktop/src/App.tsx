@@ -40,6 +40,7 @@ import {
   evaluateScheduleStatus,
 } from './engines/maintenanceForecast';
 import { formatThb } from './utils/formatters';
+import { persistDatasetSafely } from './utils/storageSafety';
 import {
   addDeletedSyncIds,
   isValidGasUrl,
@@ -134,13 +135,9 @@ export function App() {
     }, 4000);
   }, []);
 
-  // Persist dataset locally
+  // Persist dataset locally with quota-safe OBD telemetry compaction
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.dataset, JSON.stringify(dataset));
-    } catch {
-      // ignore storage quota errors
-    }
+    persistDatasetSafely(STORAGE_KEYS.dataset, dataset);
   }, [dataset]);
 
   // Load gitignored local config via Electron endpoint /carhub-local-config.json

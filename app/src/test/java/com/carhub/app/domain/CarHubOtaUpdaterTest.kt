@@ -67,4 +67,25 @@ class CarHubOtaUpdaterTest {
         assertTrue(parsed.apkDownloadUrl!!.endsWith("CarHub-v1.0.2-android.apk"))
         assertTrue(parsed.changelog.contains("RHD 2000x1200"))
     }
+
+    @Test
+    fun `parseReleaseTagFromRedirectUrl and buildDeterministicApkDownloadUrl handle rate-limit redirect fallback`() {
+        assertEquals(
+            "v1.3.8",
+            CarHubOtaUpdater.parseReleaseTagFromRedirectUrl("https://github.com/pasitpattha-hue/CarHub/releases/tag/v1.3.8"),
+        )
+        assertEquals(
+            "v2.0.0-rc.1",
+            CarHubOtaUpdater.parseReleaseTagFromRedirectUrl("https://github.com/pasitpattha-hue/CarHub/releases/tag/v2.0.0-rc.1?source=latest"),
+        )
+        assertEquals(null, CarHubOtaUpdater.parseReleaseTagFromRedirectUrl("https://github.com/pasitpattha-hue/CarHub/releases"))
+        assertEquals(
+            "https://github.com/pasitpattha-hue/CarHub/releases/download/v1.3.8/CarHub-v1.3.8-android.apk",
+            CarHubOtaUpdater.buildDeterministicApkDownloadUrl("1.3.8"),
+        )
+        assertEquals(
+            "https://github.com/pasitpattha-hue/CarHub/releases/download/v1.3.8/CarHub-v1.3.8-android.apk",
+            CarHubOtaUpdater.buildDeterministicApkDownloadUrl("v1.3.8"),
+        )
+    }
 }

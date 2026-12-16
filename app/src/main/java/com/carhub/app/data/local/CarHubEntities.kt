@@ -1,6 +1,7 @@
 package com.carhub.app.data.local
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.carhub.app.data.model.EmergencyDocType
 import com.carhub.app.data.model.GeofenceLabelType
@@ -12,7 +13,10 @@ import com.carhub.app.data.model.TollOtherCategory
 import com.carhub.app.data.model.TriggerSource
 import com.carhub.app.data.model.VehicleFuelMode
 
-@Entity(tableName = "vehicles")
+@Entity(
+    tableName = "vehicles",
+    indices = [Index(value = ["year"], name = "idx_vehicles_year")],
+)
 data class VehicleEntity(
     @PrimaryKey val id: String,
     val year: Int,
@@ -34,7 +38,13 @@ data class VehicleEntity(
     val updatedAt: String,
 )
 
-@Entity(tableName = "fuel_logs")
+@Entity(
+    tableName = "fuel_logs",
+    indices = [
+        Index(value = ["vehicleId", "year"], name = "idx_fuel_logs_veh_year"),
+        Index(value = ["year"], name = "idx_fuel_logs_year"),
+    ],
+)
 data class FuelLogEntity(
     @PrimaryKey val id: String,
     val vehicleId: String,
@@ -58,7 +68,13 @@ data class FuelLogEntity(
     val updatedAt: String,
 )
 
-@Entity(tableName = "trip_logs")
+@Entity(
+    tableName = "trip_logs",
+    indices = [
+        Index(value = ["vehicleId", "year"], name = "idx_trip_logs_veh_year"),
+        Index(value = ["year"], name = "idx_trip_logs_year"),
+    ],
+)
 data class TripLogEntity(
     @PrimaryKey val id: String,
     val vehicleId: String,
@@ -78,7 +94,13 @@ data class TripLogEntity(
     val updatedAt: String,
 )
 
-@Entity(tableName = "obd_telemetry")
+@Entity(
+    tableName = "obd_telemetry",
+    indices = [
+        Index(value = ["vehicleId", "year"], name = "idx_obd_veh_year"),
+        Index(value = ["year"], name = "idx_obd_year"),
+    ],
+)
 data class ObdTelemetryEntity(
     @PrimaryKey val id: String,
     val vehicleId: String,
@@ -100,7 +122,13 @@ data class ObdTelemetryEntity(
     val alertSeverity: ObdAlertSeverity = ObdAlertSeverity.INFO,
 )
 
-@Entity(tableName = "dtc_logs")
+@Entity(
+    tableName = "dtc_logs",
+    indices = [
+        Index(value = ["vehicleId", "year"], name = "idx_dtc_veh_year"),
+        Index(value = ["year"], name = "idx_dtc_year"),
+    ],
+)
 data class DtcLogEntity(
     @PrimaryKey val id: String,
     val vehicleId: String,
@@ -115,7 +143,13 @@ data class DtcLogEntity(
     val isCleared: Boolean = false,
 )
 
-@Entity(tableName = "maintenance_schedules")
+@Entity(
+    tableName = "maintenance_schedules",
+    indices = [
+        Index(value = ["vehicleId", "year"], name = "idx_sched_veh_year"),
+        Index(value = ["year"], name = "idx_sched_year"),
+    ],
+)
 data class MaintenanceScheduleEntity(
     @PrimaryKey val id: String,
     val vehicleId: String,
@@ -136,7 +170,13 @@ data class MaintenanceScheduleEntity(
     val updatedAt: String,
 )
 
-@Entity(tableName = "maintenance_logs")
+@Entity(
+    tableName = "maintenance_logs",
+    indices = [
+        Index(value = ["vehicleId", "year"], name = "idx_mlog_veh_year"),
+        Index(value = ["year"], name = "idx_mlog_year"),
+    ],
+)
 data class MaintenanceLogEntity(
     @PrimaryKey val id: String,
     val vehicleId: String,
@@ -158,7 +198,13 @@ data class MaintenanceLogEntity(
     val updatedAt: String,
 )
 
-@Entity(tableName = "parking_logs")
+@Entity(
+    tableName = "parking_logs",
+    indices = [
+        Index(value = ["vehicleId", "year"], name = "idx_park_veh_year"),
+        Index(value = ["year"], name = "idx_park_year"),
+    ],
+)
 data class ParkingLogEntity(
     @PrimaryKey val id: String,
     val vehicleId: String,
@@ -178,7 +224,13 @@ data class ParkingLogEntity(
     val updatedAt: String,
 )
 
-@Entity(tableName = "tolls_other")
+@Entity(
+    tableName = "tolls_other",
+    indices = [
+        Index(value = ["vehicleId", "year"], name = "idx_tolls_veh_year"),
+        Index(value = ["year"], name = "idx_tolls_year"),
+    ],
+)
 data class TollsOtherEntity(
     @PrimaryKey val id: String,
     val vehicleId: String,
@@ -193,7 +245,10 @@ data class TollsOtherEntity(
     val updatedAt: String,
 )
 
-@Entity(tableName = "emergency_docs")
+@Entity(
+    tableName = "emergency_docs",
+    indices = [Index(value = ["vehicleId"], name = "idx_emg_veh")],
+)
 data class EmergencyDocEntity(
     @PrimaryKey val id: String,
     val vehicleId: String,
@@ -222,7 +277,10 @@ data class GeofenceEntity(
     val updatedAt: String,
 )
 
-@Entity(tableName = "analytics_hub_outbox")
+@Entity(
+    tableName = "analytics_hub_outbox",
+    indices = [Index(value = ["sourceYear"], name = "idx_outbox_year")],
+)
 data class HubOutboxEntity(
     @PrimaryKey val externalRefId: String,
     val sourceApp: String = "car_hub",

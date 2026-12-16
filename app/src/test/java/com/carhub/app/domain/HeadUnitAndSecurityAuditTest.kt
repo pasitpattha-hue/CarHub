@@ -60,7 +60,7 @@ class HeadUnitAndSecurityAuditTest {
     }
 
     @Test
-    fun `resolveCarHubWindowSpec adapts to ALPHA FINNIX 2000x1200 across DPIs, split-screen, and phone`() {
+    fun `resolveCarHubWindowSpec adapts to wide head unit 2000x1200 across DPIs, split-screen, and phone`() {
         // 2000x1200 at 240, 280, 320, 400 dpi -> all must resolve to HEAD_UNIT_WIDE with 28dp right-edge safe margin
         val dpiDimensions = listOf(
             1333 to 800,

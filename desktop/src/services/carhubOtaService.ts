@@ -1,4 +1,4 @@
-export const CARHUB_DESKTOP_VERSION = '1.3.7';
+export const CARHUB_DESKTOP_VERSION = '1.3.8';
 export const CARHUB_GITHUB_RELEASES_API =
   'https://api.github.com/repos/pasitpattha-hue/CarHub/releases/latest';
 export const CARHUB_GITHUB_RELEASES_URL =
@@ -80,6 +80,16 @@ export function isNewerVersion(remoteTagOrVersion: string, currentVersion: strin
   return compareSemVer(remoteTagOrVersion, currentVersion) > 0;
 }
 
+export function parseReleaseTagFromRedirectUrl(locationUrl: string): string | null {
+  const match = /\/releases\/tag\/([^/?#]+)/i.exec(locationUrl.trim());
+  return match && match[1] ? match[1] : null;
+}
+
+export function buildDeterministicApkDownloadUrl(tagName: string): string {
+  const cleanTag = tagName.trim().replace(/^v?/i, 'v');
+  return `https://github.com/pasitpattha-hue/CarHub/releases/download/${cleanTag}/CarHub-${cleanTag}-android.apk`;
+}
+
 interface GithubReleaseAssetPayload {
   name?: string;
   browser_download_url?: string;
@@ -138,6 +148,12 @@ export async function checkLatestGithubRelease(
       releaseUrl: CARHUB_GITHUB_RELEASES_URL,
       noReleasePublishedYet: true,
     };
+  }
+
+  if (res.status === 403 || res.status === 429) {
+    throw new Error(
+      `GitHub API ชั่วคราวเต็มโควต้า (HTTP ${res.status}) สามารถกดปุ่ม "เปิด GitHub Release" เพื่อดาวน์โหลดไฟล์ล่าสุดได้โดยตรง`
+    );
   }
 
   if (!res.ok) {

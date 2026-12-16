@@ -119,6 +119,61 @@ object CarHubOtaUpdater {
         return compareSemVer(remoteTagOrVersion, currentVersion) > 0
     }
 
+    /**
+     * Parses a release tag (e.g. `v1.3.8`) from GitHub's `/releases/latest` HTTP redirect `Location` URL.
+     * Used as a zero-rate-limit fallback when anonymous REST API quota (60/hr per NAT IP) returns 403/429.
+     */
+    fun parseReleaseTagFromRedirectUrl(locationUrl: String): String? {
+        val marker = "/releases/tag/"
+        val idx = locationUrl.indexOf(marker, ignoreCase = true)
+        if (idx < 0) return null
+        val raw = locationUrl.substring(idx + marker.length)
+            .substringBefore('?')
+            .substringBefore('#')
+            .substringBefore('/')
+            .trim()
+        return raw.takeIf { it.isNotBlank() }
+    }
+
+    fun buildDeterministicApkDownloadUrl(tagName: String): String {
+        val cleanTag = tagName.trim().let { if (it.startsWith("v", ignoreCase = true)) it else "v$it" }
+        return "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases/download/$cleanTag/CarHub-$cleanTag-android.apk"
+    }
+
+    private val noRedirectHttpClient: OkHttpClient by lazy {
+        httpClient.newBuilder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+    }
+
+    private fun checkLatestReleaseViaRedirect(currentVersion: String): OtaReleaseInfo? {
+        val req = Request.Builder()
+            .url("$RELEASES_HTML_URL/latest")
+            .header("User-Agent", "CarHub-Android/${normalizeVersionTag(currentVersion)}")
+            .head()
+            .build()
+        return noRedirectHttpClient.newCall(req).execute().use { resp ->
+            val loc = resp.header("Location").orEmpty()
+            val tagName = parseReleaseTagFromRedirectUrl(loc) ?: return@use null
+            val normalizedRemote = normalizeVersionTag(tagName)
+            val normalizedCurrent = normalizeVersionTag(currentVersion)
+            val apkName = "CarHub-$tagName-android.apk"
+            OtaReleaseInfo(
+                tagName = tagName,
+                versionName = normalizedRemote,
+                currentVersionName = normalizedCurrent,
+                isUpdateAvailable = isNewerVersion(normalizedRemote, normalizedCurrent),
+                changelog = "พบเวอร์ชัน $tagName (ดึงข้อมูลตรงผ่าน GitHub Release โดยไม่ติด API Rate Limit)",
+                apkDownloadUrl = buildDeterministicApkDownloadUrl(tagName),
+                apkFileName = apkName,
+                apkSizeBytes = 0L,
+                htmlUrl = "$RELEASES_HTML_URL/tag/$tagName",
+                noReleasePublishedYet = false,
+            )
+        }
+    }
+
     fun parseReleaseJson(
         rawJson: String,
         currentVersion: String = BuildConfig.VERSION_NAME,
@@ -187,6 +242,15 @@ object CarHubOtaUpdater {
                         htmlUrl = RELEASES_HTML_URL,
                         noReleasePublishedYet = true,
                     )
+                }
+                if (resp.code == 403 || resp.code == 429) {
+                    val redirectFallback = runCatching {
+                        checkLatestReleaseViaRedirect(currentVersion)
+                    }.getOrNull()
+                    if (redirectFallback != null) {
+                        return@runCatching redirectFallback
+                    }
+                    throw IllegalStateException("GitHub API ชั่วคราวเต็มโควต้า (HTTP ${resp.code}) กรุณาเปิดหน้า GitHub Releases โดยตรง")
                 }
                 val raw = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
@@ -260,7 +324,7 @@ object CarHubOtaUpdater {
     }
 
     /**
-     * Direct system package installer for standalone Android Head Units (ALPHA FINNIX) or regular installs.
+     * Direct system package installer for standalone Android Head Units (10"-12" In-Car Display) or regular installs.
      */
     fun launchDirectSystemInstall(context: Context, apkFile: File): Result<Unit> {
         if (!apkFile.exists()) {

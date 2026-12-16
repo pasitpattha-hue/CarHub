@@ -13,18 +13,18 @@ import org.junit.Test
 class CarBluetoothStateMonitorTest {
 
     private val sampleVehicle = VehicleEntity(
-        id = "veh_march_01",
+        id = "veh_demo_01",
         year = 2026,
         name = "Primary Car",
         plateNumber = "1234",
         makeModel = "Compact",
         fuelMode = VehicleFuelMode.GASOLINE,
-        currentOdoKm = 240000.0,
-        lastConfirmedOdoKm = 240000.0,
+        currentOdoKm = 45200.0,
+        lastConfirmedOdoKm = 45200.0,
         tankCapacityLiters = 41.0,
         gaugeTotalTicks = 10,
-        btStereoName = "ALPHA FINNIX",
-        btStereoMac = "B4:62:2E:AD:C3:B9",
+        btStereoName = "CAR-HEADUNIT-BT",
+        btStereoMac = "02:00:00:AA:BB:CC",
         isPrimary = true,
         updatedAt = "2026-12-13T00:00:00Z",
     )
@@ -34,17 +34,17 @@ class CarBluetoothStateMonitorTest {
         val byMac = CarBluetoothStateMonitor.findConnectedVehicle(
             snapshots = listOf(
                 BondedBluetoothSnapshot("11:22:33:44:55:66", "Earbuds", isConnected = true, isCarAudioClass = false),
-                BondedBluetoothSnapshot("B4:62:2E:AD:C3:B9", "ALPHA FINNIX", isConnected = true, isCarAudioClass = true),
+                BondedBluetoothSnapshot("02:00:00:AA:BB:CC", "CAR-HEADUNIT-BT", isConnected = true, isCarAudioClass = true),
             ),
             vehicles = listOf(sampleVehicle),
         )
         assertNotNull(byMac)
-        assertEquals("veh_march_01", byMac!!.first.id)
+        assertEquals("veh_demo_01", byMac!!.first.id)
         assertEquals(TriggerSource.BT_STEREO, byMac.second)
 
         val disconnected = CarBluetoothStateMonitor.findConnectedVehicle(
             snapshots = listOf(
-                BondedBluetoothSnapshot("B4:62:2E:AD:C3:B9", "ALPHA FINNIX", isConnected = false, isCarAudioClass = true),
+                BondedBluetoothSnapshot("02:00:00:AA:BB:CC", "CAR-HEADUNIT-BT", isConnected = false, isCarAudioClass = true),
             ),
             vehicles = listOf(sampleVehicle),
         )

@@ -70,7 +70,7 @@ class CarHubConverters {
         GeofenceEntity::class,
         HubOutboxEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 @TypeConverters(CarHubConverters::class)
@@ -87,6 +87,32 @@ abstract class CarHubDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                listOf(
+                    "CREATE INDEX IF NOT EXISTS idx_vehicles_year ON vehicles(year)",
+                    "CREATE INDEX IF NOT EXISTS idx_fuel_logs_veh_year ON fuel_logs(vehicleId, year)",
+                    "CREATE INDEX IF NOT EXISTS idx_fuel_logs_year ON fuel_logs(year)",
+                    "CREATE INDEX IF NOT EXISTS idx_trip_logs_veh_year ON trip_logs(vehicleId, year)",
+                    "CREATE INDEX IF NOT EXISTS idx_trip_logs_year ON trip_logs(year)",
+                    "CREATE INDEX IF NOT EXISTS idx_obd_veh_year ON obd_telemetry(vehicleId, year)",
+                    "CREATE INDEX IF NOT EXISTS idx_obd_year ON obd_telemetry(year)",
+                    "CREATE INDEX IF NOT EXISTS idx_dtc_veh_year ON dtc_logs(vehicleId, year)",
+                    "CREATE INDEX IF NOT EXISTS idx_dtc_year ON dtc_logs(year)",
+                    "CREATE INDEX IF NOT EXISTS idx_sched_veh_year ON maintenance_schedules(vehicleId, year)",
+                    "CREATE INDEX IF NOT EXISTS idx_sched_year ON maintenance_schedules(year)",
+                    "CREATE INDEX IF NOT EXISTS idx_mlog_veh_year ON maintenance_logs(vehicleId, year)",
+                    "CREATE INDEX IF NOT EXISTS idx_mlog_year ON maintenance_logs(year)",
+                    "CREATE INDEX IF NOT EXISTS idx_park_veh_year ON parking_logs(vehicleId, year)",
+                    "CREATE INDEX IF NOT EXISTS idx_park_year ON parking_logs(year)",
+                    "CREATE INDEX IF NOT EXISTS idx_tolls_veh_year ON tolls_other(vehicleId, year)",
+                    "CREATE INDEX IF NOT EXISTS idx_tolls_year ON tolls_other(year)",
+                    "CREATE INDEX IF NOT EXISTS idx_emg_veh ON emergency_docs(vehicleId)",
+                    "CREATE INDEX IF NOT EXISTS idx_outbox_year ON analytics_hub_outbox(sourceYear)",
+                ).forEach { db.execSQL(it) }
+            }
+        }
+
         fun getInstance(context: Context): CarHubDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -94,7 +120,7 @@ abstract class CarHubDatabase : RoomDatabase() {
                     CarHubDatabase::class.java,
                     "carhub_database.db",
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildDeterministicApkDownloadUrl,
   isNewerVersion,
   normalizeVersionTag,
   parseGithubReleasePayload,
+  parseReleaseTagFromRedirectUrl,
 } from './carhubOtaService';
 
 describe('carhubOtaService', () => {
@@ -45,5 +47,15 @@ describe('carhubOtaService', () => {
     expect(info.isUpdateAvailable).toBe(true);
     expect(info.apkFileName).toBe('CarHub-v1.0.2-android.apk');
     expect(info.apkDownloadUrl).toBe('https://example.com/CarHub-v1.0.2-android.apk');
+  });
+
+  it('extracts tag and builds deterministic APK URL from redirect fallback', () => {
+    expect(
+      parseReleaseTagFromRedirectUrl('https://github.com/pasitpattha-hue/CarHub/releases/tag/v1.3.8')
+    ).toBe('v1.3.8');
+    expect(parseReleaseTagFromRedirectUrl('https://github.com/pasitpattha-hue/CarHub/releases')).toBeNull();
+    expect(buildDeterministicApkDownloadUrl('1.3.8')).toBe(
+      'https://github.com/pasitpattha-hue/CarHub/releases/download/v1.3.8/CarHub-v1.3.8-android.apk'
+    );
   });
 });

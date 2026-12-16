@@ -961,7 +961,7 @@ fun SettingsScreen(
                 }
 
                 Text(
-                    text = "หมายเหตุ Android Auto: หากใช้จอรถ Android 15 (เช่น ALPHA FINNIX) แนะนำติดตั้ง CarHub ลงจอรถโดยตรง หรือเชื่อม Bluetooth รถเพื่อจับระยะต่อเนื่องอัตโนมัติ (แอปกลุ่ม CarAppService นอก Play Store อาจถูก Android Auto ซ่อนบนหน้าจอรถจริง)",
+                    text = "หมายเหตุ Android Auto: หากใช้จอรถ Android 15 (Android Head Unit 10\"–12\") แนะนำติดตั้ง CarHub ลงจอรถโดยตรง หรือเชื่อม Bluetooth รถเพื่อจับระยะต่อเนื่องอัตโนมัติ (แอปกลุ่ม CarAppService นอก Play Store อาจถูก Android Auto ซ่อนบนหน้าจอรถจริง)",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

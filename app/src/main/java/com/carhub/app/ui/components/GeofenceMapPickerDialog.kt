@@ -602,7 +602,12 @@ private fun OsmMapWebView(
                     ): WebResourceResponse? {
                         val uri = request?.url ?: return null
                         if (uri.host == "tile.openstreetmap.org" && uri.pathSegments.size >= 3) {
-                            return fetchMapTileResponse(uri.pathSegments[0], uri.pathSegments[1], uri.pathSegments[2])
+                            return CarHubMapTileClient.fetchTileResponse(
+                                context = ctx,
+                                z = uri.pathSegments[0],
+                                x = uri.pathSegments[1],
+                                yPng = uri.pathSegments[2],
+                            )
                         }
                         return super.shouldInterceptRequest(view, request)
                     }
@@ -637,28 +642,6 @@ private fun OsmMapWebView(
             webView.destroy()
         },
     )
-}
-
-private fun fetchMapTileResponse(z: String, x: String, yPng: String): WebResourceResponse? {
-    val urls = listOf(
-        "https://tile.openstreetmap.org/$z/$x/$yPng",
-        "https://basemaps.cartocdn.com/rastertiles/voyager/$z/$x/$yPng",
-    )
-    for (url in urls) {
-        val bytes = runCatching {
-            val req = Request.Builder()
-                .url(url)
-                .header("User-Agent", "CarHub-Android/1.0 (https://github.com/pasitpattha-hue/CarHub)")
-                .build()
-            mapHttpClient.newCall(req).execute().use { resp ->
-                if (resp.isSuccessful) resp.body?.bytes() else null
-            }
-        }.getOrNull()
-        if (bytes != null && bytes.isNotEmpty()) {
-            return WebResourceResponse("image/png", null, ByteArrayInputStream(bytes))
-        }
-    }
-    return null
 }
 
 @SuppressLint("MissingPermission")

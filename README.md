@@ -1,172 +1,178 @@
-# CarHub — Vehicle Telemetry, TCO & Maintenance Suite (v1.3.7)
+# CarHub — Smart In-Car Cockpit, Telemetry & Maintenance Suite (v1.3.8)
 
-**CarHub** is a dual-platform vehicle telemetry, fuel & EV efficiency, OBD-II diagnostics, trip/ODO reconciliation, maintenance forecasting, parking auto-saver, and Money Expense Hub integration suite built with **Android Native (Kotlin + Jetpack Compose + Room + Android Auto)** and **Desktop (React 19 + TypeScript + Vite 6 + Tailwind + Electron)**.
+![Release](https://img.shields.io/badge/Version-v1.3.8-10B981?style=flat-square)
+![Architecture](https://img.shields.io/badge/Architecture-Local--First%20%E2%80%A2%20Zero%20Server-0EA5E9?style=flat-square)
+![Android](https://img.shields.io/badge/Android-10--15%20%2B%20Head%20Unit%20%2B%20Android%20Auto-3DDC84?style=flat-square)
+![Desktop](https://img.shields.io/badge/Desktop-Windows%20Electron%20%2B%20React%2019-6366F1?style=flat-square)
+![Privacy](https://img.shields.io/badge/Privacy-100%25%20User--Owned%20Data-F59E0B?style=flat-square)
 
-> **CarHub** คือระบบติดตามข้อมูลรถยนต์ครบวงจร ทั้งค่าน้ำมัน/ชาร์จไฟ EV, การปรับเทียบเลขไมล์ GPS กับหน้าปัด (ODO Reconciliation), วินิจฉัย OBD-II & DTC, พยากรณ์งบซ่อมบำรุงล่วงหน้า 30/90/365 วัน, บันทึกจุดจอดรถอัตโนมัติ และส่งรายการค่าใช้จ่ายเข้า **Money Expense Hub**
+**CarHub** คือผู้ช่วยดูแลรถยนต์และค่าใช้จ่ายยานพาหนะแบบครบวงจรที่ออกแบบมาให้ **ใช้งานบนหน้าจอแอนดรอยด์ติดรถ (Head Unit) มือถือ Android Auto และคอมพิวเตอร์ Windows Desktop ได้จริง** ตั้งแต่วินาทีที่สตาร์ทรถจนถึงสรุปค่าใช้จ่ายปลายปี — **ไม่ต้องพึ่งเซิร์ฟเวอร์กลาง ข้อมูลทุกอย่างอยู่บนเครื่องของคุณ 100%**
+
+> **CarHub** unifies real-time in-car GPS trip tracking, OBD-II diagnostics, 0.5-step fuel/EV efficiency calibration, 100% exact odometer reconciliation, X-Ray maintenance forecasting, AI policy/receipt scanning, and 2-way **Google Drive (`YYYY_CarHub`)** sync across Android phones, aftermarket Android Head Units, Android Auto, and Windows Desktop — with **$0 backend server cost** and **unlimited user scalability**.
 
 ---
 
-## 1. Repository Architecture / โครงสร้างโปรเจกต์
+## 📸 ภาพตัวอย่างหน้าจอจริง (Screenshots)
 
-| Module | Path | Tech Stack |
+### 🚘 หน้าจอแอนดรอยด์ติดรถ (Android Head Unit 2-Pane Cockpit)
+แบ่งโซนสำหรับรถพวงมาลัยขวา/ซ้ายโดยเฉพาะ: **มุมซ้ายบน**แสดงความเร็วสด + ODO + อุณหภูมิหม้อน้ำ + แบต/ไดชาร์จ + ลมยาง PSI, **มุมซ้ายล่าง**ควบคุมเพลง & สลับแอป `YT Music / YouTube / Spotify` แยกอิสระ, **ฝั่งขวาเต็มจอ**แสดงแผนที่ Heading-Up ที่หมุนตามทิศทางรถพร้อมลูกศรชี้ขึ้นตลอดเวลา
+
+![CarHub Android Head Unit Cockpit](docs/screenshots/android-headunit-cockpit.jpg)
+
+### 💻 Windows Desktop — ภาพรวม TCO, X-Ray สุขภาพชิ้นส่วน & OBD-II AI
+| ภาพรวม & TCO (Overview Dashboard) | ซ่อมบำรุง & X-Ray ชิ้นส่วน (Maintenance) | OBD-II Telemetry & DTC AI |
 |---|---|---|
-| **Android App + Android Auto** | `app/` | Kotlin, Jetpack Compose Material 3, Room, WorkManager, `androidx.car.app` |
-| **Windows Desktop App** | `desktop/` | React 19, TypeScript, Vite 6, Tailwind CSS v4, Recharts, Vitest, oxlint, Electron (Port `4185`) |
-| **Google Sheets / Excel Schema** | `YYYY_CarHub` | 12-tab workbook (`2026_CarHub`, `2027_CarHub`, ...) |
+| ![Desktop Overview](docs/screenshots/desktop-overview.png) | ![Desktop Maintenance](docs/screenshots/desktop-maintenance.png) | ![Desktop OBD-II](docs/screenshots/desktop-obd.png) |
 
 ---
 
-## 2. 12-Tab `YYYY_CarHub` Workbook Schema
+## ✨ ทำไมผู้ขับขี่ถึงเลือกใช้ CarHub? (What It Does)
 
-Both Android Google Drive Sync and Desktop Excel (`.xlsx` / `.xml` / Multi-Tab CSV) export the exact same 12-tab contract:
-
-1. `VEHICLES` — Vehicle profile, powertrain (`gasoline | diesel | hybrid | ev | motorcycle`), tank/battery capacity, gauge total ticks, current confirmed ODO, calibration factor, PSI targets, Bluetooth/OBD bindings.
-2. `FUEL_LOGS` — Full & partial fill-ups with `ticksBefore` / `ticksAfter` (`0.5` step), EV `energyKwh`, total cost, station.
-3. `TRIP_LOGS` — `rawGpsKm`, `obdDistanceKm`, `adjustedOdoKm`, `scaleFactor`, checkpoint start/end ODO, trigger source (`bt_stereo | obd | manual | unlogged_gap`).
-4. `OBD_TELEMETRY` — RPM, speed, coolant temp (`°C`), battery/alternator voltage (`V`), fuel level (`%`), engine load, fuel trims, MAF, supported PIDs.
-5. `DTC_LOGS` — Active/pending/cleared diagnostic trouble codes with bilingual EN/TH descriptions.
-6. `MAINTENANCE_SCHEDULES` — Active fluid, consumable, tire PSI, car wash, and renewal schedules (Insurance, PRB, Tax, TRO inspection, Driver's License).
-7. `MAINTENANCE_LOGS` — Service history supporting **Split Parts + Labor** (`partsCost`, `laborCost`, `linkedPartsTxRefId`, `linkedLaborTxRefId`, `partsPreBought`) to avoid double-counting pre-bought parts in Money Expense.
-8. `PARKING_LOGS` — Parking location, floor/zone/pillar, lat/lng, timer, fee, photo path / Drive URL.
-9. `TOLLS_OTHER` — Easy Pass, M-Flow, parking fees, car wash, fines.
-10. `EMERGENCY_DOCS` — 2-second offline cards for Insurance, PRB, Roadside Assistance, Vehicle Registration, and Driver's License.
-11. `GEOFENCES` — Home / Work geofences (`suppressParkingAlert` suppresses parking notifications at known home/office spots).
-12. `ANALYTICS_HUB_OUTBOX` — Standardized Money Expense Hub bridge containing `HUB_OUTBOX` (`HubLedgerEvent` with `sourceApp: 'car_hub'`) and `UPCOMING_OBLIGATIONS` (30–90 day forecasted obligations).
+- **🧭 Smart In-Car Cockpit & Auto-GPS (เปิดจอปุ๊บ จับทริปปั๊บ)**
+  - เปิดแอปหรือเชื่อม **Bluetooth เครื่องเสียงรถ** / Android Auto ระบบจะเริ่มจับระยะทาง GPS ทันทีด้วยสิทธิ์ *"ขณะใช้แอป (While using the app)"*
+  - แผนที่แบบ **Heading-Up** หมุนพื้นหลังตามหัวรถ พร้อมลูกศรชี้ขึ้นด้านบนเสมอ และปุ่ม **จอดรถ / เติมน้ำมัน** ขนาดใหญ่ (`56dp+`) พร้อม **Touch Numpad ในแอป** กดง่ายไม่ง้อคีย์บอร์ดบังจอ
+- **⛽ 0.5-Step Fuel & EV Efficiency + 100% ODO Reconciliation**
+  - คำนวณอัตราสิ้นเปลืองแม่นยำทั้งรถน้ำมัน ไฮบริด (`km/L`) และรถยนต์ไฟฟ้า EV (`km/kWh`) รองรับทั้งเติมเต็มถังและเติมบางส่วนด้วยสเกลเกจละเอียด `0.5` ช่อง
+  - ปรับเทียบระยะทาง GPS ของทุกทริปย้อนหลังให้ผลรวมตรงกับ **เลขไมล์หน้าปัดรถจริง 100%** พร้อมแจ้งเตือนเมื่อเลขไมล์ผิดปกติ
+- **🔧 X-Ray Maintenance + 4 หมวดซ่อมบำรุง + สแกนบิล/กรมธรรม์ด้วย AI**
+  - แบ่ง 4 หมวดชัดเจน: *บำรุงรักษาตามระยะ (PM)*, *เปลี่ยนอะไหล่/ซ่อมตามอาการ*, *ดูแล/ล้างรถ*, และ *ตรอ./พ.ร.บ./ประกัน*
+  - แจ้งเตือนแบบ **Whichever-Comes-First** (ระยะทาง ODO หรือระยะเวลา ถึงก่อนเตือนก่อน) พร้อมใช้ **Gemini AI** สแกนรูปใบเสร็จอู่และไฟล์ PDF/รูปภาพ **กรมธรรม์ประกันภัย** เพื่อตอบคำถามและแนะนำขั้นตอนเคลมฉุกเฉินทันที
+- **🔌 Real OBD-II Diagnostics & Dual-Bluetooth Smart Parking**
+  - เชื่อมต่อตัวอ่าน **OBD-II** ได้ทั้ง **Bluetooth SPP**, **BLE GATT**, **Wi-Fi TCP (`192.168.0.10:35000`)** หรือ **Mock Simulator**
+  - เตือนความร้อนหม้อน้ำ (`>= 105°C` เตือน / `>= 112°C` วิกฤต), แบตเตอรี่ต่ำ (`< 12.1V`), ไดชาร์จผิดปกติ และอ่านรหัสไฟเครื่องยนต์ DTC 2 ภาษา (EN/TH)
+  - ดับเครื่องจอดรถปุ๊บ ระบบบันทึกพิกัด GPS พร้อมให้เลือกชั้น/เสา/ถ่ายรูปเสาจอด/ตั้งเวลา และนำทางเดินกลับหารถใน 1 แตะ (ยกเว้นเมื่อจอดในเขตบ้าน/ที่ทำงานที่ตั้ง Geofence ไว้)
+- **🔄 ซิงค์ข้ามหลายอุปกรณ์ (จอรถ ↔ มือถือ ↔ คอม) แบบ Last-Write-Wins**
+  - แก้ข้อมูลบนเครื่องไหนล่าสุด ยึดข้อมูลเครื่องนั้นข้ามทุกอุปกรณ์อัตโนมัติ พร้อมระบบ **ตัดทริปขับขี่ซ้อนและรวมจุดจอดซ้ำอัตโนมัติ** เมื่อพกมือถือขึ้นรถที่มีจอแอนดรอยด์
+  - เชื่อม **Money Expense Hub** ส่งรายการค่าใช้จ่ายแยกค่าแรง/ค่าอะไหล่ (กันนับซ้ำกรณีซื้ออะไหล่ล่วงหน้า) เข้า `ANALYTICS_HUB_OUTBOX` อัตโนมัติ
 
 ---
 
-## 3. Core Formulas & Logic / สูตรคำนวณหลัก
+## 🏗️ สถาปัตยกรรม Local-First รองรับผู้ใช้ไม่จำกัด (Zero Backend Server)
 
-### A. 0.5-Step Fuel Gauge Ticks & Calibration (`fuelConsumption.ts`)
-- Each fuel log captures `ticksBefore` and `ticksAfter` snapped to `0.5` step granularity (`0..gaugeTotalTicks`).
-- Estimated tank volume at a tick reading:
+CarHub ถูกออกแบบให้ **ทำงานแบบ Local-First 100%** จึงสามารถรองรับผู้ใช้งานพร้อมกันกี่หมื่นหรือกี่แสนคนก็ได้โดย **ไม่มีคอขวดที่เซิร์ฟเวอร์กลาง และไม่มีค่าโฮสต์รายเดือน**:
+
+```mermaid
+flowchart LR
+    subgraph UserDevices["📱💻 อุปกรณ์ของผู้ใช้แต่ละคน (Local-First 100%)"]
+        HU["Android Head Unit / มือถือ\n(Room SQLite + Indexed Queries\n+ 32 MB Map Tile Disk Cache)"]
+        PC["Windows Desktop (Electron)\n(Auto-Compacted Local Storage\n+ Export Excel .xlsx/.csv)"]
+    end
+
+    subgraph UserOwnedCloud["☁️ คลาวด์ส่วนตัวของผู้ใช้เอง (ไม่ผ่านเซิร์ฟเวอร์กลาง)"]
+        GD["Google Drive & Sheets ส่วนตัว\n(YYYY_CarHub 12 Tabs + carhub-config.json)"]
+        AI["Gemini API ส่วนตัวของผู้ใช้\n(BYOK — Key เก็บใน Drive appData ส่วนตัว)"]
+    end
+
+    CDN["GitHub Releases OTA CDN\n(+ Zero-Rate-Limit Redirect Fallback)"]
+
+    HU <-->|"Direct Google Sheets API v4\n(OAuth 2.0 ส่วนตัว)"| GD
+    PC <-->|"Direct Google Sheets API v4\n(OAuth 2.0 ส่วนตัว)"| GD
+    HU -.->|"ส่งคำขอ AI โดยตรง"| AI
+    PC -.->|"ส่งคำขอ AI โดยตรง"| AI
+    CDN -.->|"OTA Update APK"| HU
+    CDN -.->|"OTA Release Check"| PC
+```
+
+- **Zero Central Server / $0 Infrastructure:** ข้อมูลรถ, พิกัด GPS, รูปจอดรถ และประวัติการเงินทั้งหมดถูกประมวลผลและจัดเก็บในเครื่องของผู้ใช้เอง (Room Database พร้อม SQLite Indexes ระดับตารางบน Android และ Quota-Safe Compaction บน Desktop)
+- **Private BYO-Cloud & BYO-Key:** เมื่อผู้ใช้ต้องการซิงค์ข้ามอุปกรณ์หรือให้ AI ช่วยวิเคราะห์ ระบบจะเชื่อมตรงไปยัง **Google Drive / Sheets ของบัญชี Gmail ผู้ใช้เอง** (พร้อมสำรอง `carhub-config.json` และ Gemini API Key ข้ามเครื่องใน `appDataFolder` ที่แอปอื่นมองไม่เห็น)
+- **Shared-Network Resilience:** ระบบแผนที่ OSM/Carto บน Android ใช้ Disk Cache ขนาด `32 MB` + Memory LRU Cache ลดการยิง Tile ซ้ำซ้อน และระบบ OTA บน Android มีตัวดึงเวอร์ชันผ่าน HTTP Redirect `/releases/latest` อัตโนมัติหากเครือข่ายรวมถูกจำกัดโควต้า GitHub API
+
+---
+
+## 🚀 เริ่มต้นใช้งานใน 3 ขั้นตอน (Quick Start)
+
+1. **ติดตั้งแอป:**
+   - **Android / จอรถ Android 10–15:** ดาวน์โหลดไฟล์ `.apk` ล่าสุดจากหน้า [GitHub Releases](https://github.com/pasitpattha-hue/CarHub/releases/latest)
+     - *สำหรับจอแอนดรอยด์ติดรถ:* เปิดไฟล์ APK ติดตั้งทับได้ทันที (และอัปเดตเวอร์ชันถัดไปจาก **ตั้งค่า → อัปเดตแอป OTA** ในแอป)
+     - *สำหรับมือถือใช้คู่ Android Auto:* ติดตั้งผ่าน `UnknownAuto` / `KingInstaller` (+ Shizuku) หรือรัน [`Install-AndroidAuto-APK.bat`](Install-AndroidAuto-APK.bat) เพื่อคงสิทธิ์ `com.android.vending`
+   - **Windows Desktop:** เปิดโปรแกรม `CarHub.exe` หรือรันในโหมดพัฒนา `cd desktop && npm install && npm run dev`
+2. **เพิ่มรถของคุณ:** ตั้งชื่อรถ, เลขไมล์ ODO เริ่มต้น, ขนาดถัง/แบตเตอรี่, จำนวนขีดหน้าปัด และเลือก Bluetooth เครื่องเสียงรถ (เพื่อให้เริ่มจับทริปเฉพาะเมื่อขึ้นรถคันนี้)
+3. **เปิดซิงค์ข้ามเครื่อง (ไม่บังคับ):** เข้าสู่ระบบด้วย Gmail เพียงครั้งเดียวทั้งบนมือถือ จอรถ และ Desktop เพื่อสร้างและซิงค์ไฟล์ **`YYYY_CarHub`** ใน Google Drive ของคุณโดยอัตโนมัติ
+
+---
+
+## 📊 โครงสร้างข้อมูล 12 แท็บ (`YYYY_CarHub` Workbook Schema)
+
+ทั้ง Android Google Drive Sync และ Desktop Excel (`.xlsx` / `.xml` / Multi-Tab CSV) ใช้มาตรฐาน 12 แท็บเดียวกัน:
+
+| # | Tab Name | หน้าที่หลัก |
+|---|---|---|
+| 1 | `VEHICLES` | โปรไฟล์รถ, ระบบเชื้อเพลิง (`gasoline \| diesel \| hybrid \| ev \| motorcycle`), ความจุถัง/kWh, ขีดหน้าปัด, Ratio, เป้า PSI, Bluetooth/OBD |
+| 2 | `FUEL_LOGS` | ประวัติเติมน้ำมัน/ชาร์จ EV (`ticksBefore`/`ticksAfter` 0.5 step, `energyKwh`, ปั๊ม/สถานี, ค่าใช้จ่าย) |
+| 3 | `TRIP_LOGS` | ระยะ GPS สด (`rawGpsKm`), OBD, ระยะปรับเทียบ (`adjustedOdoKm`), `scaleFactor`, ODO Start/End, แหล่งเริ่มทริป |
+| 4 | `OBD_TELEMETRY` | รอบเครื่อง RPM, ความเร็ว, หม้อน้ำ (°C), แบต (V), ระดับเชื้อเพลิง %, โหลดเครื่อง, Fuel Trims, MAF, PID Bitmask |
+| 5 | `DTC_LOGS` | โค้ดไฟเครื่องยนต์ (Confirmed/Pending/Cleared) พร้อมคำอธิบาย EN/TH |
+| 6 | `MAINTENANCE_SCHEDULES` | ตารางแจ้งเตือนแบบ Whichever-Comes-First (PM, อะไหล่, ล้างรถ, ตรอ./พ.ร.บ./ประกัน, เป้าลมยาง PSI) |
+| 7 | `MAINTENANCE_LOGS` | ประวัติซ่อมบำรุง รองรับแยก **ค่าอะไหล่ (`partsCost`) + ค่าแรง (`laborCost`)** และ `partsPreBought` |
+| 8 | `PARKING_LOGS` | พิกัดจุดจอด GPS, ชั้น/โซน/เสา, เวลาแจ้งเตือน, รูปถ่าย, trigger source และ LWW `updatedAt` |
+| 9 | `TOLLS_OTHER` | ค่าทางด่วน M-Pass / Easy Pass / M-Flow, ค่าจอดรถ, ค่าล้างรถ (รองรับดักจับ Notification อัตโนมัติ) |
+| 10 | `EMERGENCY_DOCS` | บัตรฉุกเฉิน 2 วินาทีแบบออฟไลน์ (กรมธรรม์ประกัน, พ.ร.บ., สายด่วนรถยก, ทะเบียนรถ, ใบขับขี่) |
+| 11 | `GEOFENCES` | พิกัดเขตบ้าน / ที่ทำงาน สำหรับงดเตือนจอดรถและ Trigger สรุปเลขไมล์ ODO เมื่อขับถึงบ้าน |
+| 12 | `ANALYTICS_HUB_OUTBOX` | สะพานเชื่อม **Money Expense Hub** (`HUB_OUTBOX` สำหรับรายการจริง) |
+
+---
+
+## 🧮 สูตรคำนวณหลัก (Core Formulas)
+
+- **0.5-Step Fuel Gauge & Calibration:**
   $$\text{Liters} = \frac{\text{ticks}}{\text{gaugeTotalTicks}} \times \text{tankCapacityLiters} \times \text{calibrationFactor}$$
-- Full-to-full chains aggregate partial fills until the next full fill-up for exact `km/L`, while partial fill-ups immediately estimate segment consumption using the tick drop and auto-compute a calibration ratio (`actualLiters / theoreticalTickDeltaLiters`).
-
-### B. 100% Proportional ODO Reconciliation (`odoReconciliation.ts`)
-- Whenever a confirmed odometer reading (`newConfirmedOdo`) is logged (e.g., at a fuel stop or manual checkpoint):
-  $$\Delta\text{ODO} = \text{newConfirmedOdo} - \text{lastConfirmedOdo}, \quad \text{scaleFactor} = \frac{\Delta\text{ODO}}{\sum g_i}$$
-  $$d_i = g_i \times \text{scaleFactor}$$
-- Both `rawGpsKm` ($g_i$) and `adjustedOdoKm` ($d_i$) are preserved, with any 0.01 km rounding residual applied to the final trip so $\sum d_i \equiv \Delta\text{ODO}$ (100% exact).
-- If $\sum g_i = 0$ and $\Delta\text{ODO} > 0$, an `unlogged_gap` bucket is emitted automatically so no distance is lost.
-- **ODO Sanity Guard** alerts on decreasing ODO (`newOdo < lastOdo`), large jumps (`> 2,500 km`), unrealistic efficiency (`< 3` or `> 40 km/L`; `< 1.5` or `> 15 km/kWh` for EV), or GPS/ODO drift (`scaleFactor < 0.70` or `> 1.35`).
-
-### C. Yearly Rollover (`2026_CarHub` → `2027_CarHub`)
-- When a new calendar year begins (or manually via **Settings → Yearly Rollover**), CarHub presents a 1-click confirmation banner and creates `2027_CarHub`:
-  - **Carried over**: Vehicles (updated to latest Live Estimated ODO), active Maintenance Schedules (`lastDoneOdo` / `lastDoneDate`), Geofences, Emergency Docs, and any active DTCs.
-  - **Started fresh**: `FUEL_LOGS`, `TRIP_LOGS`, `OBD_TELEMETRY`, `MAINTENANCE_LOGS`, `PARKING_LOGS`, and `TOLLS_OTHER`.
-  - Past years remain accessible anytime via the **Year Switcher** in the header.
+- **100% Proportional ODO Reconciliation:**
+  $$\Delta\text{ODO} = \text{newConfirmedOdo} - \text{lastConfirmedOdo}, \quad \text{scaleFactor} = \frac{\Delta\text{ODO}}{\sum g_i}, \quad d_i = g_i \times \text{scaleFactor}$$
+  (ปัดเศษ 0.01 กม. ท้ายทริปให้ $\sum d_i \equiv \Delta\text{ODO}$ แม่นยำ 100% และสร้าง `unlogged_gap` อัตโนมัติหากขับโดยไม่ได้เปิด GPS)
+- **Yearly Rollover (`2026_CarHub` → `2027_CarHub`):** ยกยอดรถ (พร้อม ODO ล่าสุด), ตารางซ่อมบำรุงที่ยังใช้งาน, Geofences, บัตรฉุกเฉิน และ DTC ที่ยังไม่ลบ ไปปีใหม่โดยเก็บปีเก่าเป็น Archive ให้สลับดูย้อนหลังได้ตลอด
 
 ---
 
-## 4. Android Auto, OBD-II & Dual-Bluetooth Setup
+## ⚙️ คู่มือตั้งค่าขั้นสูง (Android Auto, OTA & Google OAuth)
 
-### Android Auto — "Unknown sources" Note (สำคัญสำหรับแอปนอก Play Store)
-Because CarHub is sideloaded via APK (not installed from Google Play Store), Android Auto hides third-party `CarAppService` apps until Developer Mode allows unknown sources:
-1. Open **Android Auto** settings on your phone → scroll to **Version** and tap it **10 times** to enable **Developer settings**.
-2. Tap the top-right `⋮` menu → **Developer settings**.
-3. Enable **Unknown sources** (`ไม่รู้จักแหล่งที่มา`).
-4. Connect to your car head unit; **CarHub** will appear in the Android Auto launcher with Live Trip/ODO, 1-Tap Save Parking & Navigate to Car, Maintenance/PSI alerts, Quick Fuel/Wash marker, and OBD Live Health.
+<details>
+<summary><strong>1. การตั้งค่า Android Auto ("Unknown sources")</strong></summary>
 
-> **Real Car Head Unit Note (Play Store Ownership Check):** Modern Android Auto (`PlayGearheadService`) hides plain sideloaded `CarAppService` APKs on real car screens even with *Unknown sources* enabled (whereas the Desktop Head Unit simulator shows them). To show CarHub on a real car head unit / Xlink, either install via **Google Play Console → Internal Testing**, or run `Install-AndroidAuto-APK.bat` (builds debug APK and installs with `adb install -r -i "com.android.vending"`).
+1. เปิดตั้งค่า **Android Auto** บนมือถือ → เลื่อนลงล่างสุด แตะ **Version** 10 ครั้งเพื่อเปิด **Developer settings**
+2. แตะเมนู `⋮` มุมขวาบน → **Developer settings** → เปิด **Unknown sources (`ไม่รู้จักแหล่งที่มา`)**
+3. บนจอรถบางรุ่นที่ตรวจสอบสิทธิ์ Play Store (`com.android.vending`) แนะนำติดตั้ง APK ผ่าน `UnknownAuto` / `KingInstaller` (+ Shizuku) หรือใช้ [`Install-AndroidAuto-APK.bat`](Install-AndroidAuto-APK.bat)
 
-### In-Car Android Head Unit (`2000×1200` Cockpit & 50/50 Split-Screen)
-- Automatically switches to a **2-Pane Landscape Cockpit** with a Vertical Navigation Rail (`56dp+` touch targets), live Speedometer/Trip Timer cluster, **In-App Touch Numpad** (no fullscreen landscape soft keyboard blocking the road), right-edge `28dp` safe margin for floating `360°`/PIP buttons, and **ACC Power-Cut Trip Checkpointing** (`BOOT_COMPLETED`, `ACTION_SHUTDOWN`, and periodic GPS trip persistence).
-- Supports 50/50 split-screen alongside Google Maps (`~1000×1200` px) as well as regular smartphones (`Settings → โหมดจอแอนดรอยด์ในรถ`).
+</details>
 
-### OBD-II Pairing & Dual-Bluetooth / GPS
-- **Supported OBD-II Transports**: Bluetooth Classic SPP (`00001101-0000-1000-8000-00805F9B34FB`), BLE GATT, Wi-Fi TCP (`192.168.0.10:35000`), and built-in **Mock Simulator**.
-- **PID Bitmask Scan (`0100–01A0`)**: Decodes `010C` RPM, `010D` Speed, `0105` Coolant Temp, `012F` Fuel Level %, `0142` Voltage, `01A6` ODO, `0104` Load, `0106/0107` Fuel Trim, `0110` MAF.
-- **Health Thresholds**: Battery `< 12.1V` (ignition off), Alternator `< 13.4V` or `> 14.8V` (engine running), Coolant `>= 105°C` warning / `>= 112°C` critical.
-- **Dual-Bluetooth & Parking Auto-Saver**: Pairs Car Stereo Bluetooth (`ACL_CONNECTED` / `ACL_DISCONNECTED`) alongside OBD-II; when disconnected outside a Home/Work Geofence, automatically saves GPS + parking spot and prompts for Floor/Zone/Pillar, photo, timer, and 1-tap Google Maps walking navigation.
+<details>
+<summary><strong>2. คู่มือ OBD-II & Dual-Bluetooth</strong></summary>
 
----
+- **Transports ที่รองรับ:** Bluetooth Classic SPP (`00001101-0000-1000-8000-00805F9B34FB`), BLE GATT, Wi-Fi TCP (`192.168.0.10:35000`), และ Mock Simulator
+- **Health Alerts:** แบตเตอรี่ `< 12.1V` (ดับเครื่อง), ไดชาร์จ `< 13.4V` หรือ `> 14.8V` (ติดเครื่อง), หม้อน้ำ `>= 105°C` เตือน / `>= 112°C` วิกฤต
 
-## 5. Fuelio CSV Migration (`vehicle-1-sync.csv`)
+</details>
 
-Use **นำเข้า Fuelio CSV** in Desktop or Settings in Android to import `vehicle-1-sync.csv`:
-- Parses all **7 Fuelio sections** (`## Vehicle`, `## Log`, `## CostCategories`, `## Costs`, `## Reminders`, `## FavStations`, `## Tires`).
-- Deduplicates repeated cost entries, merges `cost=0 / odo=0` rows into `MAINTENANCE_SCHEDULES`, strips `2011-01-01` placeholder dates, splits historical years into Archive vs Active Year, updates schedule `lastDoneOdo` / `lastDoneDate`, and opens an **Anomaly Review Table** for any ODO jump or efficiency warning before committing.
+<details>
+<summary><strong>3. คู่มือ Fuelio CSV Migration (<code>vehicle-1-sync.csv</code>)</strong></summary>
 
----
+ใช้เมนู **นำเข้า Fuelio CSV** เพื่อแปลงไฟล์ทั้ง 7 ส่วน (`Vehicle`, `Log`, `CostCategories`, `Costs`, `Reminders`, `FavStations`, `Tires`) แยกปี Archive อัตโนมัติ, ตัดรายการซ้ำ, และเปิดตารางตรวจสอบความผิดปกติก่อนบันทึกจริง
 
-## 6. Privacy & Local Configuration (PUBLIC REPO RULES)
+</details>
 
-- **Zero PII in Git**: All code, seed data, and tests use **100% dummy vehicles, plates, and logs**.
-- **Strictly Gitignored**: `desktop/carhub-local.json`, `carhub-local.json`, `.env`, `*.csv`, `*.apk`, `*.jks`, `*.keystore`, `desktop/dist/`, `desktop/release/`.
-- To configure your private Google Spreadsheet ID locally for the Desktop Electron app without committing it to Git, place it in gitignored `desktop/carhub-local.json`:
-  ```json
-  {
-    "spreadsheetId": "YOUR_PRIVATE_SPREADSHEET_ID",
-    "gasUrl": "https://script.google.com/macros/s/YOUR_DEPLOYMENT_ID/exec"
-  }
+<details>
+<summary><strong>4. การสร้าง Google OAuth Client สำหรับใช้งานส่วนตัว (ฟรี ไม่ต้อง Verify แอป)</strong></summary>
+
+1. เปิด [Google Cloud Console](https://console.cloud.google.com/) → สร้างโปรเจกต์ใหม่ → เปิด **Google Drive API** และ **Google Sheets API**
+2. ตั้งค่า **OAuth consent screen** เป็น **External / Testing** แล้วเพิ่มอีเมลของคุณลงใน **Test users** (Scopes: `drive.appdata`, `drive.file`, `drive.readonly`, `spreadsheets`, `userinfo.email`, `userinfo.profile`)
+3. สร้าง **Android OAuth Client (`com.carhub.app`)** โดยใส่ SHA-1 ของ Keystore ที่ใช้เซ็น APK
+4. สร้าง **Web Application OAuth Client** สำหรับ Desktop โดยใส่ Authorized Redirect URI: `http://127.0.0.1:4185/oauth2callback` แล้วนำ Client ID ไปวางใน **ตั้งค่า → เข้าสู่ระบบด้วย Gmail** ของแอป Desktop
+
+</details>
+
+<details>
+<summary><strong>5. กติกาความเป็นส่วนตัว (Zero-PII Public Repository) & การ Build สำหรับนักพัฒนา</strong></summary>
+
+- **Zero PII in Git:** ข้อมูลจำลอง, รูปภาพ และ Unit Tests ทั้งหมดใน Repo ใช้รถตัวอย่าง 100% (`desktop/carhub-local.json`, `.env`, `*.jks`, `*.apk`, `*.csv` ถูก `.gitignore` ป้องกันไว้อย่างเข้มงวด)
+- **Desktop (`./desktop`):**
+  ```bash
+  cd desktop
+  npm install
+  npm run typecheck && npm run lint && npm test && npm run build
   ```
-  Electron serves this locally via `GET /carhub-local-config.json` (`Cache-Control: no-store`) on `127.0.0.1:4185`.
+- **Android (`./`):**
+  ```powershell
+  .\gradlew.bat clean testDebugUnitTest assembleDebug
+  ```
+- **GitHub Releases OTA CI:** Workflow [`.github/workflows/release-ota.yml`](.github/workflows/release-ota.yml) สร้างและเซ็น APK อัตโนมัติเมื่อ push tag `v*` โดยใช้ GitHub Secrets (`SIGNING_KEYSTORE_BASE64`, `STORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`)
 
----
-
-## 7. Build & Verification Commands
-
-### Desktop (`d:\Develop\CarHub\desktop`)
-```bash
-npm install
-npm run typecheck
-npm run lint
-npm test
-npm run desktop:build
-```
-- Packaged Windows binary: `desktop/release/win-unpacked/CarHub.exe`
-- Desktop shortcut helper: `desktop/Create-Desktop-Shortcut.bat`
-
-### Android (`d:\Develop\CarHub`)
-```powershell
-.\gradlew.bat testDebugUnitTest assembleDebug
-```
-
----
-
-## 8. OTA Release & Keystore Secret Setup (GitHub Releases)
-
-CarHub includes an automated OTA workflow ([`.github/workflows/release-ota.yml`](.github/workflows/release-ota.yml)) that builds, tests, signs, and attaches `CarHub-vX.Y.Z-android.apk` to a GitHub Release whenever a `v*` tag is pushed (or via `workflow_dispatch`).
-
-1. **Create or use a persistent upload keystore (`my-upload-key.jks`)** so every OTA APK keeps the exact same signing certificate and updates in-place without `INSTALL_FAILED_UPDATE_INCOMPATIBLE`:
-   ```powershell
-   [Convert]::ToBase64String([IO.File]::ReadAllBytes("my-upload-key.jks"))
-   ```
-2. **Add GitHub Repository Secrets** (`Settings → Secrets and variables → Actions`):
-   - `SIGNING_KEYSTORE_BASE64`: base64 output of `my-upload-key.jks`
-   - `STORE_PASSWORD`: keystore password
-   - `KEY_ALIAS`: key alias (e.g. `upload`)
-   - `KEY_PASSWORD`: key password
-   - `DEBUG_KEYSTORE_BASE64` *(optional)*: deterministic `debug.keystore` fallback if not using `my-upload-key.jks`
-   - `GEMINI_API_KEY` *(optional)*: baked into `BuildConfig.GEMINI_API_KEY` at release build time
-3. **Trigger an OTA Release**:
-   ```bash
-   git tag v1.0.1
-   git push origin v1.0.1
-   ```
-4. **Install OTA on Devices**:
-   - **Android Head Unit (`ALPHA FINNIX`)**: **Settings → อัปเดตแอป OTA → เช็กอัปเดตล่าสุด → ดาวน์โหลด → ติดตั้งทับปกติ**
-   - **Phone + Android Auto / Xlink**: Download the APK via **Settings → อัปเดตแอป OTA**, then tap **เปิดด้วย UnknownAuto / KingInstaller (คงสิทธิ์ Android Auto)** to keep `com.android.vending` Play Store attribution.
-
----
-
-## 9. Google Sign-In (Gmail OAuth) & Drive Auto-Restore Setup (Personal / Testing Mode)
-
-CarHub supports **Sign in with Gmail (Google OAuth 2.0)** on both Android and Desktop so fresh installs automatically restore `carhub-config.json` from Google Drive (`appDataFolder`), locate or create `YYYY_CarHub`, and sync all 12 tabs directly via **Google Sheets API v4** (keeping Apps Script URL as an optional fallback).
-
-1. Open Google Cloud Console and create/select a project.
-2. Enable **Google Drive API** and **Google Sheets API** under **APIs & Services → Library**.
-3. Configure **Google Auth Platform / OAuth consent screen**:
-   - Audience: **External**, Publishing status: **Testing** (free for personal use — no Google verification required).
-   - Add your Gmail address under **Test users**.
-   - Scopes: `drive.appdata`, `drive.file`, `drive.readonly`, `spreadsheets`, `userinfo.email`, `userinfo.profile`.
-4. **Android OAuth Client (`com.carhub.app`):**
-   - Go to **Clients → Create Client → Android**.
-   - Package name: `com.carhub.app`
-   - SHA-1 certificate fingerprint: use the SHA-1 from your release keystore (`keytool -list -v -keystore my-upload-key.jks` or `apksigner verify --print-certs ...`). No Client ID or Secret needs to be embedded in the APK.
-5. **Desktop OAuth Client (`CarHub.exe`):**
-   - Go to **Clients → Create Client → Web application**.
-   - Authorized JavaScript origins: `http://127.0.0.1:4185`
-   - Authorized redirect URIs: `http://127.0.0.1:4185/oauth2callback`
-   - Paste the generated **Client ID** into **Settings → เข้าสู่ระบบด้วย Gmail** in `CarHub.exe` (or store it privately in gitignored `desktop/carhub-local.json` under `"googleClientId"`).
+</details>
