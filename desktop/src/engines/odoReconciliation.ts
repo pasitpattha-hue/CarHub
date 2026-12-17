@@ -1,4 +1,4 @@
-import type { PowertrainType, TripLog } from '../types/carhub';
+import type { CarHubDataset, CarHubYearData, FuelLog, PowertrainType, TripLog, Vehicle } from '../types/carhub';
 import { round2 } from '../utils/formatters';
 
 export type SanityAlertCode =
@@ -21,9 +21,125 @@ export interface OdoReconciliationResult {
   unloggedBucketKm: number;
   reconciledTrips: TripLog[];
   alerts: SanityGuardAlert[];
+  inferredInitialOdoKm?: number;
 }
 
 export const MAX_NORMAL_ODO_JUMP_KM = 2500;
+
+/**
+ * Detects legacy corrupted trip buckets created when a vehicle started at 0 km
+ * and was later reconciled against its actual dashboard odometer (e.g. 0 -> 240,042 km).
+ */
+export function isInitialOdoSpikeTrip(trip: TripLog): boolean {
+  if (trip.checkpointStartOdo > 0 || trip.adjustedOdoKm <= MAX_NORMAL_ODO_JUMP_KM) {
+    return false;
+  }
+  if (trip.triggerSource === 'unlogged_gap' || trip.scaleFactor > 5) {
+    return true;
+  }
+  const baseKm = trip.obdDistanceKm && trip.obdDistanceKm > 0 ? trip.obdDistanceKm : trip.rawGpsKm;
+  return baseKm <= 0 || trip.adjustedOdoKm / baseKm > 5;
+}
+
+/**
+ * Resolves the effective Starting ODO baseline (km) for a vehicle using explicit
+ * `initialOdoKm`, earliest positive fuel/trip checkpoint, or current confirmed ODO.
+ */
+export function resolveVehicleInitialOdoKm(
+  vehicle: Vehicle,
+  fuelLogs: FuelLog[] = [],
+  tripLogs: TripLog[] = []
+): number {
+  if (vehicle.initialOdoKm !== undefined && vehicle.initialOdoKm > 0) {
+    return round2(vehicle.initialOdoKm);
+  }
+  const vFuelOdos = fuelLogs
+    .filter((f) => f.vehicleId === vehicle.vehicleId && f.odoKm > 0)
+    .map((f) => f.odoKm);
+  if (vFuelOdos.length > 0) {
+    return round2(Math.min(...vFuelOdos));
+  }
+  const vTripStarts = tripLogs
+    .filter((t) => t.vehicleId === vehicle.vehicleId && !isInitialOdoSpikeTrip(t) && t.checkpointStartOdo > 0)
+    .map((t) => t.checkpointStartOdo);
+  if (vTripStarts.length > 0) {
+    return round2(Math.min(...vTripStarts));
+  }
+  return round2(Math.max(0, vehicle.currentOdoKm));
+}
+
+/**
+ * Heals legacy `0 -> ODO` spike trips inside a CarHubYearData object, moving the
+ * baseline odometer onto `vehicle.initialOdoKm` and removing/normalizing spike rows.
+ */
+export function sanitizeInitialOdoYearData(yearData: CarHubYearData): {
+  cleaned: CarHubYearData;
+  removedTripIds: string[];
+} {
+  const removedTripIds: string[] = [];
+  const inferredInitialByVehicle = new Map<string, number>();
+  const nextTrips: TripLog[] = [];
+
+  for (const trip of yearData.tripLogs) {
+    if (!isInitialOdoSpikeTrip(trip)) {
+      nextTrips.push(trip);
+      continue;
+    }
+    const baseKm = trip.obdDistanceKm && trip.obdDistanceKm > 0 ? trip.obdDistanceKm : trip.rawGpsKm;
+    const endOdo = trip.checkpointEndOdo ?? trip.adjustedOdoKm;
+    if (trip.triggerSource === 'unlogged_gap' || baseKm <= 0) {
+      if (endOdo > 0 && !inferredInitialByVehicle.has(trip.vehicleId)) {
+        inferredInitialByVehicle.set(trip.vehicleId, round2(endOdo));
+      }
+      removedTripIds.push(trip.tripId);
+    } else {
+      const fixedStart = round2(Math.max(0, endOdo - baseKm));
+      if (fixedStart > 0 && !inferredInitialByVehicle.has(trip.vehicleId)) {
+        inferredInitialByVehicle.set(trip.vehicleId, fixedStart);
+      }
+      nextTrips.push({
+        ...trip,
+        adjustedOdoKm: round2(baseKm),
+        scaleFactor: 1,
+        checkpointStartOdo: fixedStart,
+        checkpointEndOdo: endOdo > 0 ? round2(endOdo) : round2(fixedStart + baseKm),
+      });
+    }
+  }
+
+  const nextVehicles = yearData.vehicles.map((v) => {
+    const inferred = inferredInitialByVehicle.get(v.vehicleId);
+    if (v.initialOdoKm !== undefined && v.initialOdoKm > 0) return v;
+    if (inferred !== undefined && inferred > 0) {
+      return { ...v, initialOdoKm: inferred };
+    }
+    const resolved = resolveVehicleInitialOdoKm(v, yearData.fuelLogs, nextTrips);
+    return resolved > 0 ? { ...v, initialOdoKm: resolved } : v;
+  });
+
+  return {
+    cleaned: {
+      ...yearData,
+      vehicles: nextVehicles,
+      tripLogs: nextTrips,
+    },
+    removedTripIds,
+  };
+}
+
+export function sanitizeInitialOdoDataset(dataset: CarHubDataset): CarHubDataset {
+  let changed = false;
+  const nextArchives: Record<number, CarHubYearData> = {};
+  for (const [yrStr, yrData] of Object.entries(dataset.yearArchives)) {
+    const yr = Number(yrStr);
+    const { cleaned, removedTripIds } = sanitizeInitialOdoYearData(yrData);
+    if (removedTripIds.length > 0 || cleaned !== yrData) {
+      changed = true;
+    }
+    nextArchives[yr] = cleaned;
+  }
+  return changed ? { ...dataset, yearArchives: nextArchives } : dataset;
+}
 
 /**
  * Checks ODO progression and fuel efficiency for physical plausibility.
@@ -107,6 +223,55 @@ export function reconcileTripsWithOdo(params: {
   checkpointDate?: string;
 }): OdoReconciliationResult {
   const { vehicleId, lastConfirmedOdoKm, newConfirmedOdoKm, pendingTrips } = params;
+  const targetTrips = pendingTrips.filter((t) => t.vehicleId === vehicleId);
+  const sumRawGpsKm = round2(targetTrips.reduce((s, t) => s + Math.max(0, t.rawGpsKm), 0));
+  const cleanNewOdo = round2(newConfirmedOdoKm);
+
+  // If starting ODO was 0 / unanchored, treat first dashboard ODO confirmation as Starting ODO baseline.
+  if (lastConfirmedOdoKm <= 0 && cleanNewOdo > 0) {
+    if (sumRawGpsKm <= 0) {
+      return {
+        deltaOdoKm: 0,
+        sumRawGpsKm: 0,
+        scaleFactor: 1,
+        unloggedBucketKm: 0,
+        reconciledTrips: targetTrips,
+        alerts: [],
+        inferredInitialOdoKm: cleanNewOdo,
+      };
+    }
+    const isUnanchoredExistingCar =
+      cleanNewOdo - sumRawGpsKm > MAX_NORMAL_ODO_JUMP_KM ||
+      (cleanNewOdo > 100 && cleanNewOdo / sumRawGpsKm > 3);
+    if (isUnanchoredExistingCar) {
+      const inferredStart = round2(Math.max(0, cleanNewOdo - sumRawGpsKm));
+      let running = inferredStart;
+      const rebased = targetTrips.map((trip, idx) => {
+        const g = round2(Math.max(0, trip.rawGpsKm));
+        const startOdo = running;
+        const endOdo = idx === targetTrips.length - 1 ? cleanNewOdo : round2(startOdo + g);
+        running = endOdo;
+        return {
+          ...trip,
+          adjustedOdoKm: g,
+          scaleFactor: 1,
+          checkpointStartOdo: startOdo,
+          checkpointEndOdo: endOdo,
+          isReconciled: true,
+        };
+      });
+      return {
+        deltaOdoKm: sumRawGpsKm,
+        sumRawGpsKm,
+        scaleFactor: 1,
+        unloggedBucketKm: 0,
+        reconciledTrips: rebased,
+        alerts: [],
+        inferredInitialOdoKm: inferredStart,
+      };
+    }
+  }
+
   const deltaOdoKm = round2(newConfirmedOdoKm - lastConfirmedOdoKm);
   const baseAlerts = checkOdoSanity({
     lastOdoKm: lastConfirmedOdoKm,
@@ -116,16 +281,13 @@ export function reconcileTripsWithOdo(params: {
   if (deltaOdoKm <= 0) {
     return {
       deltaOdoKm,
-      sumRawGpsKm: round2(pendingTrips.reduce((s, t) => s + Math.max(0, t.rawGpsKm), 0)),
+      sumRawGpsKm,
       scaleFactor: 0,
       unloggedBucketKm: 0,
       reconciledTrips: pendingTrips,
       alerts: baseAlerts,
     };
   }
-
-  const targetTrips = pendingTrips.filter((t) => t.vehicleId === vehicleId);
-  const sumRawGpsKm = round2(targetTrips.reduce((s, t) => s + Math.max(0, t.rawGpsKm), 0));
 
   if (sumRawGpsKm <= 0) {
     const unloggedTrip: TripLog = {

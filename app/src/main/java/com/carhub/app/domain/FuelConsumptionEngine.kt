@@ -85,6 +85,23 @@ object FuelConsumptionEngine {
             val prev = sorted[i - 1]
             val stepDistance = current.odometerKm - prev.odometerKm
 
+            if (prev.odometerKm <= 0.0 && stepDistance > OdoSanityGuard.MAX_NORMAL_JUMP_KM) {
+                lastFullIndex = if (current.isFullTank) i else null
+                results.add(
+                    FuelCalculationResult(
+                        logId = current.id,
+                        distanceKm = 0.0,
+                        effectiveConsumedUnits = 0.0,
+                        kmPerUnit = null,
+                        kwhPer100Km = null,
+                        costPerKm = null,
+                        estimationMethod = "INSUFFICIENT_DATA",
+                        calibratedTankCapacityLiters = effectiveCapacity,
+                    )
+                )
+                continue
+            }
+
             if (fuelMode == VehicleFuelMode.EV) {
                 // For EV: if full charge-to-charge or tick-based SOC delta
                 val result = evaluateSingleStep(

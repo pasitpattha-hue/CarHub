@@ -9,8 +9,12 @@ import {
   YAxis,
 } from 'recharts';
 import { calculateFuelConsumption } from '../../engines/fuelConsumption';
-import { checkOdoSanity, type SanityGuardAlert } from '../../engines/odoReconciliation';
-import type { FuelLog, Vehicle } from '../../types/carhub';
+import {
+  checkOdoSanity,
+  resolveVehicleInitialOdoKm,
+  type SanityGuardAlert,
+} from '../../engines/odoReconciliation';
+import type { FuelLog, TripLog, Vehicle } from '../../types/carhub';
 import { formatKm, formatNumber, formatThb } from '../../utils/formatters';
 import { FuelTickGaugeBar } from '../FuelTickGaugeBar';
 import { CRYSTAL_AXIS_TICK, CRYSTAL_GRID_STROKE, CRYSTAL_TOOLTIP_STYLE } from '../chartTheme';
@@ -18,14 +22,16 @@ import { CRYSTAL_AXIS_TICK, CRYSTAL_GRID_STROKE, CRYSTAL_TOOLTIP_STYLE } from '.
 interface FuelViewProps {
   vehicle: Vehicle;
   fuelLogs: FuelLog[];
+  tripLogs?: TripLog[];
   onOpenAddFuel: () => void;
 }
 
-export function FuelView({ vehicle, fuelLogs, onOpenAddFuel }: FuelViewProps) {
+export function FuelView({ vehicle, fuelLogs, tripLogs = [], onOpenAddFuel }: FuelViewProps) {
   const isEv = vehicle.powertrain === 'ev';
   const sorted = [...fuelLogs]
     .filter((f) => f.vehicleId === vehicle.vehicleId)
     .sort((a, b) => a.odoKm - b.odoKm || a.date.localeCompare(b.date));
+  const startingOdoKm = resolveVehicleInitialOdoKm(vehicle, sorted, tripLogs);
 
   const stats = calculateFuelConsumption(sorted, vehicle);
   const segById = new Map(stats.segments.map((s) => [s.fuelLogId, s]));
@@ -35,7 +41,7 @@ export function FuelView({ vehicle, fuelLogs, onOpenAddFuel }: FuelViewProps) {
   for (let i = 1; i < sorted.length; i++) {
     const prev = sorted[i - 1];
     const curr = sorted[i];
-    if (curr.missedPrevious) continue;
+    if (curr.missedPrevious || prev.odoKm <= 0) continue;
     const alerts = checkOdoSanity({
       lastOdoKm: prev.odoKm,
       newOdoKm: curr.odoKm,
@@ -229,6 +235,19 @@ export function FuelView({ vehicle, fuelLogs, onOpenAddFuel }: FuelViewProps) {
                   </tr>
                 );
               })}
+              <tr className="bg-emerald-500/10">
+                <td className="py-2.5 pr-3 tabular-nums text-emerald-300 font-semibold">เริ่มต้น</td>
+                <td className="py-2.5 pr-3 tabular-nums text-emerald-300 font-bold">{formatKm(startingOdoKm)}</td>
+                <td className="py-2.5 pr-3 text-slate-200" colSpan={4}>
+                  🏁 เลขไมล์เริ่มต้นรถ ({vehicle.name}) — จุดตั้งต้นไม่นับรวมในระยะทางวิ่ง
+                </td>
+                <td className="py-2.5 pr-3 text-slate-400">Baseline</td>
+                <td className="py-2.5">
+                  <span className="px-2 py-0.5 rounded-full text-[10px] bg-emerald-500/20 text-emerald-200">
+                    initial_odo
+                  </span>
+                </td>
+              </tr>
             </tbody>
           </table>
         </div>

@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import { createDummyDataset } from '../data/dummySeed';
 import type { TripLog } from '../types/carhub';
-import { checkOdoSanity, reconcileTripsWithOdo } from './odoReconciliation';
+import {
+  checkOdoSanity,
+  reconcileTripsWithOdo,
+  sanitizeInitialOdoDataset,
+} from './odoReconciliation';
 
 describe('odoReconciliation & OdoSanityGuard', () => {
   it('allocates 100% of ΔODO proportionally across GPS trips keeping rawGpsKm and scaleFactor', () => {
@@ -91,5 +96,98 @@ describe('odoReconciliation & OdoSanityGuard', () => {
       powertrain: 'gasoline',
     });
     expect(lowEff.some((a) => a.code === 'UNREALISTIC_CONSUMPTION')).toBe(true);
+  });
+
+  it('anchors initialOdoKm on first ODO confirmation from 0 without emitting a 240k unlogged spike', () => {
+    const anchor = reconcileTripsWithOdo({
+      vehicleId: 'v1',
+      lastConfirmedOdoKm: 0,
+      newConfirmedOdoKm: 240042,
+      pendingTrips: [],
+    });
+    expect(anchor.inferredInitialOdoKm).toBe(240042);
+    expect(anchor.deltaOdoKm).toBe(0);
+    expect(anchor.unloggedBucketKm).toBe(0);
+    expect(anchor.alerts).toHaveLength(0);
+
+    const showroomTrip: TripLog = {
+      tripId: 't_new',
+      vehicleId: 'v1',
+      date: '2026-12-18',
+      startTime: '08:00',
+      endTime: '08:25',
+      originLabel: 'Showroom',
+      destinationLabel: 'Home',
+      rawGpsKm: 15,
+      adjustedOdoKm: 15,
+      scaleFactor: 1,
+      checkpointStartOdo: 0,
+      triggerSource: 'bt_stereo',
+      isReconciled: false,
+    };
+    const showroom = reconcileTripsWithOdo({
+      vehicleId: 'v1',
+      lastConfirmedOdoKm: 0,
+      newConfirmedOdoKm: 16,
+      pendingTrips: [showroomTrip],
+    });
+    expect(showroom.inferredInitialOdoKm).toBeUndefined();
+    expect(showroom.reconciledTrips[0].adjustedOdoKm).toBe(16);
+  });
+
+  it('sanitizeInitialOdoDataset heals legacy 0 -> 240042 unlogged spike trips', () => {
+    const ds = createDummyDataset();
+    const yr = ds.yearArchives[2026];
+    ds.yearArchives[2026] = {
+      ...yr,
+      vehicles: [
+        {
+          ...yr.vehicles[0],
+          vehicleId: 'v_legacy',
+          initialOdoKm: undefined,
+          currentOdoKm: 240080,
+        },
+      ],
+      fuelLogs: [],
+      tripLogs: [
+        {
+          tripId: 'unlogged-spike',
+          vehicleId: 'v_legacy',
+          date: '2026-12-18',
+          startTime: '00:00',
+          endTime: '23:59',
+          originLabel: 'Unlogged Distance Bucket',
+          destinationLabel: 'Checkpoint 240,042 km',
+          rawGpsKm: 0,
+          adjustedOdoKm: 240042,
+          scaleFactor: 1,
+          checkpointStartOdo: 0,
+          checkpointEndOdo: 240042,
+          triggerSource: 'unlogged_gap',
+          isReconciled: true,
+        },
+        {
+          tripId: 't_real',
+          vehicleId: 'v_legacy',
+          date: '2026-12-18',
+          startTime: '09:00',
+          endTime: '09:30',
+          originLabel: 'Home',
+          destinationLabel: 'Work',
+          rawGpsKm: 38,
+          adjustedOdoKm: 38,
+          scaleFactor: 1,
+          checkpointStartOdo: 240042,
+          checkpointEndOdo: 240080,
+          triggerSource: 'bt_stereo',
+          isReconciled: true,
+        },
+      ],
+    };
+
+    const cleaned = sanitizeInitialOdoDataset(ds);
+    const fixedYr = cleaned.yearArchives[2026];
+    expect(fixedYr.vehicles[0].initialOdoKm).toBe(240042);
+    expect(fixedYr.tripLogs.map((t) => t.tripId)).toEqual(['t_real']);
   });
 });

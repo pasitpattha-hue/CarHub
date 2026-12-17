@@ -70,7 +70,7 @@ class CarHubConverters {
         GeofenceEntity::class,
         HubOutboxEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 @TypeConverters(CarHubConverters::class)
@@ -113,6 +113,77 @@ abstract class CarHubDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE vehicles ADD COLUMN initialOdoKm REAL NOT NULL DEFAULT 0.0")
+                db.execSQL(
+                    """
+                    UPDATE vehicles
+                    SET initialOdoKm = COALESCE(
+                        (SELECT MIN(checkpointEnd) FROM trip_logs
+                         WHERE trip_logs.vehicleId = vehicles.id
+                           AND checkpointStart <= 0.0
+                           AND isUnloggedBucket = 1
+                           AND adjustedOdoKm > 2500.0
+                           AND checkpointEnd > 0.0),
+                        0.0
+                    )
+                    WHERE initialOdoKm <= 0.0
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    DELETE FROM trip_logs
+                    WHERE isUnloggedBucket = 1
+                      AND checkpointStart <= 0.0
+                      AND adjustedOdoKm > 2500.0
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    UPDATE vehicles
+                    SET initialOdoKm = COALESCE(
+                        (SELECT MAX(0.0, checkpointEnd - (CASE WHEN obdDistanceKm > 0.0 THEN obdDistanceKm ELSE rawGpsKm END))
+                         FROM trip_logs
+                         WHERE trip_logs.vehicleId = vehicles.id
+                           AND isUnloggedBucket = 0
+                           AND checkpointStart <= 0.0
+                           AND adjustedOdoKm > 2500.0
+                           AND (rawGpsKm > 0.0 OR obdDistanceKm > 0.0)
+                         ORDER BY startTime ASC
+                         LIMIT 1),
+                        initialOdoKm
+                    )
+                    WHERE initialOdoKm <= 0.0
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    UPDATE trip_logs
+                    SET adjustedOdoKm = CASE WHEN obdDistanceKm > 0.0 THEN obdDistanceKm ELSE rawGpsKm END,
+                        scaleFactor = 1.0,
+                        checkpointStart = MAX(0.0, checkpointEnd - (CASE WHEN obdDistanceKm > 0.0 THEN obdDistanceKm ELSE rawGpsKm END))
+                    WHERE isUnloggedBucket = 0
+                      AND checkpointStart <= 0.0
+                      AND adjustedOdoKm > 2500.0
+                      AND (rawGpsKm > 0.0 OR obdDistanceKm > 0.0)
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    UPDATE vehicles
+                    SET initialOdoKm = COALESCE(
+                        (SELECT MIN(odometerKm) FROM fuel_logs WHERE fuel_logs.vehicleId = vehicles.id AND odometerKm > 0.0),
+                        (SELECT MIN(checkpointStart) FROM trip_logs WHERE trip_logs.vehicleId = vehicles.id AND checkpointStart > 0.0),
+                        (SELECT MIN(odometerKm) FROM maintenance_logs WHERE maintenance_logs.vehicleId = vehicles.id AND odometerKm > 0.0),
+                        CASE WHEN lastConfirmedOdoKm > 0.0 THEN lastConfirmedOdoKm WHEN currentOdoKm > 0.0 THEN currentOdoKm ELSE 0.0 END
+                    )
+                    WHERE initialOdoKm <= 0.0
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): CarHubDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -120,7 +191,7 @@ abstract class CarHubDatabase : RoomDatabase() {
                     CarHubDatabase::class.java,
                     "carhub_database.db",
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { INSTANCE = it }
             }

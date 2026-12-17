@@ -20,6 +20,7 @@ data class OdoReconciliationResult(
     val scaleFactor: Double,
     val reconciledTrips: List<TripLogEntity>,
     val sanityIssues: List<OdoSanityIssue>,
+    val inferredInitialOdoKm: Double? = null,
 )
 
 object OdoSanityGuard {
@@ -121,9 +122,25 @@ object OdoReconciliationEngine {
     }
 
     /**
+     * Detects legacy corrupted trip buckets caused when an initial vehicle ODO of 0.0
+     * was later reconciled against the car's real dashboard odometer (e.g. 0 -> 240,042 km).
+     */
+    fun isInitialOdoBaselineSpike(trip: TripLogEntity): Boolean {
+        if (trip.checkpointStart > 0.0 || trip.adjustedOdoKm <= OdoSanityGuard.MAX_NORMAL_JUMP_KM) {
+            return false
+        }
+        if (trip.isUnloggedBucket || trip.triggerSource == TriggerSource.UNLOGGED_BUCKET) {
+            return true
+        }
+        if (trip.scaleFactor > 5.0) return true
+        val base = if (trip.obdDistanceKm > 0.0) trip.obdDistanceKm else trip.rawGpsKm
+        return base <= 0.0 || (trip.adjustedOdoKm / base) > 5.0
+    }
+
+    /**
      * Reconciles pending trips against a confirmed odometer checkpoint:
      * d_i = g_i * (ΔODO / ΣG), keeping rawGpsKm & scaleFactor.
-     * Creates an unlogged bucket trip when ΣG == 0 and ΔODO > 0.
+     * Creates an unlogged bucket trip when ΣG == 0 and ΔODO > 0 (unless anchoring initial ODO from 0.0).
      * Guarantees sum(reconciledTrips.adjustedOdoKm) == ΔODO (when ΔODO > 0).
      */
     fun reconcile(
@@ -136,6 +153,60 @@ object OdoReconciliationEngine {
         kmPerUnit: Double? = null,
         timestampIso: String,
     ): OdoReconciliationResult {
+        val ordered = pendingTrips.sortedBy { it.startTime }
+        val baseDistances = ordered.map { trip ->
+            if (trip.obdDistanceKm > 0.0) trip.obdDistanceKm else trip.rawGpsKm.coerceAtLeast(0.0)
+        }
+        val sumG = baseDistances.sum()
+        val cleanNewOdo = roundMoney(newConfirmedOdoKm)
+
+        // When starting ODO was unanchored (<= 0.0), treat first high dashboard ODO confirmation
+        // as the vehicle's Starting ODO baseline instead of fabricating a massive 0 -> ODO trip spike.
+        if (lastConfirmedOdoKm <= 0.0 && cleanNewOdo > 0.0) {
+            if (sumG <= 0.0) {
+                return OdoReconciliationResult(
+                    lastConfirmedOdoKm = cleanNewOdo,
+                    newConfirmedOdoKm = cleanNewOdo,
+                    deltaOdoKm = 0.0,
+                    sumRawTripKm = 0.0,
+                    scaleFactor = 1.0,
+                    reconciledTrips = emptyList(),
+                    sanityIssues = emptyList(),
+                    inferredInitialOdoKm = cleanNewOdo,
+                )
+            }
+            val isUnanchoredExistingCar = (cleanNewOdo - sumG) > OdoSanityGuard.MAX_NORMAL_JUMP_KM ||
+                (cleanNewOdo > 100.0 && (cleanNewOdo / sumG) > 3.0)
+            if (isUnanchoredExistingCar) {
+                val inferredStart = roundMoney((cleanNewOdo - sumG).coerceAtLeast(0.0))
+                var runningCheckpoint = inferredStart
+                val rebased = ordered.mapIndexed { idx, trip ->
+                    val g = roundMoney(baseDistances[idx])
+                    val startOdo = runningCheckpoint
+                    val endOdo = if (idx == ordered.lastIndex) cleanNewOdo else roundMoney(startOdo + g)
+                    runningCheckpoint = endOdo
+                    trip.copy(
+                        adjustedOdoKm = g,
+                        scaleFactor = 1.0,
+                        checkpointStart = startOdo,
+                        checkpointEnd = endOdo,
+                        isReconciled = true,
+                        updatedAt = timestampIso,
+                    )
+                }
+                return OdoReconciliationResult(
+                    lastConfirmedOdoKm = inferredStart,
+                    newConfirmedOdoKm = cleanNewOdo,
+                    deltaOdoKm = roundMoney(sumG),
+                    sumRawTripKm = roundMoney(sumG),
+                    scaleFactor = 1.0,
+                    reconciledTrips = rebased,
+                    sanityIssues = emptyList(),
+                    inferredInitialOdoKm = inferredStart,
+                )
+            }
+        }
+
         val sanityIssues = OdoSanityGuard.validate(
             lastOdoKm = lastConfirmedOdoKm,
             newOdoKm = newConfirmedOdoKm,
@@ -155,12 +226,6 @@ object OdoReconciliationEngine {
                 sanityIssues = sanityIssues,
             )
         }
-
-        val ordered = pendingTrips.sortedBy { it.startTime }
-        val baseDistances = ordered.map { trip ->
-            if (trip.obdDistanceKm > 0.0) trip.obdDistanceKm else trip.rawGpsKm.coerceAtLeast(0.0)
-        }
-        val sumG = baseDistances.sum()
 
         if (sumG <= 0.0) {
             val unloggedTrip = TripLogEntity(

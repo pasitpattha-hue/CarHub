@@ -98,4 +98,68 @@ class OdoReconciliationEngineTest {
         )
         assertEquals(10.4, estimatedKm, 0.001)
     }
+
+    @Test
+    fun `first ODO confirmation from zero anchors initialOdoKm without chart spike`() {
+        // Case A: zero pending GPS trips, confirming real dashboard ODO (e.g. 240042 km)
+        val anchorOnly = OdoReconciliationEngine.reconcile(
+            vehicleId = "v1",
+            year = 2026,
+            lastConfirmedOdoKm = 0.0,
+            newConfirmedOdoKm = 240042.0,
+            pendingTrips = emptyList(),
+            timestampIso = "2026-12-18T08:00:00Z",
+        )
+        assertEquals(240042.0, anchorOnly.inferredInitialOdoKm ?: 0.0, 0.01)
+        assertEquals(0.0, anchorOnly.deltaOdoKm, 0.01)
+        assertTrue(anchorOnly.reconciledTrips.isEmpty())
+        assertTrue(anchorOnly.sanityIssues.isEmpty())
+
+        // Case B: one pending 12.5 km GPS trip before user first enters 240012.5 km dashboard ODO
+        val pendingTrip = TripLogEntity(
+            id = "t_first",
+            vehicleId = "v1",
+            year = 2026,
+            startTime = "2026-12-18T08:00",
+            endTime = "2026-12-18T08:20",
+            rawGpsKm = 12.5,
+            obdDistanceKm = 0.0,
+            adjustedOdoKm = 12.5,
+            scaleFactor = 1.0,
+            checkpointStart = 0.0,
+            checkpointEnd = 0.0,
+            triggerSource = TriggerSource.BT_STEREO,
+            isReconciled = false,
+            updatedAt = "",
+        )
+        val rebased = OdoReconciliationEngine.reconcile(
+            vehicleId = "v1",
+            year = 2026,
+            lastConfirmedOdoKm = 0.0,
+            newConfirmedOdoKm = 240012.5,
+            pendingTrips = listOf(pendingTrip),
+            timestampIso = "2026-12-18T09:00:00Z",
+        )
+        assertEquals(240000.0, rebased.inferredInitialOdoKm ?: 0.0, 0.01)
+        assertEquals(12.5, rebased.deltaOdoKm, 0.01)
+        assertEquals(1.0, rebased.scaleFactor, 0.0001)
+        assertEquals(1, rebased.reconciledTrips.size)
+        assertEquals(12.5, rebased.reconciledTrips[0].adjustedOdoKm, 0.01)
+        assertEquals(240000.0, rebased.reconciledTrips[0].checkpointStart, 0.01)
+        assertEquals(240012.5, rebased.reconciledTrips[0].checkpointEnd, 0.01)
+
+        // Case C: brand-new showroom car driving 15 km and confirming 16 km scales normally
+        val showroomTrip = pendingTrip.copy(id = "t_newcar", rawGpsKm = 15.0, adjustedOdoKm = 15.0)
+        val showroom = OdoReconciliationEngine.reconcile(
+            vehicleId = "v1",
+            year = 2026,
+            lastConfirmedOdoKm = 0.0,
+            newConfirmedOdoKm = 16.0,
+            pendingTrips = listOf(showroomTrip),
+            timestampIso = "2026-12-18T10:00:00Z",
+        )
+        assertEquals(null, showroom.inferredInitialOdoKm)
+        assertEquals(16.0, showroom.reconciledTrips[0].adjustedOdoKm, 0.01)
+        assertEquals(1.0667, showroom.scaleFactor, 0.0001)
+    }
 }

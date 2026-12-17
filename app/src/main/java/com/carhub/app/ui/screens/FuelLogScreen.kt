@@ -173,7 +173,11 @@ fun FuelLogScreen(
     val enteredPrice = priceText.toDoubleOrNull() ?: 0.0
     val computedUnits = FuelConsumptionEngine.computeUnitsFromAmount(enteredAmount, enteredPrice)
 
-    val sanityPreview = if (vehicle != null && enteredOdo > 0.0) {
+    val earliestFuelOdo = state.fuelLogs.mapNotNull { it.odometerKm.takeIf { odo -> odo > 0.0 } }.minOrNull()
+    val startingOdoKm = vehicle?.resolvedInitialOdoKm(earliestFuelOdo) ?: 0.0
+    val drivenSinceInitialKm = (state.liveEstimatedOdoKm - startingOdoKm).coerceAtLeast(0.0)
+
+    val sanityPreview = if (vehicle != null && enteredOdo > 0.0 && vehicle.lastConfirmedOdoKm > 0.0) {
         OdoSanityGuard.validate(vehicle.lastConfirmedOdoKm, enteredOdo, fuelMode)
     } else {
         emptyList()
@@ -612,6 +616,15 @@ fun FuelLogScreen(
                 items(state.fuelLogs) { log ->
                     FuelLogItemCard(log = log, calc = state.fuelCalculations[log.id], unitLabel = unitLabel)
                 }
+                if (vehicle != null) {
+                    item {
+                        FuelStartingOdoBaselineCard(
+                            vehicleName = vehicle.name,
+                            startingOdoKm = startingOdoKm,
+                            drivenSinceInitialKm = drivenSinceInitialKm,
+                        )
+                    }
+                }
             }
         }
     } else {
@@ -625,6 +638,15 @@ fun FuelLogScreen(
             }
             items(state.fuelLogs) { log ->
                 FuelLogItemCard(log = log, calc = state.fuelCalculations[log.id], unitLabel = unitLabel)
+            }
+            if (vehicle != null) {
+                item {
+                    FuelStartingOdoBaselineCard(
+                        vehicleName = vehicle.name,
+                        startingOdoKm = startingOdoKm,
+                        drivenSinceInitialKm = drivenSinceInitialKm,
+                    )
+                }
             }
         }
     }
@@ -764,6 +786,38 @@ private fun FuelEfficiencySummaryCard(
                 Text("ต้นทุนเฉลี่ย ($totalLogs ครั้ง)", style = MaterialTheme.typography.labelSmall)
                 Text("฿${formatMoney2Dec(avgCostPerKm)} / กม.", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
             }
+        }
+    }
+}
+
+@Composable
+private fun FuelStartingOdoBaselineCard(
+    vehicleName: String,
+    startingOdoKm: Double,
+    drivenSinceInitialKm: Double,
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("🏁 เลขไมล์เริ่มต้น (Starting ODO)", fontWeight = FontWeight.Bold)
+                Text(
+                    text = "จุดตั้งต้นของ $vehicleName • ขับสะสมจากจุดเริ่มต้น +${formatCurrencyComma(drivenSinceInitialKm)} km",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+            }
+            Text(
+                text = "${formatCurrencyComma(startingOdoKm)} km",
+                fontWeight = FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.primary,
+            )
         }
     }
 }

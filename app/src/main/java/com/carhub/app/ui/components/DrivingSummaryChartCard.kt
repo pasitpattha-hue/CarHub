@@ -82,6 +82,13 @@ fun DrivingSummaryChartCard(
                     fontWeight = FontWeight.SemiBold,
                 )
             }
+            if (summary.initialOdoKm > 0.0) {
+                Text(
+                    text = "🏁 ตั้งต้นจาก ODO เริ่มต้น ${formatCurrencyComma(summary.initialOdoKm)} กม. (ไม่นับรวมในกราฟ)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),

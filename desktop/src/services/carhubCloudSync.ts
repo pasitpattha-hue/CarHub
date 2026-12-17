@@ -1,4 +1,5 @@
 import { buildCarHubExportTabs } from '../engines/excelExport';
+import { sanitizeInitialOdoYearData } from '../engines/odoReconciliation';
 import type {
   CarHubYearData,
   DtcLog,
@@ -643,6 +644,7 @@ export function mergeRemoteSheetsIntoYearData(
             : protoRaw.includes('wifi')
               ? 'wifi_tcp'
               : 'mock';
+      const parsedInitialOdo = m.initialodokm ? roundMoney(toNum(m.initialodokm, 0)) : 0;
       return {
         vehicleId,
         name: m.name || 'รถยนต์',
@@ -653,6 +655,7 @@ export function mergeRemoteSheetsIntoYearData(
         tankCapacityLiters: toNum(m.tankcapacityliters, 45),
         ...(m.batterycapacitykwh ? { batteryCapacityKwh: toNum(m.batterycapacitykwh, 60) } : {}),
         gaugeTotalTicks: Math.max(4, Math.round(toNum(m.gaugetotalticks, 10))),
+        ...(parsedInitialOdo > 0 ? { initialOdoKm: parsedInitialOdo } : {}),
         currentOdoKm: roundMoney(toNum(m.currentodokm, 0)),
         calibrationFactor: toNum(m.calibrationfactor || m.odoscaleratio, 1) || 1,
         frontPsiTarget: toNum(m.frontpsitarget, 33),
@@ -1051,7 +1054,7 @@ export function mergeRemoteSheetsIntoYearData(
   );
   const { kept: consolidatedParking } = consolidateParkingLogs(mergedParkingRaw);
 
-  return {
+  const mergedRaw: CarHubYearData = {
     ...current,
     vehicles:
       remoteVehicles.length > 0
@@ -1062,12 +1065,27 @@ export function mergeRemoteSheetsIntoYearData(
             (loc, rem) => {
               const locMs = parseIsoEpochMs(loc.updatedAt);
               const remMs = parseIsoEpochMs(rem.updatedAt);
+              const fallbackInitial =
+                rem.initialOdoKm && rem.initialOdoKm > 0
+                  ? rem.initialOdoKm
+                  : loc.initialOdoKm && loc.initialOdoKm > 0
+                    ? loc.initialOdoKm
+                    : undefined;
               if (locMs > 0 && remMs > 0 && locMs !== remMs) {
-                return remMs > locMs ? rem : loc;
+                const winner = remMs > locMs ? rem : loc;
+                return {
+                  ...winner,
+                  ...(winner.initialOdoKm && winner.initialOdoKm > 0
+                    ? { initialOdoKm: winner.initialOdoKm }
+                    : fallbackInitial !== undefined
+                      ? { initialOdoKm: fallbackInitial }
+                      : {}),
+                };
               }
               return {
                 ...loc,
                 ...rem,
+                ...(fallbackInitial !== undefined ? { initialOdoKm: fallbackInitial } : {}),
                 currentOdoKm: Math.max(loc.currentOdoKm, rem.currentOdoKm),
               };
             }
@@ -1084,6 +1102,12 @@ export function mergeRemoteSheetsIntoYearData(
     emergencyDocs: mergeById(baseDocs, remoteDocs, (e) => e.docId),
     geofences: mergeById(baseGeofences, filteredRemoteGeofences, (g) => g.geofenceId),
   };
+
+  const { cleaned, removedTripIds } = sanitizeInitialOdoYearData(mergedRaw);
+  if (removedTripIds.length > 0 && !syncMeta?.deletedIds) {
+    addDeletedSyncIds(removedTripIds);
+  }
+  return cleaned;
 }
 
 export interface CarHubCloudSyncResult {

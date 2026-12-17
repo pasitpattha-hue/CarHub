@@ -143,7 +143,7 @@ object CarHubCloudSyncClient {
                     "tankCapacityLiters", "batteryCapacityKwh", "gaugeTotalTicks", "currentOdoKm",
                     "calibrationFactor", "frontPsiTarget", "rearPsiTarget", "btDeviceName",
                     "obdDeviceAddress", "obdProtocol", "suggestedWalletId", "lastConfirmedOdoKm",
-                    "btStereoMac", "isPrimary", "updatedAt"
+                    "btStereoMac", "isPrimary", "updatedAt", "initialOdoKm"
                 )
             )
             vehicles.forEach { v ->
@@ -171,6 +171,7 @@ object CarHubCloudSyncClient {
                         v.btStereoMac,
                         if (v.isPrimary) "TRUE" else "FALSE",
                         v.updatedAt,
+                        formatMoney2Dec(v.resolvedInitialOdoKm()),
                     )
                 )
             }
@@ -1005,6 +1006,13 @@ object CarHubCloudSyncClient {
             val confirmedOdo = m["lastconfirmedodokm"]?.toDoubleOrNull() ?: existing?.lastConfirmedOdoKm ?: currentOdo
             val resolvedCurrentOdo = if (remoteStrictlyNewer || existing == null) currentOdo else maxOf(currentOdo, existing.currentOdoKm)
             val resolvedConfirmedOdo = if (remoteStrictlyNewer || existing == null) confirmedOdo else maxOf(confirmedOdo, existing.lastConfirmedOdoKm)
+            val remoteInitialOdo = m["initialodokm"]?.toDoubleOrNull()?.takeIf { it > 0.0 }
+            val resolvedInitialOdo = when {
+                remoteStrictlyNewer && remoteInitialOdo != null -> remoteInitialOdo
+                existing != null && existing.initialOdoKm > 0.0 -> existing.initialOdoKm
+                remoteInitialOdo != null -> remoteInitialOdo
+                else -> resolvedConfirmedOdo
+            }
             val ratio = (m["calibrationfactor"] ?: m["odoscaleratio"])?.toDoubleOrNull()?.takeIf { it in 0.5..2.0 }
                 ?: existing?.odoScaleRatio ?: 1.0
             VehicleEntity(
@@ -1014,6 +1022,7 @@ object CarHubCloudSyncClient {
                 plateNumber = m["platenumber"]?.ifBlank { existing?.plateNumber.orEmpty() } ?: existing?.plateNumber.orEmpty(),
                 makeModel = m["makemodel"]?.ifBlank { existing?.makeModel.orEmpty() } ?: existing?.makeModel.orEmpty(),
                 fuelMode = fuelMode,
+                initialOdoKm = roundMoney(resolvedInitialOdo),
                 currentOdoKm = roundMoney(resolvedCurrentOdo),
                 lastConfirmedOdoKm = roundMoney(resolvedConfirmedOdo),
                 tankCapacityLiters = roundMoney(m["tankcapacityliters"]?.toDoubleOrNull() ?: existing?.tankCapacityLiters ?: 45.0),
@@ -1062,8 +1071,10 @@ object CarHubCloudSyncClient {
         }
         if (remoteFuel.isNotEmpty()) dao.upsertFuelLogs(remoteFuel)
 
-        // 3. TRIP_LOGS (with multi-device overlap deduplication)
+        // 3. TRIP_LOGS (with multi-device overlap deduplication & initial ODO spike pruning)
         val localTripsById = dao.getTripsByYear(year).associateBy { it.id }
+        val prunedRemoteSpikeIds = linkedSetOf<String>()
+        val recoveredInitialByVeh = mutableMapOf<String, Double>()
         val remoteTrips = parseTableMaps(tabs["TRIP_LOGS"]).mapNotNull { m ->
             val id = m["tripid"]?.ifBlank { null } ?: m["id"]?.ifBlank { null } ?: return@mapNotNull null
             if (id in deletedIds) return@mapNotNull null
@@ -1085,7 +1096,7 @@ object CarHubCloudSyncClient {
                 "unlogged_gap", "unlogged_bucket" -> TriggerSource.UNLOGGED_BUCKET
                 else -> TriggerSource.MANUAL
             }
-            TripLogEntity(
+            val candidateTrip = TripLogEntity(
                 id = id,
                 vehicleId = m["vehicleid"].orEmpty(),
                 year = year,
@@ -1103,8 +1114,43 @@ object CarHubCloudSyncClient {
                 note = m["notes"] ?: m["note"].orEmpty(),
                 updatedAt = remoteUpdated.ifBlank { existing?.updatedAt ?: nowIso },
             )
+            if (com.carhub.app.domain.OdoReconciliationEngine.isInitialOdoBaselineSpike(candidateTrip)) {
+                if (candidateTrip.isUnloggedBucket || (candidateTrip.rawGpsKm <= 0.0 && candidateTrip.obdDistanceKm <= 0.0)) {
+                    if (candidateTrip.checkpointEnd > 0.0 && candidateTrip.vehicleId.isNotBlank()) {
+                        recoveredInitialByVeh.putIfAbsent(candidateTrip.vehicleId, roundMoney(candidateTrip.checkpointEnd))
+                    }
+                    prunedRemoteSpikeIds.add(candidateTrip.id)
+                    return@mapNotNull null
+                }
+                val baseKm = roundMoney(if (candidateTrip.obdDistanceKm > 0.0) candidateTrip.obdDistanceKm else candidateTrip.rawGpsKm)
+                val fixedStart = roundMoney((candidateTrip.checkpointEnd - baseKm).coerceAtLeast(0.0))
+                if (fixedStart > 0.0 && candidateTrip.vehicleId.isNotBlank()) {
+                    recoveredInitialByVeh.putIfAbsent(candidateTrip.vehicleId, fixedStart)
+                }
+                return@mapNotNull candidateTrip.copy(
+                    adjustedOdoKm = baseKm,
+                    scaleFactor = 1.0,
+                    checkpointStart = fixedStart,
+                )
+            }
+            candidateTrip
         }
         if (remoteTrips.isNotEmpty()) dao.upsertTrips(remoteTrips)
+        if (prunedRemoteSpikeIds.isNotEmpty()) {
+            prunedRemoteSpikeIds.forEach { dao.deleteTripById(it) }
+            CarHubAutomationPrefs.addDeletedEntityIds(context, prunedRemoteSpikeIds)
+        }
+        if (recoveredInitialByVeh.isNotEmpty()) {
+            val refreshed = dao.getVehiclesByYear(year).mapNotNull { v ->
+                val rec = recoveredInitialByVeh[v.id]
+                if (v.initialOdoKm <= 0.0 && rec != null && rec > 0.0) {
+                    v.copy(initialOdoKm = rec, updatedAt = nowIso)
+                } else {
+                    null
+                }
+            }
+            if (refreshed.isNotEmpty()) dao.upsertVehicles(refreshed)
+        }
         val (_, droppedTripIds) = deduplicateOverlappingTrips(dao.getTripsByYear(year))
         if (droppedTripIds.isNotEmpty()) {
             droppedTripIds.forEach { dao.deleteTripById(it) }

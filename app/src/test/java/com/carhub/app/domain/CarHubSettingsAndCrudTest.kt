@@ -240,4 +240,29 @@ class CarHubSettingsAndCrudTest {
         assertTrue(shouldCollapseAndroidSyncFallback(googleSignedIn = true, cloudSpreadsheetId = ""))
         assertTrue(shouldCollapseAndroidSyncFallback(googleSignedIn = false, cloudSpreadsheetId = "1AbCdEfGhIjKlMnOp"))
     }
+
+    @Test
+    fun `vehicle persists explicit initialOdoKm and resolvedInitialOdoKm prioritizes explicit baseline`() = runTest {
+        val veh = VehicleEntity(
+            id = "veh_init_test",
+            year = 2026,
+            name = "Test Sedan",
+            plateNumber = "9กข 9999",
+            makeModel = "Demo Sedan",
+            fuelMode = VehicleFuelMode.GASOLINE,
+            initialOdoKm = 240000.0,
+            currentOdoKm = 240085.5,
+            lastConfirmedOdoKm = 240085.5,
+            tankCapacityLiters = 45.0,
+            updatedAt = "2026-12-18T10:00:00Z",
+        )
+        dao.upsertVehicle(veh)
+        val loaded = dao.getVehicleById("veh_init_test")!!
+        assertEquals(240000.0, loaded.initialOdoKm, 0.01)
+        assertEquals(240000.0, loaded.resolvedInitialOdoKm(earliestPositiveLogOdoKm = 240050.0), 0.01)
+
+        val unanchored = veh.copy(id = "veh_unanchored", initialOdoKm = 0.0)
+        assertEquals(240050.0, unanchored.resolvedInitialOdoKm(earliestPositiveLogOdoKm = 240050.0), 0.01)
+        assertEquals(240085.5, unanchored.resolvedInitialOdoKm(earliestPositiveLogOdoKm = null), 0.01)
+    }
 }

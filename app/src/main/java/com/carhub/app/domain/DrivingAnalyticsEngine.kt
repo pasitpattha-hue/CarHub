@@ -15,6 +15,7 @@ data class DrivingChartPoint(
 
 data class DrivingSummaryStats(
     val totalKm: Double = 0.0,
+    val initialOdoKm: Double = 0.0,
     val avgKmPerDay: Double = 0.0,
     val avgKmPerWeek: Double = 0.0,
     val avgKmPerMonth: Double = 0.0,
@@ -55,21 +56,28 @@ object DrivingAnalyticsEngine {
         fuelLogs: List<FuelLogEntity>,
         activeTripKm: Double = 0.0,
         today: LocalDate = LocalDate.now(),
+        initialOdoKm: Double = 0.0,
     ): DrivingSummaryStats {
         val dailyKm = mutableMapOf<LocalDate, Double>()
         var spanStartOverride: LocalDate? = null
+        val validTrips = trips.filterNot(OdoReconciliationEngine::isInitialOdoBaselineSpike)
 
-        if (trips.isNotEmpty()) {
-            for (trip in trips) {
+        if (validTrips.isNotEmpty()) {
+            for (trip in validTrips) {
                 val tripDate = runCatching { LocalDate.parse(trip.startTime.take(10)) }.getOrNull() ?: continue
                 val km = trip.adjustedOdoKm.takeIf { it.isFinite() && it > 0.0 } ?: continue
                 dailyKm[tripDate] = (dailyKm[tripDate] ?: 0.0) + km
             }
         } else if (fuelLogs.size >= 2) {
             val sorted = fuelLogs.sortedWith(compareBy<FuelLogEntity> { it.odometerKm }.thenBy { it.date })
-            spanStartOverride = runCatching { LocalDate.parse(sorted.first().date.take(10)) }.getOrNull()
+            val baselineFuel = sorted.firstOrNull { it.odometerKm > 0.0 } ?: sorted.first()
+            spanStartOverride = runCatching { LocalDate.parse(baselineFuel.date.take(10)) }.getOrNull()
             for (i in 1 until sorted.size) {
-                val delta = sorted[i].odometerKm - sorted[i - 1].odometerKm
+                val prev = sorted[i - 1]
+                val delta = sorted[i].odometerKm - prev.odometerKm
+                if (prev.odometerKm <= 0.0 && delta > OdoSanityGuard.MAX_NORMAL_JUMP_KM) {
+                    continue
+                }
                 if (delta.isFinite() && delta > 0.0) {
                     val logDate = runCatching { LocalDate.parse(sorted[i].date.take(10)) }.getOrNull() ?: continue
                     dailyKm[logDate] = (dailyKm[logDate] ?: 0.0) + delta
@@ -137,6 +145,7 @@ object DrivingAnalyticsEngine {
 
         return DrivingSummaryStats(
             totalKm = totalKm,
+            initialOdoKm = roundMoney(initialOdoKm.coerceAtLeast(0.0)),
             avgKmPerDay = avgPerDay,
             avgKmPerWeek = avgPerWeek,
             avgKmPerMonth = avgPerMonth,

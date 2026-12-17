@@ -20,6 +20,7 @@ import { ToastContainer } from './components/ToastContainer';
 import { AddFuelModal } from './components/modals/AddFuelModal';
 import { FuelioImportModal } from './components/modals/FuelioImportModal';
 import { SettingsModal } from './components/modals/SettingsModal';
+import { VehicleFormModal } from './components/modals/VehicleFormModal';
 import { FuelView } from './components/views/FuelView';
 import { MaintenanceView } from './components/views/MaintenanceView';
 import { ObdView } from './components/views/ObdView';
@@ -28,6 +29,7 @@ import { ParkingEmergencyView } from './components/views/ParkingEmergencyView';
 import { TripsView } from './components/views/TripsView';
 import { createDummyDataset } from './data/dummySeed';
 import type { FuelioImportPreview } from './engines/fuelioImporter';
+import { sanitizeInitialOdoDataset } from './engines/odoReconciliation';
 import {
   listAvailableYears,
   performYearlyRollover,
@@ -71,6 +73,7 @@ import type {
   ToastType,
   TollOtherLog,
   TripLog,
+  Vehicle,
   WorkspaceView,
 } from './types/carhub';
 import { DEFAULT_GAS_URL, DEFAULT_SPREADSHEET_ID, STORAGE_KEYS } from './utils/constants';
@@ -81,7 +84,7 @@ function loadInitialDataset(): CarHubDataset {
     if (raw) {
       const parsed = JSON.parse(raw) as CarHubDataset;
       if (parsed && parsed.yearArchives && parsed.yearArchives[parsed.activeYear]) {
-        return parsed;
+        return sanitizeInitialOdoDataset(parsed);
       }
     }
   } catch {
@@ -123,6 +126,7 @@ export function App() {
   const [isAddFuelOpen, setIsAddFuelOpen] = useState(false);
   const [isFuelioOpen, setIsFuelioOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [vehicleModalMode, setVehicleModalMode] = useState<'add' | 'edit' | null>(null);
 
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const toastCounterRef = useRef(0);
@@ -197,6 +201,7 @@ export function App() {
         setIsAddFuelOpen(false);
         setIsFuelioOpen(false);
         setIsSettingsOpen(false);
+        setVehicleModalMode(null);
       }
     };
     document.addEventListener('keydown', onKeyDown);
@@ -340,7 +345,11 @@ export function App() {
       fuelLogs: [...yr.fuelLogs, log],
       vehicles: yr.vehicles.map((v) =>
         v.vehicleId === log.vehicleId && log.odoKm > v.currentOdoKm
-          ? { ...v, currentOdoKm: log.odoKm }
+          ? {
+              ...v,
+              initialOdoKm: v.initialOdoKm && v.initialOdoKm > 0 ? v.initialOdoKm : log.odoKm,
+              currentOdoKm: log.odoKm,
+            }
           : v
       ),
     }));
@@ -348,7 +357,11 @@ export function App() {
     showToast(`บันทึกการเติมเชื้อเพลิง @ ${log.odoKm.toLocaleString()} km แล้ว`, 'success');
   };
 
-  const handleReconcileTrips = (newConfirmedOdo: number, reconciledTrips: TripLog[]) => {
+  const handleReconcileTrips = (
+    newConfirmedOdo: number,
+    reconciledTrips: TripLog[],
+    inferredInitialOdoKm?: number
+  ) => {
     mutateActiveYear((yr) => {
       const otherTrips = yr.tripLogs.filter((t) => t.vehicleId !== activeVehicle.vehicleId);
       return {
@@ -356,11 +369,42 @@ export function App() {
         tripLogs: [...otherTrips, ...reconciledTrips],
         vehicles: yr.vehicles.map((v) =>
           v.vehicleId === activeVehicle.vehicleId
-            ? { ...v, currentOdoKm: Math.max(v.currentOdoKm, newConfirmedOdo) }
+            ? {
+                ...v,
+                initialOdoKm:
+                  inferredInitialOdoKm && inferredInitialOdoKm > 0
+                    ? inferredInitialOdoKm
+                    : v.initialOdoKm && v.initialOdoKm > 0
+                      ? v.initialOdoKm
+                      : newConfirmedOdo,
+                currentOdoKm: Math.max(v.currentOdoKm, newConfirmedOdo),
+              }
             : v
         ),
       };
     });
+  };
+
+  const handleSaveVehicleForm = (saved: Vehicle) => {
+    if (vehicleModalMode === 'add') {
+      mutateActiveYear((yr) => ({
+        ...yr,
+        vehicles: [...yr.vehicles, saved],
+      }));
+      setSelectedVehicleId(saved.vehicleId);
+      localStorage.setItem(STORAGE_KEYS.selectedVehicleId, saved.vehicleId);
+      showToast(
+        `เพิ่มรถ "${saved.name}" (ODO เริ่มต้น ${(saved.initialOdoKm ?? saved.currentOdoKm).toLocaleString()} km) แล้ว`,
+        'success'
+      );
+    } else if (vehicleModalMode === 'edit') {
+      mutateActiveYear((yr) => ({
+        ...yr,
+        vehicles: yr.vehicles.map((v) => (v.vehicleId === saved.vehicleId ? saved : v)),
+      }));
+      showToast(`อัปเดตข้อมูลรถ "${saved.name}" แล้ว`, 'success');
+    }
+    setVehicleModalMode(null);
   };
 
   const handleAddManualTrip = (trip: TripLog) => {
@@ -814,6 +858,22 @@ export function App() {
                 <span>ยืนยัน {activeVehicle.currentOdoKm.toLocaleString()}</span>
                 <span>&times;{(activeVehicle.calibrationFactor || 1).toFixed(3)}</span>
               </div>
+              <div className="flex items-center gap-1.5 mt-2">
+                <button
+                  type="button"
+                  onClick={() => setVehicleModalMode('edit')}
+                  className="flex-1 py-1 px-2 rounded-lg text-[10px] font-semibold bg-slate-200/80 dark:bg-white/[0.07] hover:bg-emerald-500/20 text-slate-700 dark:text-slate-200 cursor-pointer"
+                >
+                  แก้ ODO เริ่มต้น
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setVehicleModalMode('add')}
+                  className="py-1 px-2 rounded-lg text-[10px] font-semibold bg-emerald-600/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 cursor-pointer"
+                >
+                  + เพิ่มรถ
+                </button>
+              </div>
             </div>
           </div>
 
@@ -1016,6 +1076,8 @@ export function App() {
             }
             onSwitchWorkspace={setActiveView}
             onOpenAddFuel={() => setIsAddFuelOpen(true)}
+            onOpenEditVehicle={() => setVehicleModalMode('edit')}
+            onOpenAddVehicle={() => setVehicleModalMode('add')}
             onQuickSaveParking={handleQuickSaveParking}
             onReconcileTrips={handleReconcileTrips}
             onSyncNow={() => void handleSync()}
@@ -1027,6 +1089,7 @@ export function App() {
           <FuelView
             vehicle={activeVehicle}
             fuelLogs={currentYearData.fuelLogs}
+            tripLogs={currentYearData.tripLogs}
             onOpenAddFuel={() => setIsAddFuelOpen(true)}
           />
         )}
@@ -1248,6 +1311,15 @@ export function App() {
         lastOdoKm={activeVehicle.currentOdoKm}
         onClose={() => setIsAddFuelOpen(false)}
         onSubmit={handleAddFuelLog}
+      />
+
+      <VehicleFormModal
+        isOpen={vehicleModalMode !== null}
+        mode={vehicleModalMode === 'edit' ? 'edit' : 'add'}
+        initialVehicle={vehicleModalMode === 'edit' ? activeVehicle : undefined}
+        defaultYear={dataset.activeYear}
+        onClose={() => setVehicleModalMode(null)}
+        onSubmit={handleSaveVehicleForm}
       />
 
       <FuelioImportModal

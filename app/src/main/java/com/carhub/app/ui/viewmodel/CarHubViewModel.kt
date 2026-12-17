@@ -33,6 +33,7 @@ import com.carhub.app.data.model.TollOtherCategory
 import com.carhub.app.data.model.TriggerSource
 import com.carhub.app.data.model.UpcomingObligation
 import com.carhub.app.data.model.VehicleFuelMode
+import com.carhub.app.data.model.formatCurrencyComma
 import com.carhub.app.data.model.formatMoney2Dec
 import com.carhub.app.data.model.roundMoney
 import com.carhub.app.data.remote.CarHubCloudSyncClient
@@ -297,6 +298,7 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
             if (years.isNotEmpty() && activeYearFlow.value !in years) {
                 activeYearFlow.value = years.first()
             }
+            healLegacyInitialOdoSpikes(activeYearFlow.value)
             if (CarHubAutomationPrefs.isAutoCloudSyncEnabled(appCtx) &&
                 (CarHubAutomationPrefs.isGoogleSignedIn(appCtx) ||
                     CarHubAutomationPrefs.getGasUrl(appCtx).isNotBlank() ||
@@ -324,6 +326,55 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
                 }
             }
             triggerPmAlertCheckForYear(activeYearFlow.value)
+        }
+    }
+
+    private suspend fun healLegacyInitialOdoSpikes(year: Int) {
+        val appCtx = getApplication<Application>()
+        val vehicles = dao.getVehiclesByYear(year).associateBy { it.id }.toMutableMap()
+        val trips = dao.getTripsByYear(year)
+        val deletedSpikeIds = linkedSetOf<String>()
+        val updatedVehicles = linkedMapOf<String, VehicleEntity>()
+        val updatedTrips = mutableListOf<TripLogEntity>()
+        val nowIso = Instant.now().toString()
+
+        for (trip in trips) {
+            if (!OdoReconciliationEngine.isInitialOdoBaselineSpike(trip)) continue
+            val veh = vehicles[trip.vehicleId]
+            if (trip.isUnloggedBucket || (trip.rawGpsKm <= 0.0 && trip.obdDistanceKm <= 0.0)) {
+                if (veh != null && veh.initialOdoKm <= 0.0 && trip.checkpointEnd > 0.0) {
+                    val patched = veh.copy(initialOdoKm = roundMoney(trip.checkpointEnd), updatedAt = nowIso)
+                    vehicles[veh.id] = patched
+                    updatedVehicles[veh.id] = patched
+                }
+                dao.deleteTripById(trip.id)
+                deletedSpikeIds.add(trip.id)
+            } else {
+                val baseKm = roundMoney(if (trip.obdDistanceKm > 0.0) trip.obdDistanceKm else trip.rawGpsKm)
+                val fixedStart = roundMoney((trip.checkpointEnd - baseKm).coerceAtLeast(0.0))
+                if (veh != null && veh.initialOdoKm <= 0.0 && fixedStart > 0.0) {
+                    val patched = veh.copy(initialOdoKm = fixedStart, updatedAt = nowIso)
+                    vehicles[veh.id] = patched
+                    updatedVehicles[veh.id] = patched
+                }
+                updatedTrips.add(
+                    trip.copy(
+                        adjustedOdoKm = baseKm,
+                        scaleFactor = 1.0,
+                        checkpointStart = fixedStart,
+                        updatedAt = nowIso,
+                    )
+                )
+            }
+        }
+        if (updatedVehicles.isNotEmpty()) {
+            dao.upsertVehicles(updatedVehicles.values.toList())
+        }
+        if (updatedTrips.isNotEmpty()) {
+            dao.upsertTrips(updatedTrips)
+        }
+        if (deletedSpikeIds.isNotEmpty()) {
+            CarHubAutomationPrefs.addDeletedEntityIds(appCtx, deletedSpikeIds)
         }
     }
 
@@ -425,9 +476,18 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
 
         val vMaintLogs = a.maintLogs.filter { it.vehicleId == vId }
         val vTolls = b.tolls.filter { it.vehicleId == vId }
+        val earliestFuelOdo = vFuelLogs.mapNotNull { it.odometerKm.takeIf { odo -> odo > 0.0 } }.minOrNull()
+        val effectiveInitialOdo = vehicle?.resolvedInitialOdoKm(earliestFuelOdo) ?: 0.0
+        val validTrips = vTrips.filterNot(OdoReconciliationEngine::isInitialOdoBaselineSpike)
         val totalSpend = vFuelLogs.sumOf { it.totalCost } + vMaintLogs.sumOf { it.totalCost } + vTolls.sumOf { it.amount }
-        val totalDrivenKm = (liveOdo - (vFuelLogs.minOfOrNull { it.odometerKm } ?: liveOdo)).coerceAtLeast(1.0)
-        val avgCostPerKm = roundMoney(totalSpend / totalDrivenKm)
+        val drivenSinceInitial = if (vehicle != null && effectiveInitialOdo > 0.0) {
+            (liveOdo - effectiveInitialOdo).coerceAtLeast(0.0)
+        } else {
+            0.0
+        }
+        val tripsDrivenKm = validTrips.sumOf { it.adjustedOdoKm } + activeEstimatedKm
+        val totalDrivenKm = maxOf(drivenSinceInitial, tripsDrivenKm)
+        val avgCostPerKm = if (totalDrivenKm > 0.0) roundMoney(totalSpend / totalDrivenKm) else 0.0
 
         val vSchedules = a.schedules.filter { it.vehicleId == vId }
         val todayIso = LocalDate.now().toString()
@@ -444,10 +504,11 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
         )
         val activeTripKm = if (driveSnap.isRecording && driveSnap.vehicleId == vId) driveSnap.rawGpsKm else 0.0
         val drivingSummary = DrivingAnalyticsEngine.computeSummary(
-            trips = vTrips,
+            trips = validTrips,
             fuelLogs = vFuelLogs,
             activeTripKm = activeTripKm,
             today = LocalDate.now(),
+            initialOdoKm = effectiveInitialOdo,
         )
 
         CarHubUiState(
@@ -581,8 +642,9 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
             )
             val myEval = evals.firstOrNull { it.logId == logId }
 
+            val baselineForSanity = if (vehicle.lastConfirmedOdoKm > 0.0) vehicle.lastConfirmedOdoKm else odometerKm
             val issues = OdoSanityGuard.validate(
-                lastOdoKm = vehicle.lastConfirmedOdoKm,
+                lastOdoKm = baselineForSanity,
                 newOdoKm = odometerKm,
                 fuelMode = vehicle.fuelMode,
                 kmPerUnit = myEval?.kmPerUnit,
@@ -616,8 +678,12 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
                     segmentScaleFactor = rec.scaleFactor,
                     sumRawGpsKm = rec.sumRawTripKm,
                 )
+                val resolvedInitialOdo = rec.inferredInitialOdoKm
+                    ?: vehicle.initialOdoKm.takeIf { it > 0.0 }
+                    ?: roundMoney(odometerKm)
                 dao.upsertVehicle(
                     vehicle.copy(
+                        initialOdoKm = resolvedInitialOdo,
                         currentOdoKm = roundMoney(odometerKm),
                         lastConfirmedOdoKm = roundMoney(odometerKm),
                         odoScaleRatio = newRatio,
@@ -680,8 +746,12 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
                     segmentScaleFactor = rec.scaleFactor,
                     sumRawGpsKm = rec.sumRawTripKm,
                 )
+                val resolvedInitialOdo = rec.inferredInitialOdoKm
+                    ?: vehicle.initialOdoKm.takeIf { it > 0.0 }
+                    ?: roundMoney(newConfirmedOdoKm)
                 dao.upsertVehicle(
                     vehicle.copy(
+                        initialOdoKm = resolvedInitialOdo,
                         currentOdoKm = roundMoney(newConfirmedOdoKm),
                         lastConfirmedOdoKm = roundMoney(newConfirmedOdoKm),
                         odoScaleRatio = updatedRatio,
@@ -692,7 +762,11 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
             CarHubAutomationPrefs.setPendingHomeOdoPrompt(getApplication(), null)
             transientFlow.value = transientFlow.value.copy(
                 lastSanityIssues = rec.sanityIssues,
-                statusBanner = "เทียบเลขไมล์ ${rec.reconciledTrips.size} ทริป • ปรับ GPS Ratio เป็น ×${"%.4f".format(updatedRatio)}",
+                statusBanner = if (rec.inferredInitialOdoKm != null && rec.reconciledTrips.isEmpty()) {
+                    "ตั้งเลขไมล์เริ่มต้นรถเป็น ${formatCurrencyComma(newConfirmedOdoKm)} km แล้ว (ไม่นับเป็นระยะทางวิ่งในกราฟ)"
+                } else {
+                    "เทียบเลขไมล์ ${rec.reconciledTrips.size} ทริป • ปรับ GPS Ratio เป็น ×${"%.4f".format(updatedRatio)}"
+                },
             )
             triggerPmAlertCheckForYear(state.activeYear)
             triggerBackgroundAutoPush(state.activeYear)
@@ -1407,6 +1481,7 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
             val year = activeYearFlow.value
             val nowIso = Instant.now().toString()
             val id = "veh_${UUID.randomUUID().toString().take(8)}"
+            val cleanOdo = roundMoney(odoKm.coerceAtLeast(0.0))
             val vehicle = VehicleEntity(
                 id = id,
                 year = year,
@@ -1414,8 +1489,9 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
                 plateNumber = plateNumber,
                 makeModel = makeModel,
                 fuelMode = fuelMode,
-                currentOdoKm = roundMoney(odoKm),
-                lastConfirmedOdoKm = roundMoney(odoKm),
+                initialOdoKm = cleanOdo,
+                currentOdoKm = cleanOdo,
+                lastConfirmedOdoKm = cleanOdo,
                 tankCapacityLiters = roundMoney(tankCapacity),
                 gaugeTotalTicks = gaugeTotalTicks.coerceIn(4, 20),
                 btStereoName = btStereoName,
@@ -1441,6 +1517,7 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
         plateNumber: String,
         makeModel: String,
         fuelMode: VehicleFuelMode,
+        initialOdoKm: Double,
         odoKm: Double,
         tankCapacity: Double,
         gaugeTotalTicks: Int,
@@ -1450,12 +1527,15 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
         obdAddress: String,
     ) {
         viewModelScope.launch(Dispatchers.IO) {
-            val cleanOdo = roundMoney(odoKm)
+            val year = activeYearFlow.value
+            val cleanInitialOdo = roundMoney(initialOdoKm.coerceAtLeast(0.0))
+            val cleanOdo = roundMoney(maxOf(odoKm, cleanInitialOdo))
             val updated = existing.copy(
                 name = name,
                 plateNumber = plateNumber,
                 makeModel = makeModel,
                 fuelMode = fuelMode,
+                initialOdoKm = cleanInitialOdo,
                 currentOdoKm = cleanOdo,
                 lastConfirmedOdoKm = cleanOdo,
                 tankCapacityLiters = roundMoney(tankCapacity),
@@ -1467,10 +1547,12 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
                 updatedAt = Instant.now().toString(),
             )
             dao.upsertVehicle(updated)
+            healLegacyInitialOdoSpikes(year)
             transientFlow.value = transientFlow.value.copy(
                 selectedVehicleId = updated.id,
                 statusBanner = "อัปเดตข้อมูลรถ $name แล้ว",
             )
+            triggerBackgroundAutoPush(year)
         }
     }
 

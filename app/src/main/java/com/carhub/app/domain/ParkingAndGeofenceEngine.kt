@@ -128,6 +128,7 @@ object YearlyRolloverManager {
             v.copy(
                 id = "${v.id}_y$toYear",
                 year = toYear,
+                initialOdoKm = latestOdo,
                 currentOdoKm = latestOdo,
                 lastConfirmedOdoKm = latestOdo,
                 updatedAt = rolloverTimestampIso,

@@ -315,4 +315,41 @@ describe('carhubCloudSync 12-tab bidirectional engine', () => {
       setCarHubGeminiApiKey('');
     }
   });
+
+  it('round-trips initialOdoKm and prunes remote 0-to-high-ODO unlogged spike trips', () => {
+    const seed = createDummyDataset();
+    const baseYear = seed.yearArchives[seed.activeYear];
+    const baseVeh = { ...baseYear.vehicles[0], initialOdoKm: 240000, currentOdoKm: 240120 };
+    const sheets = buildTwelveTabPayload({ ...baseYear, vehicles: [baseVeh] });
+    expect(sheets.VEHICLES[0]).toContain('initialOdoKm');
+
+    const merged = mergeRemoteSheetsIntoYearData(baseYear, {
+      ...sheets,
+      TRIP_LOGS: [
+        ...sheets.TRIP_LOGS,
+        [
+          'trip_remote_spike',
+          baseVeh.vehicleId,
+          '2026-12-18',
+          '00:00',
+          '23:59',
+          'Unlogged',
+          'Checkpoint',
+          '0',
+          '0',
+          '240042',
+          '1',
+          '0',
+          '240042',
+          'unlogged_gap',
+          'TRUE',
+          '2026-12-18T08:00:00Z',
+        ],
+      ],
+    });
+
+    const syncedVeh = merged.vehicles.find((v) => v.vehicleId === baseVeh.vehicleId);
+    expect(syncedVeh?.initialOdoKm).toBe(240000);
+    expect(merged.tripLogs.some((t) => t.tripId === 'trip_remote_spike')).toBe(false);
+  });
 });

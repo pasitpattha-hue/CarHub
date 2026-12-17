@@ -138,6 +138,25 @@ export function calculateFuelConsumption(
     const prev = sorted[i - 1];
     const deltaKm = Math.max(0, round2(curr.odoKm - prev.odoKm));
 
+    if (prev.odoKm <= 0 && deltaKm > 2500) {
+      pendingFullChainLiters = 0;
+      pendingFullChainCost = 0;
+      lastFullOdo = curr.isFullTank ? curr.odoKm : null;
+      segments.push({
+        fuelLogId: curr.fuelLogId,
+        date: curr.date,
+        odoKm: curr.odoKm,
+        distanceKm: 0,
+        estimatedConsumedUnits: round2(unitsAdded),
+        kmPerUnit: 0,
+        litersPer100Km: 0,
+        bahtPerKm: 0,
+        method: 'initial',
+        calibrationRatio: cal,
+      });
+      continue;
+    }
+
     if (curr.missedPrevious) {
       pendingFullChainLiters = 0;
       pendingFullChainCost = 0;
@@ -245,12 +264,18 @@ export function calculateFuelConsumption(
     }
   }
 
-  const validDistance = sorted.length >= 2 ? Math.max(0, round2(sorted[sorted.length - 1].odoKm - sorted[0].odoKm)) : 0;
-  // Total fuel used from index 1..N (excluding initial baseline tank fill)
+  const positiveLogs = sorted.filter((l) => l.odoKm > 0);
+  const validDistance =
+    positiveLogs.length >= 2
+      ? Math.max(0, round2(positiveLogs[positiveLogs.length - 1].odoKm - positiveLogs[0].odoKm))
+      : 0;
+  // Total fuel used from index after initial baseline tank fill
+  const baselineIndex = sorted.findIndex((l) => l.odoKm > 0);
+  const consumeStartIdx = baselineIndex >= 0 ? baselineIndex + 1 : 1;
   const unitsAfterFirst = sorted
-    .slice(1)
+    .slice(consumeStartIdx)
     .reduce((acc, row) => acc + (isEv ? row.energyKwh ?? row.liters : row.liters), 0);
-  const costAfterFirst = sorted.slice(1).reduce((acc, row) => acc + row.totalCost, 0);
+  const costAfterFirst = sorted.slice(consumeStartIdx).reduce((acc, row) => acc + row.totalCost, 0);
 
   const recommendedCal =
     calibrationSamples.length > 0

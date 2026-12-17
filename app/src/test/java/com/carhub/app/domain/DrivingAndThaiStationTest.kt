@@ -88,6 +88,69 @@ class DrivingAndThaiStationTest {
     }
 
     @Test
+    fun `computeSummary filters legacy 0-to-high-ODO spike trips and fuel jumps`() {
+        val today = LocalDate.of(2026, 12, 18)
+        val tripsWithSpike = listOf(
+            TripLogEntity(
+                id = "trip_unlogged_spike",
+                vehicleId = "v1",
+                year = 2026,
+                startTime = "2026-12-18T07:00:00",
+                endTime = "2026-12-18T07:00:00",
+                rawGpsKm = 0.0,
+                obdDistanceKm = 0.0,
+                adjustedOdoKm = 240042.0,
+                scaleFactor = 1.0,
+                checkpointStart = 0.0,
+                checkpointEnd = 240042.0,
+                triggerSource = TriggerSource.UNLOGGED_BUCKET,
+                isReconciled = true,
+                isUnloggedBucket = true,
+                updatedAt = "",
+            ),
+            TripLogEntity(
+                id = "t_real",
+                vehicleId = "v1",
+                year = 2026,
+                startTime = "2026-12-18T09:00:00",
+                endTime = "2026-12-18T09:45:00",
+                rawGpsKm = 38.0,
+                obdDistanceKm = 0.0,
+                adjustedOdoKm = 38.0,
+                scaleFactor = 1.0,
+                checkpointStart = 240042.0,
+                checkpointEnd = 240080.0,
+                triggerSource = TriggerSource.ANDROID_AUTO,
+                isReconciled = true,
+                updatedAt = "",
+            ),
+        )
+
+        val tripStats = DrivingAnalyticsEngine.computeSummary(
+            trips = tripsWithSpike,
+            fuelLogs = emptyList(),
+            today = today,
+            initialOdoKm = 240042.0,
+        )
+        assertEquals(38.0, tripStats.totalKm, 0.01)
+        assertEquals(38.0, tripStats.dailyPoints.last().km, 0.01)
+        assertEquals(240042.0, tripStats.initialOdoKm, 0.01)
+
+        val fuelWithZeroBaseline = listOf(
+            FuelLogEntity("f0", "v1", 2026, "2026-12-10", 0.0, 20.0, 35.0, 700.0, true, 3.0, 10.0, updatedAt = ""),
+            FuelLogEntity("f1", "v1", 2026, "2026-12-12", 240000.0, 25.0, 35.0, 875.0, true, 3.0, 10.0, updatedAt = ""),
+            FuelLogEntity("f2", "v1", 2026, "2026-12-18", 240038.0, 3.0, 35.0, 105.0, true, 3.0, 10.0, updatedAt = ""),
+        )
+        val fuelStats = DrivingAnalyticsEngine.computeSummary(
+            trips = emptyList(),
+            fuelLogs = fuelWithZeroBaseline,
+            today = today,
+            initialOdoKm = 240000.0,
+        )
+        assertEquals(38.0, fuelStats.totalKm, 0.01)
+    }
+
+    @Test
     fun `matchBrandFromText resolves Thai and English station names`() {
         assertEquals(ThaiStationBrand.PTT, ThaiFuelStationCatalog.matchBrandFromText("สถานีบริการน้ำมัน ปตท. พระราม 9"))
         assertEquals(ThaiStationBrand.PTT, ThaiFuelStationCatalog.matchBrandFromText("PTT Station Bangna"))

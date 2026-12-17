@@ -30,6 +30,7 @@ export interface Vehicle {
   tankCapacityLiters: number;
   batteryCapacityKwh?: number;
   gaugeTotalTicks: number;
+  initialOdoKm?: number;
   currentOdoKm: number;
   calibrationFactor: number;
   frontPsiTarget: number;

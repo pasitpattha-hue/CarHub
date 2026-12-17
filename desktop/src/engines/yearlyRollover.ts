@@ -36,6 +36,7 @@ export function performYearlyRollover(
     const liveOdo = computeLiveEstimatedOdo(v.currentOdoKm, sourceData.tripLogs, v.vehicleId);
     return {
       ...v,
+      initialOdoKm: Math.max(v.currentOdoKm, liveOdo),
       currentOdoKm: Math.max(v.currentOdoKm, liveOdo),
     };
   });

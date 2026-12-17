@@ -24,6 +24,7 @@ data class VehicleEntity(
     val plateNumber: String,
     val makeModel: String,
     val fuelMode: VehicleFuelMode,
+    val initialOdoKm: Double = 0.0,
     val currentOdoKm: Double,
     val lastConfirmedOdoKm: Double,
     val tankCapacityLiters: Double,
@@ -36,7 +37,14 @@ data class VehicleEntity(
     val isActive: Boolean = true,
     val isPrimary: Boolean = false,
     val updatedAt: String,
-)
+) {
+    fun resolvedInitialOdoKm(earliestPositiveLogOdoKm: Double? = null): Double {
+        if (initialOdoKm > 0.0) return initialOdoKm
+        if (earliestPositiveLogOdoKm != null && earliestPositiveLogOdoKm > 0.0) return earliestPositiveLogOdoKm
+        if (lastConfirmedOdoKm > 0.0) return lastConfirmedOdoKm
+        return currentOdoKm.coerceAtLeast(0.0)
+    }
+}
 
 @Entity(
     tableName = "fuel_logs",

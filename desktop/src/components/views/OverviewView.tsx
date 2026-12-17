@@ -30,7 +30,12 @@ import {
   computeLiveEstimatedOdo,
   evaluateScheduleStatus,
 } from '../../engines/maintenanceForecast';
-import { checkOdoSanity, reconcileTripsWithOdo } from '../../engines/odoReconciliation';
+import {
+  checkOdoSanity,
+  isInitialOdoSpikeTrip,
+  reconcileTripsWithOdo,
+  resolveVehicleInitialOdoKm,
+} from '../../engines/odoReconciliation';
 import type {
   CarHubYearData,
   ParkingLog,
@@ -64,8 +69,10 @@ interface OverviewViewProps {
   onDismissRolloverBanner: () => void;
   onSwitchWorkspace: (view: WorkspaceView) => void;
   onOpenAddFuel: () => void;
+  onOpenEditVehicle?: () => void;
+  onOpenAddVehicle?: () => void;
   onQuickSaveParking: (spot: Omit<ParkingLog, 'parkingId' | 'vehicleId'>) => void;
-  onReconcileTrips: (newConfirmedOdo: number, reconciledTrips: TripLog[]) => void;
+  onReconcileTrips: (newConfirmedOdo: number, reconciledTrips: TripLog[], inferredInitialOdoKm?: number) => void;
   onSyncNow: () => void;
   onToast: (message: string, type?: ToastType) => void;
 }
@@ -81,6 +88,8 @@ export function OverviewView({
   onDismissRolloverBanner,
   onSwitchWorkspace,
   onOpenAddFuel,
+  onOpenEditVehicle,
+  onOpenAddVehicle,
   onQuickSaveParking,
   onReconcileTrips,
   onSyncNow,
@@ -90,7 +99,10 @@ export function OverviewView({
   const asOfDate = new Date().toISOString().slice(0, 10);
 
   const vFuel = yearData.fuelLogs.filter((f) => f.vehicleId === vehicle.vehicleId);
-  const vTrips = yearData.tripLogs.filter((t) => t.vehicleId === vehicle.vehicleId);
+  const vTrips = yearData.tripLogs
+    .filter((t) => t.vehicleId === vehicle.vehicleId)
+    .filter((t) => !isInitialOdoSpikeTrip(t));
+  const initialOdoKm = resolveVehicleInitialOdoKm(vehicle, vFuel, vTrips);
   const vMaint = yearData.maintenanceLogs.filter((m) => m.vehicleId === vehicle.vehicleId);
   const vTolls = yearData.tollsOther.filter((t) => t.vehicleId === vehicle.vehicleId);
   const vSchedules = yearData.maintenanceSchedules.filter(
@@ -148,13 +160,12 @@ export function OverviewView({
   const tollsTotalCost = roundMoney(vTolls.reduce((s, t) => s + t.amount, 0));
   const grandTotalCost = roundMoney(fuelTotalCost + maintTotalCost + tollsTotalCost);
 
+  const drivenSinceInitial = initialOdoKm > 0 ? Math.max(0, liveOdoKm - initialOdoKm) : 0;
+  const tripDistanceTotal = roundMoney(vTrips.reduce((s, t) => s + (t.adjustedOdoKm || t.rawGpsKm), 0));
   const effectiveKm =
     fuelStats.totalDistanceKm > 0
       ? fuelStats.totalDistanceKm
-      : Math.max(
-          1,
-          vTrips.reduce((s, t) => s + (t.adjustedOdoKm || t.rawGpsKm), 0)
-        );
+      : Math.max(drivenSinceInitial, tripDistanceTotal);
   const tcoBahtPerKm = effectiveKm > 0 ? roundMoney(grandTotalCost / effectiveKm) : 0;
   const fuelBahtPerKm = effectiveKm > 0 ? roundMoney(fuelTotalCost / effectiveKm) : 0;
   const maintBahtPerKm = effectiveKm > 0 ? roundMoney(maintTotalCost / effectiveKm) : 0;
@@ -186,14 +197,16 @@ export function OverviewView({
       return;
     }
 
-    const sanity = checkOdoSanity({
-      lastOdoKm: vehicle.currentOdoKm,
-      newOdoKm: newOdo,
-    });
-    const blockingError = sanity.find((s) => s.severity === 'error');
-    if (blockingError) {
-      onToast(blockingError.messageTh, 'error');
-      return;
+    if (vehicle.currentOdoKm > 0) {
+      const sanity = checkOdoSanity({
+        lastOdoKm: vehicle.currentOdoKm,
+        newOdoKm: newOdo,
+      });
+      const blockingError = sanity.find((s) => s.severity === 'error');
+      if (blockingError) {
+        onToast(blockingError.messageTh, 'error');
+        return;
+      }
     }
 
     setIsSubmittingQuick(true);
@@ -211,12 +224,19 @@ export function OverviewView({
           (t) => !vTrips.some((existing) => existing.tripId === t.tripId)
         ),
       ];
-      onReconcileTrips(newOdo, mergedTrips);
+      onReconcileTrips(newOdo, mergedTrips, res.inferredInitialOdoKm);
       setQuickPanel(null);
-      onToast(
-        `อัปเดตเลขไมล์หน้าปัดเป็น ${formatKm(newOdo)} สำเร็จ (Δ ${formatNumber(res.deltaOdoKm, 1)} km)`,
-        'success'
-      );
+      if (res.inferredInitialOdoKm && res.deltaOdoKm === 0) {
+        onToast(
+          `ตั้งเลขไมล์เริ่มต้นรถเป็น ${formatKm(res.inferredInitialOdoKm)} แล้ว (ไม่นับเป็นระยะทางวิ่งในกราฟ)`,
+          'success'
+        );
+      } else {
+        onToast(
+          `อัปเดตเลขไมล์หน้าปัดเป็น ${formatKm(newOdo)} สำเร็จ (Δ ${formatNumber(res.deltaOdoKm, 1)} km)`,
+          'success'
+        );
+      }
     } finally {
       setIsSubmittingQuick(false);
     }
@@ -311,6 +331,30 @@ export function OverviewView({
           </div>
 
           <div className="divide-y divide-slate-200 dark:divide-white/[0.07] rounded-xl bg-slate-100/80 dark:bg-black/20 border border-slate-200 dark:border-white/10 px-3.5 py-1 text-xs">
+            <div className="py-2.5 flex items-center justify-between gap-2">
+              <span className="text-emerald-300 font-medium">🏁 เลขไมล์เริ่มต้น (Starting ODO)</span>
+              <div className="flex items-center gap-2">
+                <span className="font-bold text-emerald-300 tabular-nums">{formatKm(initialOdoKm)}</span>
+                {onOpenEditVehicle && (
+                  <button
+                    type="button"
+                    onClick={onOpenEditVehicle}
+                    className="text-[11px] text-sky-300 hover:underline cursor-pointer"
+                  >
+                    แก้ไข
+                  </button>
+                )}
+                {onOpenAddVehicle && (
+                  <button
+                    type="button"
+                    onClick={onOpenAddVehicle}
+                    className="text-[11px] text-emerald-300 hover:underline cursor-pointer"
+                  >
+                    +รถใหม่
+                  </button>
+                )}
+              </div>
+            </div>
             <div className="py-2.5 flex items-center justify-between gap-2">
               <span className="text-slate-400">เลขไมล์ยืนยันล่าสุด (หน้าปัด / มือถือ)</span>
               <span className="font-bold text-white tabular-nums">{formatKm(vehicle.currentOdoKm)}</span>

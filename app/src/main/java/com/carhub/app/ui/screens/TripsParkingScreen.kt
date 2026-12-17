@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.sp
 import com.carhub.app.data.model.TollOtherCategory
 import com.carhub.app.data.model.formatCurrencyComma
 import com.carhub.app.data.model.formatMoney2Dec
+import com.carhub.app.domain.OdoReconciliationEngine
 import com.carhub.app.domain.OsmRoadContributorEngine
 import com.carhub.app.domain.ParkingAndGeofenceEngine
 import com.carhub.app.service.AndroidAutoStatus
@@ -106,6 +107,10 @@ fun TripsParkingScreen(
 
     val travelLogs = state.tollsOther.filter { it.category != TollOtherCategory.CAR_WASH }
     val travelTotal = travelLogs.sumOf { it.amount }
+    val cleanTrips = state.tripLogs.filterNot(OdoReconciliationEngine::isInitialOdoBaselineSpike)
+    val earliestFuelOdo = state.fuelLogs.mapNotNull { it.odometerKm.takeIf { odo -> odo > 0.0 } }.minOrNull()
+    val startingOdoKm = state.activeVehicle?.resolvedInitialOdoKm(earliestFuelOdo) ?: 0.0
+    val drivenSinceInitialKm = (state.liveEstimatedOdoKm - startingOdoKm).coerceAtLeast(0.0)
 
     val photoPickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null && activeParking != null) {
@@ -458,13 +463,22 @@ fun TripsParkingScreen(
                 }
                 item {
                     Text(
-                        text = "Trip Logs: Raw GPS / OBD vs Adjusted ODO (${state.tripLogs.size})",
+                        text = "Trip Logs: Raw GPS / OBD vs Adjusted ODO (${cleanTrips.size})",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                     )
                 }
-                items(state.tripLogs) { trip ->
+                items(cleanTrips) { trip ->
                     TripLogItemCard(trip = trip)
+                }
+                state.activeVehicle?.let { veh ->
+                    item {
+                        StartingOdoBaselineRowCard(
+                            vehicleName = veh.name,
+                            startingOdoKm = startingOdoKm,
+                            drivenSinceInitialKm = drivenSinceInitialKm,
+                        )
+                    }
                 }
             }
         }
@@ -491,13 +505,22 @@ fun TripsParkingScreen(
             }
             item {
                 Text(
-                    text = "Trip Logs: Raw GPS / OBD vs Adjusted ODO (${state.tripLogs.size})",
+                    text = "Trip Logs: Raw GPS / OBD vs Adjusted ODO (${cleanTrips.size})",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                 )
             }
-            items(state.tripLogs) { trip ->
+            items(cleanTrips) { trip ->
                 TripLogItemCard(trip = trip)
+            }
+            state.activeVehicle?.let { veh ->
+                item {
+                    StartingOdoBaselineRowCard(
+                        vehicleName = veh.name,
+                        startingOdoKm = startingOdoKm,
+                        drivenSinceInitialKm = drivenSinceInitialKm,
+                    )
+                }
             }
         }
     }
@@ -532,6 +555,41 @@ fun TripsParkingScreen(
                 showOdoNumpad = false
             },
         )
+    }
+}
+
+@Composable
+private fun StartingOdoBaselineRowCard(
+    vehicleName: String,
+    startingOdoKm: Double,
+    drivenSinceInitialKm: Double,
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "🏁 เลขไมล์เริ่มต้น (Starting ODO)",
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = "จุดตั้งต้นของ $vehicleName • ขับสะสมจากจุดเริ่มต้น +${formatCurrencyComma(drivenSinceInitialKm)} km",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+            }
+            Text(
+                text = "${formatCurrencyComma(startingOdoKm)} km",
+                fontWeight = FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
     }
 }
 

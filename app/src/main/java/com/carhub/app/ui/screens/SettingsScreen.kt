@@ -94,6 +94,7 @@ import com.carhub.app.data.local.VehicleEntity
 import com.carhub.app.data.model.GeofenceLabelType
 import com.carhub.app.data.model.ObdConnectionType
 import com.carhub.app.data.model.VehicleFuelMode
+import com.carhub.app.data.model.formatCurrencyComma
 import com.carhub.app.data.model.roundMoney
 import com.carhub.app.data.remote.CarHubAppsScriptTemplate
 import com.carhub.app.data.remote.CarHubGeminiService
@@ -147,7 +148,7 @@ fun SettingsScreen(
     onReportGoogleAuthError: (String) -> Unit,
     onSignOutGoogle: () -> Unit,
     onAddVehicle: (String, String, String, VehicleFuelMode, Double, Double, Int, String, String, ObdConnectionType, String) -> Unit,
-    onUpdateVehicle: (VehicleEntity, String, String, String, VehicleFuelMode, Double, Double, Int, String, String, ObdConnectionType, String) -> Unit,
+    onUpdateVehicle: (VehicleEntity, String, String, String, VehicleFuelMode, Double, Double, Double, Int, String, String, ObdConnectionType, String) -> Unit,
     onSetPrimaryVehicle: (String) -> Unit,
     onDeleteVehicle: (String) -> Unit,
     onAddGeofence: (String, GeofenceLabelType, Double, Double, Double, Boolean) -> Unit,
@@ -1424,7 +1425,7 @@ fun SettingsScreen(
                                 fontWeight = FontWeight.Bold,
                             )
                             Text(
-                                text = "${v.makeModel.ifBlank { "-" }} • ${v.fuelMode.name} • ODO ${roundMoney(v.currentOdoKm)} km • GPS Ratio ×${"%.4f".format(v.odoScaleRatio)}",
+                                text = "${v.makeModel.ifBlank { "-" }} • ${v.fuelMode.name} • ODO เริ่มต้น ${formatCurrencyComma(v.resolvedInitialOdoKm())} → ปัจจุบัน ${formatCurrencyComma(v.currentOdoKm)} km • GPS Ratio ×${"%.4f".format(v.odoScaleRatio)}",
                                 style = MaterialTheme.typography.bodySmall,
                             )
                             val btDisplay = if (v.btStereoName.isNotBlank() || v.btStereoMac.isNotBlank()) {
@@ -1875,12 +1876,12 @@ fun SettingsScreen(
                 showVehicleDialog = false
                 editingVehicle = null
             },
-            onSave = { name, plate, model, mode, odo, tank, ticks, btName, btMac, obdType, obdAddr ->
+            onSave = { name, plate, model, mode, initialOdo, currentOdo, tank, ticks, btName, btMac, obdType, obdAddr ->
                 val target = editingVehicle
                 if (target != null) {
-                    onUpdateVehicle(target, name, plate, model, mode, odo, tank, ticks, btName, btMac, obdType, obdAddr)
+                    onUpdateVehicle(target, name, plate, model, mode, initialOdo, currentOdo, tank, ticks, btName, btMac, obdType, obdAddr)
                 } else {
-                    onAddVehicle(name, plate, model, mode, odo, tank, ticks, btName, btMac, obdType, obdAddr)
+                    onAddVehicle(name, plate, model, mode, initialOdo, tank, ticks, btName, btMac, obdType, obdAddr)
                 }
                 showVehicleDialog = false
                 editingVehicle = null
@@ -1913,14 +1914,22 @@ fun SettingsScreen(
 private fun VehicleFormDialog(
     initialVehicle: VehicleEntity?,
     onDismiss: () -> Unit,
-    onSave: (String, String, String, VehicleFuelMode, Double, Double, Int, String, String, ObdConnectionType, String) -> Unit,
+    onSave: (String, String, String, VehicleFuelMode, Double, Double, Double, Int, String, String, ObdConnectionType, String) -> Unit,
 ) {
+    fun formatOdoInput(km: Double?): String {
+        val v = km ?: return "0"
+        return if (v % 1.0 == 0.0) v.toInt().toString() else v.toString()
+    }
+
     var name by remember(initialVehicle) { mutableStateOf(initialVehicle?.name ?: "") }
     var plate by remember(initialVehicle) { mutableStateOf(initialVehicle?.plateNumber ?: "") }
     var model by remember(initialVehicle) { mutableStateOf(initialVehicle?.makeModel ?: "") }
     var fuelMode by remember(initialVehicle) { mutableStateOf(initialVehicle?.fuelMode ?: VehicleFuelMode.GASOLINE) }
-    var odo by remember(initialVehicle) {
-        mutableStateOf(initialVehicle?.currentOdoKm?.let { if (it % 1.0 == 0.0) it.toInt().toString() else it.toString() } ?: "0")
+    var initialOdo by remember(initialVehicle) {
+        mutableStateOf(formatOdoInput(initialVehicle?.resolvedInitialOdoKm()))
+    }
+    var currentOdo by remember(initialVehicle) {
+        mutableStateOf(formatOdoInput(initialVehicle?.currentOdoKm))
     }
     var tank by remember(initialVehicle) {
         mutableStateOf(initialVehicle?.tankCapacityLiters?.let { if (it % 1.0 == 0.0) it.toInt().toString() else it.toString() } ?: "45")
@@ -1970,19 +1979,38 @@ private fun VehicleFormDialog(
                         FilterChip(selected = fuelMode == m, onClick = { fuelMode = m }, label = { Text(m.name) })
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedTextField(
+                    value = initialOdo,
+                    onValueChange = { next ->
+                        initialOdo = next
+                        if (initialVehicle == null) {
+                            currentOdo = next
+                        }
+                    },
+                    label = { Text("เลขไมล์เริ่มต้น (Starting ODO - กม.)") },
+                    placeholder = { Text("เช่น 240000 (ไมล์หน้าปัดวันที่เริ่มใช้แอป)") },
+                    supportingText = {
+                        Text("จุดตั้งต้นเลขไมล์รถคันนี้ (ไม่นับรวมเป็นระยะทางวิ่งในกราฟ)")
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                )
+                if (initialVehicle != null) {
                     OutlinedTextField(
-                        value = odo,
-                        onValueChange = { odo = it },
-                        label = { Text("ODO") },
+                        value = currentOdo,
+                        onValueChange = { currentOdo = it },
+                        label = { Text("เลขไมล์ปัจจุบัน (Current ODO - กม.)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
                     )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = tank,
                         onValueChange = { tank = it },
-                        label = { Text("Tank/kWh") },
+                        label = { Text("ความจุถัง/แบต (L/kWh)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.weight(1f),
                         singleLine = true,
@@ -1990,7 +2018,7 @@ private fun VehicleFormDialog(
                     OutlinedTextField(
                         value = ticks,
                         onValueChange = { ticks = it },
-                        label = { Text("Ticks") },
+                        label = { Text("จำนวนขีดเกจ") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.weight(1f),
                         singleLine = true,
@@ -2103,12 +2131,19 @@ private fun VehicleFormDialog(
                 enabled = name.isNotBlank(),
                 onClick = {
                     val cleanObdAddr = if (obdType == ObdConnectionType.MOCK) "" else obdAddr.trim()
+                    val parsedInitial = initialOdo.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+                    val parsedCurrent = if (initialVehicle == null) {
+                        parsedInitial
+                    } else {
+                        maxOf(parsedInitial, currentOdo.toDoubleOrNull() ?: parsedInitial)
+                    }
                     onSave(
                         name.trim(),
                         plate.trim(),
                         model.trim(),
                         fuelMode,
-                        odo.toDoubleOrNull() ?: 0.0,
+                        parsedInitial,
+                        parsedCurrent,
                         tank.toDoubleOrNull() ?: 45.0,
                         ticks.toIntOrNull() ?: 10,
                         btName.trim(),

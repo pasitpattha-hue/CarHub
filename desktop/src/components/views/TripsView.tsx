@@ -1,6 +1,11 @@
 import { useState } from 'react';
 import { CheckCircle2, Compass, Plus, Scale, Ticket } from 'lucide-react';
-import { checkOdoSanity, reconcileTripsWithOdo } from '../../engines/odoReconciliation';
+import {
+  checkOdoSanity,
+  isInitialOdoSpikeTrip,
+  reconcileTripsWithOdo,
+  resolveVehicleInitialOdoKm,
+} from '../../engines/odoReconciliation';
 import type { TollOtherLog, TripLog, Vehicle } from '../../types/carhub';
 import { formatKm, formatNumber, formatThb, roundMoney } from '../../utils/formatters';
 
@@ -10,7 +15,7 @@ interface TripsViewProps {
   vehicle: Vehicle;
   trips: TripLog[];
   tollsOther: TollOtherLog[];
-  onReconcileTrips: (newConfirmedOdo: number, reconciledTrips: TripLog[]) => void;
+  onReconcileTrips: (newConfirmedOdo: number, reconciledTrips: TripLog[], inferredInitialOdoKm?: number) => void;
   onAddManualTrip: (trip: TripLog) => void;
   onAddTravelExpense: (toll: TollOtherLog) => void;
   onToast: (msg: string, type?: 'success' | 'error' | 'info') => void;
@@ -37,7 +42,10 @@ export function TripsView({
   onAddTravelExpense,
   onToast,
 }: TripsViewProps) {
-  const vTrips = trips.filter((t) => t.vehicleId === vehicle.vehicleId);
+  const vTrips = trips
+    .filter((t) => t.vehicleId === vehicle.vehicleId)
+    .filter((t) => !isInitialOdoSpikeTrip(t));
+  const startingOdoKm = resolveVehicleInitialOdoKm(vehicle, [], vTrips);
   const vTravelLogs = tollsOther.filter(
     (t) => t.vehicleId === vehicle.vehicleId && t.category !== 'car_wash'
   );
@@ -97,14 +105,16 @@ export function TripsView({
       return;
     }
 
-    const sanity = checkOdoSanity({
-      lastOdoKm: vehicle.currentOdoKm,
-      newOdoKm: newOdo,
-    });
-    const blockingError = sanity.find((s) => s.severity === 'error');
-    if (blockingError) {
-      onToast(blockingError.messageTh, 'error');
-      return;
+    if (vehicle.currentOdoKm > 0) {
+      const sanity = checkOdoSanity({
+        lastOdoKm: vehicle.currentOdoKm,
+        newOdoKm: newOdo,
+      });
+      const blockingError = sanity.find((s) => s.severity === 'error');
+      if (blockingError) {
+        onToast(blockingError.messageTh, 'error');
+        return;
+      }
     }
 
     const res = reconcileTripsWithOdo({
@@ -120,9 +130,14 @@ export function TripsView({
       ...res.reconciledTrips.filter((t) => !vTrips.some((existing) => existing.tripId === t.tripId)),
     ];
 
-    onReconcileTrips(newOdo, mergedTrips);
+    onReconcileTrips(newOdo, mergedTrips, res.inferredInitialOdoKm);
     if (res.alerts.length > 0) {
       onToast(res.alerts.map((a) => a.messageTh).join(' | '), 'info');
+    } else if (res.inferredInitialOdoKm && res.deltaOdoKm === 0) {
+      onToast(
+        `ตั้งเลขไมล์เริ่มต้นรถเป็น ${formatKm(res.inferredInitialOdoKm)} แล้ว (ไม่นับเป็นระยะทางวิ่งในกราฟ)`,
+        'success'
+      );
     } else {
       onToast(
         `ปรับเทียบ ODO สำเร็จ (Δ ${formatNumber(res.deltaOdoKm, 1)} km • scaleFactor ${res.scaleFactor})`,
@@ -455,6 +470,23 @@ export function TripsView({
                   </td>
                 </tr>
               ))}
+              <tr className="bg-emerald-500/10">
+                <td className="py-2.5 pr-3 font-semibold text-emerald-300">🏁 จุดเริ่มต้นรถ</td>
+                <td className="py-2.5 pr-3 text-slate-200">
+                  เลขไมล์เริ่มต้นรถ (Starting ODO — ไม่นับเป็นระยะทางวิ่งในกราฟ)
+                </td>
+                <td className="py-2.5 pr-3 tabular-nums text-slate-400">0.00 km</td>
+                <td className="py-2.5 pr-3 tabular-nums text-emerald-300 font-bold">
+                  {formatKm(startingOdoKm)}
+                </td>
+                <td className="py-2.5 pr-3 tabular-nums text-slate-400">1.0000</td>
+                <td className="py-2.5 pr-3">
+                  <span className="px-2 py-0.5 rounded-full text-[10px] bg-emerald-500/20 text-emerald-200">
+                    initial_odo
+                  </span>
+                </td>
+                <td className="py-2.5 text-emerald-300 font-semibold">Baseline</td>
+              </tr>
             </tbody>
           </table>
         </div>
