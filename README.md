@@ -1,6 +1,6 @@
-# CarHub — Smart In-Car Cockpit, Telemetry & Maintenance Suite (v1.3.8)
+# CarHub — Smart In-Car Cockpit, Telemetry & Maintenance Suite (v1.4.0)
 
-![Release](https://img.shields.io/badge/Version-v1.3.8-10B981?style=flat-square)
+![Release](https://img.shields.io/badge/Version-v1.4.0-10B981?style=flat-square)
 ![Architecture](https://img.shields.io/badge/Architecture-Local--First%20%E2%80%A2%20Zero%20Server-0EA5E9?style=flat-square)
 ![Android](https://img.shields.io/badge/Android-10--15%20%2B%20Head%20Unit%20%2B%20Android%20Auto-3DDC84?style=flat-square)
 ![Desktop](https://img.shields.io/badge/Desktop-Windows%20Electron%20%2B%20React%2019-6366F1?style=flat-square)
@@ -44,6 +44,9 @@
 - **🔄 ซิงค์ข้ามหลายอุปกรณ์ (จอรถ ↔ มือถือ ↔ คอม) แบบ Last-Write-Wins**
   - แก้ข้อมูลบนเครื่องไหนล่าสุด ยึดข้อมูลเครื่องนั้นข้ามทุกอุปกรณ์อัตโนมัติ พร้อมระบบ **ตัดทริปขับขี่ซ้อนและรวมจุดจอดซ้ำอัตโนมัติ** เมื่อพกมือถือขึ้นรถที่มีจอแอนดรอยด์
   - เชื่อม **Money Expense Hub** ส่งรายการค่าใช้จ่ายแยกค่าแรง/ค่าอะไหล่ (กันนับซ้ำกรณีซื้ออะไหล่ล่วงหน้า) เข้า `ANALYTICS_HUB_OUTBOX` อัตโนมัติ
+- **⛓️🚨 ล็อกหลักฐาน Hash-Chain & แจ้งขนส่ง 1584 + OpenStreetMap (`v1.4.0`)**
+  - แตะ **`🚨 ล็อก 1584`** บนหน้าจอรถ ระบบจะดึงคลิปจากโฟลเดอร์ **360° DVR / กล้องหน้ารถ** ตัดช่วงเหตุการณ์ `20 วินาที` แคปภาพนิ่ง คำนวณ **SHA-256 Hash-Chain + Android Keystore ECDSA Signature** กันปลอมแปลง แล้วซิงค์เข้ามือถือผ่าน **Wi-Fi Direct LAN (`:4186`)** หรือ **Google Drive ส่วนตัว** ให้ **Gemini AI** อ่านทะเบียน/ข้อหา และกดส่ง **LINE `@1584DLT`** หรือ **อีเมล `1584`** ได้จากมือถือทันที
+  - บันทึกเส้นทาง **`.GPX` (ตัดเขตบ้าน/ที่ทำงาน 200 ม. อัตโนมัติ)** และปุ่มปักหมุด **ที่จอดรถจริง (`underground` / `multi-storey` / ค่าจอด)** ช่วยปรับปรุงแผนที่ **OpenStreetMap** ได้ใน 1 แตะ
 
 ---
 

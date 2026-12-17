@@ -46,9 +46,11 @@ import com.carhub.app.data.model.TriggerSource
 import com.carhub.app.data.model.formatMoney2Dec
 import com.carhub.app.data.model.roundMoney
 import com.carhub.app.data.remote.CarHubCloudSyncClient
+import com.carhub.app.domain.GpxTrackPoint
 import com.carhub.app.domain.ObdConnectionProfile
 import com.carhub.app.domain.ObdProtocolEngine
 import com.carhub.app.domain.OdoReconciliationEngine
+import com.carhub.app.domain.OsmRoadContributorEngine
 import com.carhub.app.domain.ParkingAndGeofenceEngine
 import com.google.android.gms.location.FusedLocationProviderClient
 import com.google.android.gms.location.LocationCallback
@@ -159,6 +161,7 @@ class CarTripForegroundService : Service() {
     private var btWatchdogJob: Job? = null
 
     private var cachedHomeGeofences: List<GeofenceEntity> = emptyList()
+    private val activeGpxPoints = mutableListOf<GpxTrackPoint>()
     private var hasDrivenOutsideHome = false
     private var hasPromptedHomeThisTrip = false
     private var arrivedHomeFenceName: String? = null
@@ -329,6 +332,17 @@ class CarTripForegroundService : Service() {
             currentHeadingDeg = smoothHeadingDegrees(currentHeadingDeg, candidateBearing)
         }
         lastFixEpochMs = nowMs
+        if (activeGpxPoints.size < 7200 && (activeGpxPoints.isEmpty() || distMeters >= 5.0)) {
+            activeGpxPoints.add(
+                GpxTrackPoint(
+                    lat = loc.latitude,
+                    lng = loc.longitude,
+                    speedKmh = currentSpeedKmh,
+                    headingDeg = currentHeadingDeg,
+                    timeIso = Instant.ofEpochMilli(nowMs).toString(),
+                )
+            )
+        }
         evaluateHomeGeofenceArrival(loc.latitude, loc.longitude)
         persistActiveCheckpoint(force = false)
         publishLiveSnapshot()
@@ -542,6 +556,7 @@ class CarTripForegroundService : Service() {
             hasPromptedHomeThisTrip = false
             arrivedHomeFenceName = null
             obdSpeedSamples.clear()
+            activeGpxPoints.clear()
 
             publishLiveSnapshot()
             updateTripNotification()
@@ -772,9 +787,10 @@ class CarTripForegroundService : Service() {
             val endOdo = roundMoney(startOdo + effectiveKm)
 
             if (effectiveKm > 0.05 && vehicle != null) {
+                val tripId = "trip_${UUID.randomUUID().toString().take(8)}"
                 dao.upsertTrip(
                     TripLogEntity(
-                        id = "trip_${UUID.randomUUID().toString().take(8)}",
+                        id = tripId,
                         vehicleId = vehicle.id,
                         year = year,
                         startTime = tripStartIso,
@@ -791,8 +807,15 @@ class CarTripForegroundService : Service() {
                         updatedAt = nowIso,
                     )
                 )
+                OsmRoadContributorEngine.saveClippedTripGpx(
+                    context = this@CarTripForegroundService,
+                    tripId = tripId,
+                    points = activeGpxPoints.toList(),
+                    geofences = dao.getActiveGeofences(),
+                )
                 dao.upsertVehicle(vehicle.copy(currentOdoKm = endOdo, updatedAt = nowIso))
             }
+            activeGpxPoints.clear()
 
             var finalLat = lastLat
             var finalLng = lastLng

@@ -112,6 +112,7 @@ fun DashboardScreen(
     onLogQuickToll: (TollOtherCategory, String, Double, String, String) -> Unit,
     onEnableHeadUnitAutoTrip: () -> Unit,
     onSyncCloudNow: () -> Unit = {},
+    onCaptureWitness1584: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val vehicle = state.activeVehicle
@@ -210,6 +211,7 @@ fun DashboardScreen(
                             }
                         },
                         onFuelNow = { onNavigate(CarHubTab.FUEL) },
+                        onCaptureWitness1584 = onCaptureWitness1584,
                         modifier = Modifier.fillMaxSize(),
                     )
                 } else {
@@ -296,6 +298,7 @@ fun DashboardScreen(
                 }
             },
             onFuelNow = { onNavigate(CarHubTab.FUEL) },
+            onCaptureWitness1584 = onCaptureWitness1584,
             modifier = Modifier.fillMaxSize().padding(10.dp),
         )
     } else {
@@ -660,6 +663,18 @@ fun DashboardScreen(
                                 modifier = Modifier.weight(0.95f).heightIn(min = 48.dp),
                             ) {
                                 Text("+ ล้างรถ", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            }
+                            Button(
+                                onClick = onCaptureWitness1584,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFFDC2626),
+                                    contentColor = Color.White,
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                            ) {
+                                Text("🚨 ล็อก 1584", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
                             }
                         }
                     }
@@ -1472,6 +1487,7 @@ private fun MinimalFourRowCarCockpit(
     onOdoEstClick: () -> Unit,
     onParkNow: () -> Unit,
     onFuelNow: () -> Unit,
+    onCaptureWitness1584: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val isDarkCockpit = MaterialTheme.colorScheme.surface.luminance() < 0.5f
@@ -1657,10 +1673,10 @@ private fun MinimalFourRowCarCockpit(
             }
         }
 
-        // Row 4: จอดรถ | เติมน้ำมัน
+        // Row 4: จอดรถ | 🚨 ล็อก 1584 | เติมน้ำมัน
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Button(
                 onClick = onParkNow,
@@ -1669,9 +1685,23 @@ private fun MinimalFourRowCarCockpit(
                     containerColor = Color(0xFFF59E0B),
                     contentColor = Color(0xFF090D16),
                 ),
+                contentPadding = PaddingValues(horizontal = 8.dp),
                 modifier = Modifier.weight(1f).heightIn(min = 54.dp),
             ) {
-                Text("จอดรถ", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
+                Text("จอดรถ", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
+            }
+
+            Button(
+                onClick = onCaptureWitness1584,
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFFDC2626),
+                    contentColor = Color.White,
+                ),
+                contentPadding = PaddingValues(horizontal = 8.dp),
+                modifier = Modifier.weight(1f).heightIn(min = 54.dp),
+            ) {
+                Text("🚨 ล็อก 1584", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
             }
 
             OutlinedButton(
@@ -1682,9 +1712,10 @@ private fun MinimalFourRowCarCockpit(
                     containerColor = MaterialTheme.colorScheme.surface,
                     contentColor = MaterialTheme.colorScheme.onSurface,
                 ),
+                contentPadding = PaddingValues(horizontal = 8.dp),
                 modifier = Modifier.weight(1f).heightIn(min = 54.dp),
             ) {
-                Text("เติมน้ำมัน", fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                Text("เติมน้ำมัน", fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
             }
         }
     }

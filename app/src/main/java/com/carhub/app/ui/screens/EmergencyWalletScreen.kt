@@ -1,11 +1,17 @@
 package com.carhub.app.ui.screens
 
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -23,11 +29,19 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -36,11 +50,13 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -51,14 +67,26 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.carhub.app.data.local.EmergencyDocEntity
 import com.carhub.app.data.model.EmergencyDocType
 import com.carhub.app.data.remote.CarHubGeminiService
+import com.carhub.app.data.remote.CarHubWitnessSyncClient
 import com.carhub.app.data.remote.ScannedInsurancePolicy
+import com.carhub.app.domain.LocalReporterProfile
+import com.carhub.app.domain.WitnessAndDvrEngine
+import com.carhub.app.domain.WitnessBlockOp
+import com.carhub.app.domain.WitnessCase
+import com.carhub.app.domain.WitnessCaseStatus
+import com.carhub.app.domain.WitnessViolationType
 import com.carhub.app.ui.adaptive.CarHubWindowSpec
 import com.carhub.app.ui.components.ScannedPolicyReviewDialog
 import com.carhub.app.ui.components.readMediaBytesForGemini
@@ -66,6 +94,10 @@ import com.carhub.app.ui.viewmodel.CarHubUiState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 private val THAI_ROADSIDE_HOTLINES = listOf(
     "1669 กู้ชีพ" to "1669",
@@ -89,6 +121,15 @@ fun EmergencyWalletScreen(
     onAddDoc: (EmergencyDocType, String, String, String, String, String, String) -> Unit,
     onSaveScannedPolicy: (ScannedInsurancePolicy, Boolean, Boolean) -> Unit,
     onDeleteDoc: (String) -> Unit,
+    onCaptureWitnessNow: () -> Unit = {},
+    onImportWitnessMedia: (Uri) -> Unit = {},
+    onSetDvrFolderUri: (String) -> Unit = {},
+    onSyncWitnessDrive: () -> Unit = {},
+    onSyncWitnessLan: (String) -> Unit = {},
+    onDownloadWitnessVideo: (String) -> Unit = {},
+    onRematchWitnessDvr: (String) -> Unit = {},
+    onUpdateWitnessCase: (WitnessCase, WitnessBlockOp) -> Unit = { _, _ -> },
+    onDeleteWitnessCase: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -103,6 +144,28 @@ fun EmergencyWalletScreen(
     var isAskingAi by remember { mutableStateOf(false) }
     var aiAdviceText by remember { mutableStateOf<String?>(null) }
     var aiAdviceError by remember { mutableStateOf<String?>(null) }
+
+    var reporterProfile by remember { mutableStateOf(WitnessAndDvrEngine.loadLocalReporterProfile(context)) }
+    var showReporterEditor by remember { mutableStateOf(false) }
+    var showLanDialog by remember { mutableStateOf(false) }
+    var lanHostDraft by remember(state.headUnitLanHost) { mutableStateOf(state.headUnitLanHost) }
+    var editingWitnessCase by remember { mutableStateOf<WitnessCase?>(null) }
+    var analyzingWitnessId by remember { mutableStateOf<String?>(null) }
+
+    val dvrFolderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            onSetDvrFolderUri(uri.toString())
+        }
+    }
+
+    val witnessMediaLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            onImportWitnessMedia(uri)
+        }
+    }
 
     val vehicleLabel = state.activeVehicle?.let { "${it.name} (${it.plateNumber})" } ?: "รถยนต์"
 
@@ -286,6 +349,404 @@ fun EmergencyWalletScreen(
     }
 
     @Composable
+    fun WitnessHashChainStudioCard() {
+        val headShort = state.witnessHeadHash.take(12).ifBlank { "GENESIS" }
+        val localIpText = state.localLanIps.firstOrNull()?.let { "$it:${CarHubWitnessSyncClient.LAN_SYNC_PORT}" }
+            ?: "Wi-Fi Sync :${CarHubWitnessSyncClient.LAN_SYNC_PORT}"
+
+        Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "⛓️🚨 ส่งหลักฐานขนส่ง 1584 (Hash-Chain Sync)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = "ล็อกจากกล้องจอรถ → ผูกโซ่ SHA-256 กันปลอมแปลง → ซิงค์เข้ามือถือ (Wi-Fi LAN / Drive)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Surface(
+                        color = Color(0xFF065F46),
+                        shape = RoundedCornerShape(999.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            Icon(
+                                Icons.Default.VerifiedUser,
+                                contentDescription = null,
+                                tint = Color(0xFF6EE7B7),
+                                modifier = Modifier.size(13.dp),
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Chain #${state.witnessBlockCount} • $headShort",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                            )
+                        }
+                    }
+                }
+
+                Text(
+                    text = "IP จอรถสำหรับดึงคลิปตรง (LAN): $localIpText • DVR 360°: ${if (state.dvrFolderUri.isNotBlank()) "ผูกโฟลเดอร์แล้ว ✓" else "ยังไม่ได้เลือกโฟลเดอร์"}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Button(
+                        onClick = onCaptureWitnessNow,
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626), contentColor = Color.White),
+                        modifier = Modifier.heightIn(min = 44.dp),
+                    ) {
+                        Text("🚨 ล็อกเหตุการณ์ทันที", fontWeight = FontWeight.Bold)
+                    }
+                    FilledTonalButton(
+                        onClick = { witnessMediaLauncher.launch(arrayOf("image/*", "video/*")) },
+                        modifier = Modifier.heightIn(min = 44.dp),
+                    ) {
+                        Text("+ แนบรูป/คลิป")
+                    }
+                    FilledTonalButton(
+                        enabled = !state.isWitnessSyncing,
+                        onClick = onSyncWitnessDrive,
+                        modifier = Modifier.heightIn(min = 44.dp),
+                    ) {
+                        if (state.isWitnessSyncing) {
+                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                            Spacer(modifier = Modifier.width(6.dp))
+                        } else {
+                            Icon(Icons.Default.CloudSync, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                        }
+                        Text("ซิงค์ Drive")
+                    }
+                    OutlinedButton(
+                        enabled = !state.isWitnessSyncing,
+                        onClick = { showLanDialog = true },
+                        modifier = Modifier.heightIn(min = 44.dp),
+                    ) {
+                        Icon(Icons.Default.Wifi, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("ดึงผ่าน Wi-Fi รถ")
+                    }
+                    OutlinedButton(
+                        onClick = { dvrFolderLauncher.launch(null) },
+                        modifier = Modifier.heightIn(min = 44.dp),
+                    ) {
+                        Icon(Icons.Default.Videocam, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(if (state.dvrFolderUri.isNotBlank()) "เปลี่ยนโฟลเดอร์ DVR 360°" else "เลือกโฟลเดอร์ DVR 360°")
+                    }
+                }
+
+                HorizontalDivider()
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showReporterEditor = !showReporterEditor },
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "👤 ข้อมูลผู้แจ้ง & เลขบัญชีรับส่วนแบ่งค่าปรับ (เก็บเฉพาะในมือถือเครื่องนี้)",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = if (showReporterEditor) "ซ่อน ▲" else "แก้ไข ▼",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+
+                if (showReporterEditor) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedTextField(
+                            value = reporterProfile.fullName,
+                            onValueChange = { reporterProfile = reporterProfile.copy(fullName = it) },
+                            label = { Text("ชื่อ-นามสกุลผู้แจ้ง") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedTextField(
+                                value = reporterProfile.phone,
+                                onValueChange = { reporterProfile = reporterProfile.copy(phone = it) },
+                                label = { Text("เบอร์โทรติดต่อ") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                            )
+                            OutlinedTextField(
+                                value = reporterProfile.nationalIdForReward,
+                                onValueChange = { reporterProfile = reporterProfile.copy(nationalIdForReward = it) },
+                                label = { Text("เลขบัตรฯ (เฉพาะขอรางวัล)") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            OutlinedTextField(
+                                value = reporterProfile.bankAccountForReward,
+                                onValueChange = { reporterProfile = reporterProfile.copy(bankAccountForReward = it) },
+                                label = { Text("ธนาคาร & เลขบัญชีรับส่วนแบ่งค่าปรับ (ไม่บังคับ)") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Button(
+                                onClick = {
+                                    WitnessAndDvrEngine.saveLocalReporterProfile(context, reporterProfile)
+                                    showReporterEditor = false
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        "บันทึกข้อมูลผู้แจ้งลงเครื่องนี้แล้ว (ไม่อัปโหลดขึ้นคลาวด์)",
+                                        android.widget.Toast.LENGTH_SHORT,
+                                    ).show()
+                                },
+                                modifier = Modifier.heightIn(min = 52.dp),
+                            ) {
+                                Text("บันทึก")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    fun WitnessCaseCard(caseItem: WitnessCase) {
+        val localTimeLabel = remember(caseItem.capturedAtEpochMs) {
+            runCatching {
+                Instant.ofEpochMilli(caseItem.capturedAtEpochMs)
+                    .atZone(ZoneId.systemDefault())
+                    .format(DateTimeFormatter.ofPattern("dd/MM HH:mm:ss"))
+            }.getOrDefault(caseItem.capturedAtIso)
+        }
+        val thumbBmp = remember(caseItem.localImagePath) {
+            if (caseItem.localImagePath.isNotBlank() && File(caseItem.localImagePath).exists()) {
+                val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
+                runCatching { BitmapFactory.decodeFile(caseItem.localImagePath, opts) }.getOrNull()
+            } else {
+                null
+            }
+        }
+        val hasLocalVideo = remember(caseItem.localVideoPath) {
+            caseItem.localVideoPath.isNotBlank() && File(caseItem.localVideoPath).exists()
+        }
+        val isAnalyzingThis = analyzingWitnessId == caseItem.id
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            border = BorderStroke(
+                1.dp,
+                when (caseItem.status) {
+                    WitnessCaseStatus.SUBMITTED_1584 -> Color(0xFF10B981).copy(alpha = 0.5f)
+                    WitnessCaseStatus.SYNCED_READY -> Color(0xFFF59E0B).copy(alpha = 0.6f)
+                    WitnessCaseStatus.CAPTURED_ON_CAR -> Color(0xFFDC2626).copy(alpha = 0.6f)
+                },
+            ),
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "${caseItem.violationType.labelTh} • ${caseItem.plateNumber.ifBlank { "รอระบุทะเบียน" }} ${caseItem.plateProvince}".trim(),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = "$localTimeLabel • Block #${caseItem.blockIndex} • ${caseItem.status.labelTh}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    Surface(
+                        color = if (caseItem.chainVerified) Color(0xFF065F46) else MaterialTheme.colorScheme.error,
+                        shape = RoundedCornerShape(999.dp),
+                    ) {
+                        Text(
+                            text = if (caseItem.chainVerified) "SHA-256 ✓" else "ตรวจแฮช!",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
+                    IconButton(onClick = { onDeleteWitnessCase(caseItem.id) }) {
+                        Icon(Icons.Default.Delete, contentDescription = "ลบเคส", tint = MaterialTheme.colorScheme.error)
+                    }
+                }
+
+                if (thumbBmp != null) {
+                    Image(
+                        bitmap = thumbBmp.asImageBitmap(),
+                        contentDescription = "ภาพหลักฐาน",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(150.dp)
+                            .clip(RoundedCornerShape(10.dp)),
+                    )
+                }
+
+                Text(
+                    text = "📍 ${caseItem.roadAddress.ifBlank { "พิกัด %.5f, %.5f".format(caseItem.lat, caseItem.lng) }}",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                if (caseItem.vehicleDesc.isNotBlank() || caseItem.violationSummary.isNotBlank()) {
+                    Text(
+                        text = "${caseItem.vehicleDesc}${if (caseItem.vehicleDesc.isNotBlank() && caseItem.violationSummary.isNotBlank()) " — " else ""}${caseItem.violationSummary}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (caseItem.localImagePath.isNotBlank() && File(caseItem.localImagePath).exists()) {
+                        FilledTonalButton(
+                            enabled = !isAnalyzingThis,
+                            onClick = {
+                                analyzingWitnessId = caseItem.id
+                                scope.launch {
+                                    val bytes = withContext(Dispatchers.IO) { File(caseItem.localImagePath).readBytes() }
+                                    val res = CarHubGeminiService.analyzeTrafficViolationEvidence(
+                                        context = context,
+                                        imageBytes = bytes,
+                                        mimeType = "image/jpeg",
+                                        roadAddress = caseItem.roadAddress,
+                                        capturedAtIso = caseItem.capturedAtIso,
+                                    )
+                                    analyzingWitnessId = null
+                                    res.onSuccess { scanned ->
+                                        onUpdateWitnessCase(
+                                            caseItem.copy(
+                                                plateNumber = scanned.plateNumber.ifBlank { caseItem.plateNumber },
+                                                plateProvince = scanned.plateProvince.ifBlank { caseItem.plateProvince },
+                                                vehicleDesc = scanned.vehicleDesc.ifBlank { caseItem.vehicleDesc },
+                                                violationType = scanned.violationType,
+                                                violationSummary = scanned.violationSummary.ifBlank { caseItem.violationSummary },
+                                            ),
+                                            WitnessBlockOp.UPDATE_DETAILS,
+                                        )
+                                    }.onFailure { err ->
+                                        android.widget.Toast.makeText(context, err.message ?: "วิเคราะห์ภาพไม่สำเร็จ", android.widget.Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            },
+                        ) {
+                            if (isAnalyzingThis) {
+                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(15.dp))
+                            }
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("อ่านทะเบียน AI")
+                        }
+                    }
+
+                    OutlinedButton(onClick = { editingWitnessCase = caseItem }) {
+                        Text("แก้ข้อมูล")
+                    }
+
+                    if (!hasLocalVideo && (caseItem.videoSha256.isNotBlank() || caseItem.driveVideoFileId.isNotBlank())) {
+                        OutlinedButton(onClick = { onDownloadWitnessVideo(caseItem.id) }) {
+                            Text("⬇️ ดึงคลิป MP4")
+                        }
+                    } else if (!hasLocalVideo && state.dvrFolderUri.isNotBlank()) {
+                        OutlinedButton(onClick = { onRematchWitnessDvr(caseItem.id) }) {
+                            Text("🔍 ดึงจาก DVR 360°")
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Button(
+                        onClick = {
+                            WitnessAndDvrEngine.shareCaseToLine1584(context, caseItem, reporterProfile)
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF06C755), contentColor = Color.White),
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("ส่ง LINE @1584DLT", fontWeight = FontWeight.Bold)
+                    }
+                    FilledTonalButton(
+                        onClick = {
+                            WitnessAndDvrEngine.sendCaseViaEmail1584(context, caseItem, reporterProfile)
+                        },
+                    ) {
+                        Icon(Icons.Default.Email, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("อีเมล 1584")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Intent.ACTION_VIEW, Uri.parse("https://lin.ee/1584DLT")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                            }
+                        },
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("+ เพิ่มเพื่อน 1584")
+                    }
+                    if (caseItem.status != WitnessCaseStatus.SUBMITTED_1584) {
+                        OutlinedButton(
+                            onClick = {
+                                onUpdateWitnessCase(
+                                    caseItem.copy(status = WitnessCaseStatus.SUBMITTED_1584),
+                                    WitnessBlockOp.MARK_SUBMITTED,
+                                )
+                            },
+                        ) {
+                            Text("✓ ส่งแล้ว")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
     fun EmergencyDocCard(doc: EmergencyDocEntity) {
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(14.dp)) {
@@ -337,6 +798,10 @@ fun EmergencyWalletScreen(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            item(span = { GridItemSpan(2) }) { WitnessHashChainStudioCard() }
+            items(state.witnessCases, key = { "wit_${it.id}" }) { wCase ->
+                WitnessCaseCard(caseItem = wCase)
+            }
             item(span = { GridItemSpan(2) }) { HeaderCard() }
             item(span = { GridItemSpan(2) }) { QuickHotlineStrip() }
             item(span = { GridItemSpan(2) }) { IncidentAiAdvisorCard() }
@@ -349,6 +814,10 @@ fun EmergencyWalletScreen(
             modifier = Modifier.fillMaxSize().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            item { WitnessHashChainStudioCard() }
+            items(state.witnessCases, key = { "wit_${it.id}" }) { wCase ->
+                WitnessCaseCard(caseItem = wCase)
+            }
             item { HeaderCard() }
             item { QuickHotlineStrip() }
             item { IncidentAiAdvisorCard() }
@@ -356,6 +825,52 @@ fun EmergencyWalletScreen(
                 EmergencyDocCard(doc = doc)
             }
         }
+    }
+
+    if (showLanDialog) {
+        AlertDialog(
+            onDismissRequest = { showLanDialog = false },
+            title = { Text("ดึงหลักฐาน Hash-Chain ผ่าน Wi-Fi จอรถ (LAN)") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "ต่อมือถือกับ Hotspot เดียวกับจอรถ แล้วกรอก IP ที่แสดงบนหน้าจอรถ (พอร์ต ${CarHubWitnessSyncClient.LAN_SYNC_PORT})",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    OutlinedTextField(
+                        value = lanHostDraft,
+                        onValueChange = { lanHostDraft = it },
+                        label = { Text("IP ของจอรถ (เช่น 192.168.43.100)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onSyncWitnessLan(lanHostDraft)
+                        showLanDialog = false
+                    },
+                ) {
+                    Text("เชื่อมต่อ & ดึงคลิป")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLanDialog = false }) { Text("ยกเลิก") }
+            },
+        )
+    }
+
+    editingWitnessCase?.let { editing ->
+        EditWitnessCaseDialog(
+            initial = editing,
+            onDismiss = { editingWitnessCase = null },
+            onSave = { updated ->
+                onUpdateWitnessCase(updated, WitnessBlockOp.UPDATE_DETAILS)
+                editingWitnessCase = null
+            },
+        )
     }
 
     if (showAddDialog) {
@@ -437,5 +952,90 @@ private fun AddEmergencyDocDialog(
             Button(onClick = { onSave(docType, title, docNum, provider, phone, expiry, note) }) { Text("บันทึกออฟไลน์") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("ยกเลิก") } },
+    )
+}
+
+@Composable
+private fun EditWitnessCaseDialog(
+    initial: WitnessCase,
+    onDismiss: () -> Unit,
+    onSave: (WitnessCase) -> Unit,
+) {
+    var plate by remember(initial.id) { mutableStateOf(initial.plateNumber) }
+    var province by remember(initial.id) { mutableStateOf(initial.plateProvince) }
+    var desc by remember(initial.id) { mutableStateOf(initial.vehicleDesc) }
+    var vType by remember(initial.id) { mutableStateOf(initial.violationType) }
+    var summary by remember(initial.id) { mutableStateOf(initial.violationSummary) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("แก้ไขข้อมูลหลักฐาน 1584") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    WitnessViolationType.entries.forEach { t ->
+                        FilterChip(
+                            selected = vType == t,
+                            onClick = { vType = t },
+                            label = { Text(t.labelTh, fontSize = 11.sp) },
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = plate,
+                        onValueChange = { plate = it },
+                        label = { Text("เลขทะเบียน") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = province,
+                        onValueChange = { province = it },
+                        label = { Text("จังหวัด") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                OutlinedTextField(
+                    value = desc,
+                    onValueChange = { desc = it },
+                    label = { Text("ยี่ห้อ / สี / ลักษณะรถ") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = summary,
+                    onValueChange = { summary = it },
+                    label = { Text("รายละเอียดความผิด") },
+                    minLines = 2,
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onSave(
+                        initial.copy(
+                            plateNumber = plate.trim(),
+                            plateProvince = province.trim(),
+                            vehicleDesc = desc.trim(),
+                            violationType = vType,
+                            violationSummary = summary.trim(),
+                        )
+                    )
+                },
+            ) {
+                Text("อัปเดต & ผูก Block ใหม่")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("ยกเลิก") }
+        },
     )
 }

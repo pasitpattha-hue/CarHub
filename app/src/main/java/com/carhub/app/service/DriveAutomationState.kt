@@ -177,6 +177,9 @@ object CarHubAutomationPrefs {
     const val KEY_AUTO_CAPTURE_TOLL_NOTIFICATIONS = "auto_capture_toll_notifications"
     const val KEY_DELETED_ENTITY_IDS = "deleted_entity_ids"
     const val KEY_LAST_SYNCED_ENTITY_IDS = "last_synced_entity_ids"
+    const val KEY_DVR_FOLDER_TREE_URI = "dvr_folder_tree_uri"
+    const val KEY_HEAD_UNIT_LAN_HOST = "head_unit_lan_host"
+    const val KEY_WITNESS_DEVICE_NODE_ID = "witness_device_node_id"
 
     // Google Sign-In (Gmail OAuth + Google Drive/Sheets direct sync)
     const val KEY_GOOGLE_SIGNED_IN = "google_auth_signed_in"
@@ -334,6 +337,28 @@ object CarHubAutomationPrefs {
 
     fun setLastSyncedEntityIds(context: Context, ids: Set<String>) {
         prefs(context).edit().putStringSet(KEY_LAST_SYNCED_ENTITY_IDS, ids.toSet()).apply()
+    }
+
+    fun getDvrFolderTreeUri(context: Context): String =
+        prefs(context).getString(KEY_DVR_FOLDER_TREE_URI, "").orEmpty()
+
+    fun setDvrFolderTreeUri(context: Context, uriString: String) {
+        prefs(context).edit().putString(KEY_DVR_FOLDER_TREE_URI, uriString.trim()).apply()
+    }
+
+    fun getHeadUnitLanHost(context: Context): String =
+        prefs(context).getString(KEY_HEAD_UNIT_LAN_HOST, "").orEmpty()
+
+    fun setHeadUnitLanHost(context: Context, host: String) {
+        prefs(context).edit().putString(KEY_HEAD_UNIT_LAN_HOST, host.trim()).apply()
+    }
+
+    fun getOrCreateWitnessDeviceNodeId(context: Context): String {
+        val existing = prefs(context).getString(KEY_WITNESS_DEVICE_NODE_ID, "").orEmpty().trim()
+        if (existing.isNotBlank()) return existing
+        val created = "node_${java.util.UUID.randomUUID().toString().replace("-", "").take(10)}"
+        prefs(context).edit().putString(KEY_WITNESS_DEVICE_NODE_ID, created).apply()
+        return created
     }
 
     fun getActiveTripCheckpoint(context: Context): ActiveTripCheckpoint? =

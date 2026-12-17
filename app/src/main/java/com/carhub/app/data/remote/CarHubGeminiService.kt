@@ -8,6 +8,7 @@ import com.carhub.app.data.local.EmergencyDocEntity
 import com.carhub.app.data.model.EmergencyDocType
 import com.carhub.app.data.model.MaintenanceCategory
 import com.carhub.app.data.model.roundMoney
+import com.carhub.app.domain.WitnessViolationType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -46,6 +47,14 @@ data class ScannedInsurancePolicy(
     val expiryDate: String,
     val premiumAmount: Double,
     val coverageSummary: String,
+)
+
+data class ScannedTrafficViolation(
+    val plateNumber: String,
+    val plateProvince: String,
+    val vehicleDesc: String,
+    val violationType: WitnessViolationType,
+    val violationSummary: String,
 )
 
 /**
@@ -329,6 +338,55 @@ object CarHubGeminiService {
             expiryDate = expiryDate,
             premiumAmount = premium,
             coverageSummary = summary,
+        )
+    }
+
+    suspend fun analyzeTrafficViolationEvidence(
+        context: Context,
+        imageBytes: ByteArray,
+        mimeType: String = "image/jpeg",
+        roadAddress: String = "",
+        capturedAtIso: String = "",
+    ): Result<ScannedTrafficViolation> = withContext(Dispatchers.IO) {
+        val apiKey = getConfiguredApiKey(context)
+        if (apiKey.isBlank()) {
+            return@withContext Result.failure(
+                IllegalStateException("ยังไม่ได้ตั้งค่า GEMINI_API_KEY ในหน้าตั้งค่า")
+            )
+        }
+        val prompt = """
+            คุณคือผู้ช่วยตรวจวิเคราะห์ภาพหลักฐานการจราจรไทยเพื่อประกอบการแจ้งเบาะแสกรมการขนส่งทางบก (1584)
+            จงอ่านภาพนี้และตอบกลับเป็น JSON object เท่านั้น (ห้ามใส่ markdown ``` หรือข้อความอื่น)
+            ข้อมูลเวลาเกิดเหตุ: $capturedAtIso
+            พิกัด/ถนน: $roadAddress
+
+            รูปแบบ JSON:
+            {
+              "plateNumber": "เช่น 1กข 1234 (ถ้าอ่านไม่ชัดให้เว้นว่าง \"\")",
+              "plateProvince": "ชื่อจังหวัดบนป้ายทะเบียน เช่น กรุงเทพมหานคร (ถ้าไม่เห็นให้เว้นว่าง \"\")",
+              "vehicleDesc": "ยี่ห้อ/สี/ประเภทรถ เช่น กระบะสีดำ / รถบรรทุกสีขาว / เก๋งสีเทา",
+              "violationType": "BLACK_SMOKE | ILLEGAL_MOD | NO_PLATE | RECKLESS_PUBLIC | TRAFFIC_LAW",
+              "violationSummary": "สรุปข้อเท็จจริงสั้นๆ 1-2 ประโยคภาษาไทย สำหรับยื่น 1584 (ถ้ามองไม่เห็นทะเบียนชัดให้ระบุด้วย)"
+            }
+        """.trimIndent()
+
+        val primary = callGenerateContentWithMedia(apiKey, PRIMARY_MODEL, prompt, imageBytes, mimeType)
+        val raw = if (primary.isSuccess) primary else callGenerateContentWithMedia(apiKey, FALLBACK_MODEL, prompt, imageBytes, mimeType)
+        raw.mapCatching { text -> parseTrafficViolationJson(text) }
+    }
+
+    internal fun parseTrafficViolationJson(rawJson: String): ScannedTrafficViolation {
+        val cleaned = stripJsonFence(rawJson)
+        val obj = JSONObject(cleaned)
+        val vType = runCatching {
+            WitnessViolationType.valueOf(obj.optString("violationType", "BLACK_SMOKE").trim().uppercase())
+        }.getOrDefault(WitnessViolationType.BLACK_SMOKE)
+        return ScannedTrafficViolation(
+            plateNumber = obj.optString("plateNumber", "").trim(),
+            plateProvince = obj.optString("plateProvince", "").trim(),
+            vehicleDesc = obj.optString("vehicleDesc", "").trim(),
+            violationType = vType,
+            violationSummary = obj.optString("violationSummary", "").trim(),
         )
     }
 

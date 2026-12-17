@@ -7,6 +7,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -51,9 +52,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.carhub.app.data.model.TollOtherCategory
 import com.carhub.app.data.model.formatCurrencyComma
 import com.carhub.app.data.model.formatMoney2Dec
+import com.carhub.app.domain.OsmRoadContributorEngine
 import com.carhub.app.domain.ParkingAndGeofenceEngine
 import com.carhub.app.service.AndroidAutoStatus
 import com.carhub.app.ui.adaptive.CarHubWindowSpec
@@ -351,6 +354,13 @@ fun TripsParkingScreen(
                     ) {
                         Text("1-Tap Google Maps Walking Nav to Car")
                     }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    OutlinedButton(
+                        onClick = { OsmRoadContributorEngine.openOsmContributeForParking(context, activeParking) },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = windowSpec.minTouchHeightDp.dp),
+                    ) {
+                        Text("🌍 ปักหมุดที่จอดช่วย OpenStreetMap", fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
         }
@@ -527,6 +537,8 @@ fun TripsParkingScreen(
 
 @Composable
 private fun TripLogItemCard(trip: com.carhub.app.data.local.TripLogEntity) {
+    val context = LocalContext.current
+    val hasGpx = remember(trip.id) { OsmRoadContributorEngine.getTripGpxFile(context, trip.id).exists() }
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(12.dp)) {
             Row(
@@ -555,6 +567,14 @@ private fun TripLogItemCard(trip: com.carhub.app.data.local.TripLogEntity) {
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (hasGpx) {
+                TextButton(
+                    onClick = { OsmRoadContributorEngine.shareTripGpxToOsm(context, trip.id) },
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+                ) {
+                    Text("🌍 แชร์ .GPX ขึ้น OSM (ตัดเขตบ้านแล้ว)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
         }
     }
 }

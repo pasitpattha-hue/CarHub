@@ -3,6 +3,7 @@ package com.carhub.app.ui.viewmodel
 import android.Manifest
 import android.app.Application
 import android.content.pm.PackageManager
+import android.net.Uri
 import androidx.car.app.connection.CarConnection
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
@@ -37,6 +38,7 @@ import com.carhub.app.data.model.roundMoney
 import com.carhub.app.data.remote.CarHubCloudSyncClient
 import com.carhub.app.data.remote.CarHubDriveSyncSerializer
 import com.carhub.app.data.remote.CarHubGoogleAuthManager
+import com.carhub.app.data.remote.CarHubWitnessSyncClient
 import com.carhub.app.data.remote.ScannedInsurancePolicy
 import com.carhub.app.data.remote.ScannedMaintenanceItem
 import com.carhub.app.domain.DtcClearToken
@@ -56,6 +58,11 @@ import com.carhub.app.domain.OdoSanityGuard
 import com.carhub.app.domain.OdoSanityIssue
 import com.carhub.app.domain.ParkingAndGeofenceEngine
 import com.carhub.app.domain.ScheduleForecast
+import com.carhub.app.domain.WitnessAndDvrEngine
+import com.carhub.app.domain.WitnessBlockOp
+import com.carhub.app.domain.WitnessCase
+import com.carhub.app.domain.WitnessCaseStatus
+import com.carhub.app.domain.WitnessViolationType
 import com.carhub.app.domain.YearlyRolloverManager
 import com.carhub.app.service.ActiveDriveSnapshot
 import com.carhub.app.service.AndroidAutoStatus
@@ -70,6 +77,7 @@ import com.carhub.app.service.PendingHomeOdoPrompt
 import com.carhub.app.ui.components.hasLocationPermission
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -143,6 +151,13 @@ data class CarHubUiState(
     val autoTripOnHeadUnitBoot: Boolean = true,
     val autoCaptureTollNotifications: Boolean = false,
     val drivingSummary: DrivingSummaryStats = DrivingSummaryStats(),
+    val witnessCases: List<WitnessCase> = emptyList(),
+    val witnessHeadHash: String = "",
+    val witnessBlockCount: Int = 0,
+    val isWitnessSyncing: Boolean = false,
+    val dvrFolderUri: String = "",
+    val headUnitLanHost: String = "",
+    val localLanIps: List<String> = emptyList(),
 ) {
     val activeVehicle: VehicleEntity?
         get() = vehicles.firstOrNull { it.id == selectedVehicleId } ?: vehicles.firstOrNull()
@@ -181,6 +196,13 @@ private data class TransientState(
     val keepScreenOnInCar: Boolean = true,
     val autoTripOnHeadUnitBoot: Boolean = true,
     val autoCaptureTollNotifications: Boolean = false,
+    val witnessCases: List<WitnessCase> = emptyList(),
+    val witnessHeadHash: String = "",
+    val witnessBlockCount: Int = 0,
+    val isWitnessSyncing: Boolean = false,
+    val dvrFolderUri: String = "",
+    val headUnitLanHost: String = "",
+    val localLanIps: List<String> = emptyList(),
 )
 
 private data class AutomationBundle(
@@ -214,6 +236,8 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
             keepScreenOnInCar = CarHubAutomationPrefs.isKeepScreenOnInCar(application),
             autoTripOnHeadUnitBoot = CarHubAutomationPrefs.isAutoTripOnHeadUnitBoot(application),
             autoCaptureTollNotifications = CarHubAutomationPrefs.isAutoCaptureTollNotificationsEnabled(application),
+            dvrFolderUri = CarHubAutomationPrefs.getDvrFolderTreeUri(application),
+            headUnitLanHost = CarHubAutomationPrefs.getHeadUnitLanHost(application),
         )
     )
     private val mockObdAdapter = MockObdAdapter()
@@ -256,22 +280,31 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
         LiveDriveBus.pendingHomeOdoPrompt.value = CarHubAutomationPrefs.getPendingHomeOdoPrompt(application)
         runCatching { carConnectionLiveData.observeForever(carConnectionObserver) }
         viewModelScope.launch(Dispatchers.IO) {
-            if (!CarHubAutomationPrefs.isDemoSeeded(getApplication())) {
+            val appCtx = getApplication<Application>()
+            CarHubWitnessSyncClient.startLanPeerServerIfNeeded(appCtx)
+            val initLedger = WitnessAndDvrEngine.loadLedger(appCtx)
+            transientFlow.value = transientFlow.value.copy(
+                witnessCases = initLedger.cases,
+                witnessHeadHash = initLedger.headBlockHash,
+                witnessBlockCount = initLedger.blocks.size,
+                localLanIps = CarHubWitnessSyncClient.getLocalLanIpAddresses(),
+            )
+            if (!CarHubAutomationPrefs.isDemoSeeded(appCtx)) {
                 SeedFixtures.seedIfEmpty(dao)
-                CarHubAutomationPrefs.markDemoSeeded(getApplication())
+                CarHubAutomationPrefs.markDemoSeeded(appCtx)
             }
             val years = dao.getAvailableYears()
             if (years.isNotEmpty() && activeYearFlow.value !in years) {
                 activeYearFlow.value = years.first()
             }
-            val appCtx = getApplication<Application>()
             if (CarHubAutomationPrefs.isAutoCloudSyncEnabled(appCtx) &&
                 (CarHubAutomationPrefs.isGoogleSignedIn(appCtx) ||
                     CarHubAutomationPrefs.getGasUrl(appCtx).isNotBlank() ||
                     CarHubAutomationPrefs.getSpreadsheetId(appCtx).isNotBlank())
             ) {
                 val res = CarHubCloudSyncClient.syncBidirectional(appCtx, dao, activeYearFlow.value)
-                if (res.ok) {
+                val syncedWitness = runCatching { CarHubWitnessSyncClient.syncViaGoogleDrive(appCtx) }.getOrNull()
+                if (res.ok || syncedWitness != null) {
                     val vehicles = dao.getVehiclesByYear(activeYearFlow.value)
                     val preferredId = vehicles.firstOrNull { it.isPrimary }?.id ?: vehicles.firstOrNull()?.id.orEmpty()
                     transientFlow.value = transientFlow.value.copy(
@@ -284,6 +317,9 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
                         cloudGasUrl = CarHubAutomationPrefs.getGasUrl(appCtx),
                         lastCloudSyncTime = CarHubAutomationPrefs.getLastCloudSyncTime(appCtx),
                         googleSignedIn = CarHubAutomationPrefs.isGoogleSignedIn(appCtx),
+                        witnessCases = syncedWitness?.cases ?: transientFlow.value.witnessCases,
+                        witnessHeadHash = syncedWitness?.headBlockHash ?: transientFlow.value.witnessHeadHash,
+                        witnessBlockCount = syncedWitness?.blocks?.size ?: transientFlow.value.witnessBlockCount,
                     )
                 }
             }
@@ -466,6 +502,13 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
             autoTripOnHeadUnitBoot = tr.autoTripOnHeadUnitBoot,
             autoCaptureTollNotifications = tr.autoCaptureTollNotifications,
             drivingSummary = drivingSummary,
+            witnessCases = tr.witnessCases,
+            witnessHeadHash = tr.witnessHeadHash,
+            witnessBlockCount = tr.witnessBlockCount,
+            isWitnessSyncing = tr.isWitnessSyncing,
+            dvrFolderUri = tr.dvrFolderUri,
+            headUnitLanHost = tr.headUnitLanHost,
+            localLanIps = tr.localLanIps,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -1559,6 +1602,7 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
                 dao = dao,
                 year = activeYearFlow.value,
             )
+            val witnessBundle = runCatching { CarHubWitnessSyncClient.syncViaGoogleDrive(appCtx) }.getOrNull()
             val vehicles = dao.getVehiclesByYear(activeYearFlow.value)
             val preferredId = vehicles.firstOrNull { it.isPrimary }?.id ?: vehicles.firstOrNull()?.id.orEmpty()
             transientFlow.value = transientFlow.value.copy(
@@ -1574,6 +1618,9 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
                 googleSignedIn = CarHubAutomationPrefs.isGoogleSignedIn(appCtx),
                 googleAccountEmail = CarHubAutomationPrefs.getGoogleAccountEmail(appCtx),
                 googleAccountName = CarHubAutomationPrefs.getGoogleAccountName(appCtx),
+                witnessCases = witnessBundle?.cases ?: transientFlow.value.witnessCases,
+                witnessHeadHash = witnessBundle?.headBlockHash ?: transientFlow.value.witnessHeadHash,
+                witnessBlockCount = witnessBundle?.blocks?.size ?: transientFlow.value.witnessBlockCount,
                 statusBanner = outcome.message,
             )
         }
@@ -1615,6 +1662,9 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
                 year = activeYearFlow.value,
                 accessToken = cleanToken,
             )
+            val witnessBundle = runCatching {
+                CarHubWitnessSyncClient.syncViaGoogleDrive(appCtx, explicitToken = cleanToken)
+            }.getOrNull()
             val vehicles = dao.getVehiclesByYear(activeYearFlow.value)
             val preferredId = vehicles.firstOrNull { it.isPrimary }?.id ?: vehicles.firstOrNull()?.id.orEmpty()
             transientFlow.value = transientFlow.value.copy(
@@ -1634,6 +1684,9 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
                 cloudGasUrl = CarHubAutomationPrefs.getGasUrl(appCtx),
                 autoCloudSyncEnabled = CarHubAutomationPrefs.isAutoCloudSyncEnabled(appCtx),
                 lastCloudSyncTime = CarHubAutomationPrefs.getLastCloudSyncTime(appCtx),
+                witnessCases = witnessBundle?.cases ?: transientFlow.value.witnessCases,
+                witnessHeadHash = witnessBundle?.headBlockHash ?: transientFlow.value.witnessHeadHash,
+                witnessBlockCount = witnessBundle?.blocks?.size ?: transientFlow.value.witnessBlockCount,
                 statusBanner = outcome.message,
             )
         }
@@ -1993,6 +2046,254 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
                 lastDriveExportJson = json,
                 statusBanner = "Built 12-tab ${workbook.sheetName} workbook (${json.length} chars)",
             )
+        }
+    }
+
+    fun setDvrFolderTreeUri(uriString: String) {
+        val appCtx = getApplication<Application>()
+        CarHubAutomationPrefs.setDvrFolderTreeUri(appCtx, uriString)
+        transientFlow.value = transientFlow.value.copy(
+            dvrFolderUri = uriString,
+            statusBanner = "ผูกโฟลเดอร์กล้อง 360° DVR แล้ว — กดล็อก 1584 บนจอรถได้ทันที",
+        )
+    }
+
+    private fun publishWitnessLedger(bundle: com.carhub.app.domain.WitnessLedgerBundle, banner: String? = null) {
+        transientFlow.value = transientFlow.value.copy(
+            witnessCases = bundle.cases,
+            witnessHeadHash = bundle.headBlockHash,
+            witnessBlockCount = bundle.blocks.size,
+            localLanIps = CarHubWitnessSyncClient.getLocalLanIpAddresses(),
+            statusBanner = banner ?: transientFlow.value.statusBanner,
+        )
+    }
+
+    fun captureTrafficWitnessNow(
+        lat: Double?,
+        lng: Double?,
+        speedKmh: Double,
+        headingDeg: Float?,
+        violationType: WitnessViolationType = WitnessViolationType.BLACK_SMOKE,
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val appCtx = getApplication<Application>()
+            val nowMs = System.currentTimeMillis()
+            val caseId = "wit_${UUID.randomUUID().toString().take(8)}"
+            val safeLat = lat ?: 0.0
+            val safeLng = lng ?: 0.0
+            val initial = WitnessCase(
+                id = caseId,
+                capturedAtEpochMs = nowMs,
+                capturedAtIso = Instant.ofEpochMilli(nowMs).toString(),
+                lat = safeLat,
+                lng = safeLng,
+                speedKmh = speedKmh,
+                headingDeg = headingDeg,
+                violationType = violationType,
+                status = WitnessCaseStatus.CAPTURED_ON_CAR,
+                updatedAtEpochMs = nowMs,
+            )
+            var bundle = WitnessAndDvrEngine.appendBlockAndSave(appCtx, initial, WitnessBlockOp.GENESIS_CAPTURE)
+            publishWitnessLedger(bundle, "⛓️🚨 ล็อกเวลา & พิกัดเข้า Hash-Chain แล้ว กำลังดึงคลิป 360° DVR...")
+
+            val resolvedAddr = if (safeLat != 0.0 || safeLng != 0.0) {
+                CarHubWitnessSyncClient.reverseGeocodeRoadAddress(safeLat, safeLng)
+            } else {
+                ""
+            }
+
+            var currentCase = bundle.cases.firstOrNull { it.id == caseId } ?: initial
+            if (resolvedAddr.isNotBlank() && resolvedAddr != currentCase.roadAddress) {
+                currentCase = currentCase.copy(roadAddress = resolvedAddr, updatedAtEpochMs = System.currentTimeMillis())
+                bundle = WitnessAndDvrEngine.appendBlockAndSave(appCtx, currentCase, WitnessBlockOp.UPDATE_DETAILS)
+                publishWitnessLedger(bundle)
+            }
+
+            val dvrUriStr = CarHubAutomationPrefs.getDvrFolderTreeUri(appCtx)
+            if (dvrUriStr.isNotBlank()) {
+                val treeUri = Uri.parse(dvrUriStr)
+                var match = WitnessAndDvrEngine.findBestMatchingDvrSegment(
+                    WitnessAndDvrEngine.scanDvrTreeCandidates(appCtx, treeUri),
+                    nowMs,
+                )
+                if (match == null) {
+                    // Wait once for active 1-min DVR loop segment to finalize on storage
+                    delay(20_000L)
+                    match = WitnessAndDvrEngine.findBestMatchingDvrSegment(
+                        WitnessAndDvrEngine.scanDvrTreeCandidates(appCtx, treeUri),
+                        nowMs,
+                    )
+                }
+                if (match != null) {
+                    val media = WitnessAndDvrEngine.extractContentAddressedEvidence(
+                        context = appCtx,
+                        mediaUri = Uri.parse(match.first.uriString),
+                        seekOffsetMs = match.second,
+                    )
+                    if (media.imageSha256.isNotBlank() || media.videoSha256.isNotBlank()) {
+                        currentCase = (bundle.cases.firstOrNull { it.id == caseId } ?: currentCase).copy(
+                            imageSha256 = media.imageSha256,
+                            videoSha256 = media.videoSha256,
+                            localImagePath = media.imagePath,
+                            localVideoPath = media.videoPath,
+                            status = WitnessCaseStatus.SYNCED_READY,
+                            updatedAtEpochMs = System.currentTimeMillis(),
+                        )
+                        bundle = WitnessAndDvrEngine.appendBlockAndSave(appCtx, currentCase, WitnessBlockOp.ATTACH_MEDIA)
+                        publishWitnessLedger(bundle, "⛓️ ตัดคลิป 20 วิ + คำนวณ SHA-256 สำเร็จ! กำลังซิงค์เข้ามือถือ...")
+                    }
+                }
+            }
+
+            val synced = runCatching { CarHubWitnessSyncClient.syncViaGoogleDrive(appCtx) }.getOrDefault(bundle)
+            publishWitnessLedger(synced)
+        }
+    }
+
+    fun importManualWitnessMedia(uri: Uri, lat: Double?, lng: Double?) {
+        transientFlow.value = transientFlow.value.copy(isWitnessSyncing = true)
+        viewModelScope.launch(Dispatchers.IO) {
+            val appCtx = getApplication<Application>()
+            val nowMs = System.currentTimeMillis()
+            val caseId = "wit_${UUID.randomUUID().toString().take(8)}"
+            val safeLat = lat ?: 0.0
+            val safeLng = lng ?: 0.0
+            val addr = if (safeLat != 0.0 || safeLng != 0.0) {
+                CarHubWitnessSyncClient.reverseGeocodeRoadAddress(safeLat, safeLng)
+            } else {
+                ""
+            }
+            val media = WitnessAndDvrEngine.extractContentAddressedEvidence(appCtx, uri, 0L)
+            val newCase = WitnessCase(
+                id = caseId,
+                capturedAtEpochMs = nowMs,
+                capturedAtIso = Instant.ofEpochMilli(nowMs).toString(),
+                lat = safeLat,
+                lng = safeLng,
+                speedKmh = 0.0,
+                headingDeg = null,
+                roadAddress = addr,
+                imageSha256 = media.imageSha256,
+                videoSha256 = media.videoSha256,
+                localImagePath = media.imagePath,
+                localVideoPath = media.videoPath,
+                status = WitnessCaseStatus.SYNCED_READY,
+                updatedAtEpochMs = nowMs,
+            )
+            var bundle = WitnessAndDvrEngine.appendBlockAndSave(appCtx, newCase, WitnessBlockOp.GENESIS_CAPTURE)
+            bundle = runCatching { CarHubWitnessSyncClient.syncViaGoogleDrive(appCtx) }.getOrDefault(bundle)
+            transientFlow.value = transientFlow.value.copy(isWitnessSyncing = false)
+            publishWitnessLedger(bundle, "⛓️ บันทึกหลักฐาน & SHA-256 ลง Hash-Chain แล้ว")
+        }
+    }
+
+    fun rematchDvrForWitnessCase(caseId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val appCtx = getApplication<Application>()
+            val dvrUriStr = CarHubAutomationPrefs.getDvrFolderTreeUri(appCtx)
+            if (dvrUriStr.isBlank()) {
+                transientFlow.value = transientFlow.value.copy(statusBanner = "กรุณาเลือกโฟลเดอร์ DVR กล้อง 360° ก่อน")
+                return@launch
+            }
+            val ledger = WitnessAndDvrEngine.loadLedger(appCtx)
+            val target = ledger.cases.firstOrNull { it.id == caseId } ?: return@launch
+            val match = WitnessAndDvrEngine.findBestMatchingDvrSegment(
+                WitnessAndDvrEngine.scanDvrTreeCandidates(appCtx, Uri.parse(dvrUriStr)),
+                target.capturedAtEpochMs,
+            )
+            if (match == null) {
+                transientFlow.value = transientFlow.value.copy(statusBanner = "ยังไม่พบไฟล์ DVR ที่เวลาตรงกับเหตุการณ์นี้")
+                return@launch
+            }
+            val media = WitnessAndDvrEngine.extractContentAddressedEvidence(appCtx, Uri.parse(match.first.uriString), match.second)
+            val updated = target.copy(
+                imageSha256 = media.imageSha256,
+                videoSha256 = media.videoSha256,
+                localImagePath = media.imagePath,
+                localVideoPath = media.videoPath,
+                status = WitnessCaseStatus.SYNCED_READY,
+                updatedAtEpochMs = System.currentTimeMillis(),
+            )
+            var next = WitnessAndDvrEngine.appendBlockAndSave(appCtx, updated, WitnessBlockOp.ATTACH_MEDIA)
+            next = runCatching { CarHubWitnessSyncClient.syncViaGoogleDrive(appCtx) }.getOrDefault(next)
+            publishWitnessLedger(next, "⛓️ ดึงคลิป DVR 360° และผูก SHA-256 เข้ากับเหตุการณ์แล้ว")
+        }
+    }
+
+    fun updateWitnessCase(updated: WitnessCase, op: WitnessBlockOp = WitnessBlockOp.UPDATE_DETAILS) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val appCtx = getApplication<Application>()
+            var next = WitnessAndDvrEngine.appendBlockAndSave(
+                appCtx,
+                updated.copy(updatedAtEpochMs = System.currentTimeMillis()),
+                op,
+            )
+            next = runCatching { CarHubWitnessSyncClient.syncViaGoogleDrive(appCtx) }.getOrDefault(next)
+            publishWitnessLedger(next)
+        }
+    }
+
+    fun deleteWitnessCase(caseId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val appCtx = getApplication<Application>()
+            val existing = WitnessAndDvrEngine.loadLedger(appCtx).cases.firstOrNull { it.id == caseId } ?: return@launch
+            var next = WitnessAndDvrEngine.appendBlockAndSave(appCtx, existing, WitnessBlockOp.DELETE_CASE)
+            next = runCatching { CarHubWitnessSyncClient.syncViaGoogleDrive(appCtx) }.getOrDefault(next)
+            publishWitnessLedger(next, "ลบรายการหลักฐานแล้ว")
+        }
+    }
+
+    fun syncWitnessViaDriveNow() {
+        if (transientFlow.value.isWitnessSyncing) return
+        transientFlow.value = transientFlow.value.copy(isWitnessSyncing = true)
+        viewModelScope.launch(Dispatchers.IO) {
+            val appCtx = getApplication<Application>()
+            val next = CarHubWitnessSyncClient.syncViaGoogleDrive(appCtx)
+            transientFlow.value = transientFlow.value.copy(isWitnessSyncing = false)
+            publishWitnessLedger(next, "☁️⛓️ ซิงค์ Hash-Chain หลักฐานผ่าน Drive สำเร็จ (${next.cases.size} เคส)")
+        }
+    }
+
+    fun syncWitnessViaLan(peerHost: String) {
+        if (transientFlow.value.isWitnessSyncing) return
+        transientFlow.value = transientFlow.value.copy(isWitnessSyncing = true)
+        viewModelScope.launch(Dispatchers.IO) {
+            val appCtx = getApplication<Application>()
+            val res = CarHubWitnessSyncClient.syncFromLanPeer(appCtx, peerHost)
+            transientFlow.value = transientFlow.value.copy(
+                isWitnessSyncing = false,
+                headUnitLanHost = CarHubAutomationPrefs.getHeadUnitLanHost(appCtx),
+            )
+            res.onSuccess { bundle ->
+                publishWitnessLedger(bundle, "⚡⛓️ ซิงค์ Hash-Chain ผ่าน Wi-Fi รถสำเร็จ (${bundle.cases.size} เคส • SHA-256 ✓)")
+            }.onFailure { err ->
+                transientFlow.value = transientFlow.value.copy(statusBanner = err.message ?: "เชื่อมต่อ Wi-Fi จอรถไม่สำเร็จ")
+            }
+        }
+    }
+
+    fun downloadWitnessVideo(caseId: String) {
+        if (transientFlow.value.isWitnessSyncing) return
+        transientFlow.value = transientFlow.value.copy(isWitnessSyncing = true)
+        viewModelScope.launch(Dispatchers.IO) {
+            val appCtx = getApplication<Application>()
+            val target = WitnessAndDvrEngine.loadLedger(appCtx).cases.firstOrNull { it.id == caseId }
+            if (target == null) {
+                transientFlow.value = transientFlow.value.copy(isWitnessSyncing = false)
+                return@launch
+            }
+            val res = CarHubWitnessSyncClient.downloadVideoBlobVerified(
+                context = appCtx,
+                case = target,
+                lanHostHint = CarHubAutomationPrefs.getHeadUnitLanHost(appCtx),
+            )
+            val refreshed = WitnessAndDvrEngine.loadLedger(appCtx)
+            transientFlow.value = transientFlow.value.copy(isWitnessSyncing = false)
+            res.onSuccess {
+                publishWitnessLedger(refreshed, "ดาวน์โหลดคลิป MP4 และตรวจ SHA-256 ผ่าน ✓")
+            }.onFailure { err ->
+                transientFlow.value = transientFlow.value.copy(statusBanner = err.message ?: "ดึงคลิป MP4 ไม่สำเร็จ")
+            }
         }
     }
 }

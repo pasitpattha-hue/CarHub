@@ -281,6 +281,32 @@ fun CarHubMainScreen(
     val isCloudConfigured = state.googleSignedIn || state.cloudGasUrl.isNotBlank() || state.cloudSpreadsheetId.isNotBlank()
     val urgentMaintCount = state.forecasts.count { it.isOverdue || it.isDueSoon }
     val activeDtcCount = state.dtcLogs.count { !it.isCleared } + (state.liveObdSnapshot?.alerts?.size ?: 0)
+    val pendingWitnessCount = state.witnessCases.count {
+        it.status != com.carhub.app.domain.WitnessCaseStatus.SUBMITTED_1584
+    }
+
+    val captureWitnessAction: () -> Unit = {
+        scope.launch {
+            val lat = state.activeDrive.lastLat
+            val lng = state.activeDrive.lastLng
+            if (lat != null && lng != null) {
+                viewModel.captureTrafficWitnessNow(
+                    lat = lat,
+                    lng = lng,
+                    speedKmh = state.activeDrive.liveSpeedKmh,
+                    headingDeg = state.activeDrive.liveHeadingDeg,
+                )
+            } else {
+                val loc = resolveCurrentGpsLocation(context)
+                viewModel.captureTrafficWitnessNow(
+                    lat = loc?.latitude,
+                    lng = loc?.longitude,
+                    speedKmh = loc?.speed?.times(3.6) ?: 0.0,
+                    headingDeg = loc?.bearing,
+                )
+            }
+        }
+    }
 
     val saveRealGpsParking: () -> Unit = {
         requestLocationOrRun(PendingGpsAction.SAVE_PARKING, performSaveRealGpsParking)
@@ -332,6 +358,7 @@ fun CarHubMainScreen(
                             currentTab = CarHubTab.SETTINGS
                         }
                     },
+                    onCaptureWitness1584 = captureWitnessAction,
                 )
 
                 CarHubTab.FUEL -> FuelLogScreen(
@@ -384,6 +411,21 @@ fun CarHubMainScreen(
                     onAddDoc = viewModel::addEmergencyDoc,
                     onSaveScannedPolicy = viewModel::saveScannedInsurancePolicy,
                     onDeleteDoc = viewModel::deleteEmergencyDoc,
+                    onCaptureWitnessNow = captureWitnessAction,
+                    onImportWitnessMedia = { uri ->
+                        viewModel.importManualWitnessMedia(
+                            uri = uri,
+                            lat = state.activeDrive.lastLat,
+                            lng = state.activeDrive.lastLng,
+                        )
+                    },
+                    onSetDvrFolderUri = viewModel::setDvrFolderTreeUri,
+                    onSyncWitnessDrive = viewModel::syncWitnessViaDriveNow,
+                    onSyncWitnessLan = viewModel::syncWitnessViaLan,
+                    onDownloadWitnessVideo = viewModel::downloadWitnessVideo,
+                    onRematchWitnessDvr = viewModel::rematchDvrForWitnessCase,
+                    onUpdateWitnessCase = viewModel::updateWitnessCase,
+                    onDeleteWitnessCase = viewModel::deleteWitnessCase,
                 )
 
                 CarHubTab.SETTINGS -> SettingsScreen(
@@ -445,7 +487,13 @@ fun CarHubMainScreen(
                 badgeCount = urgentMaintCount,
                 isAlertBadge = urgentMaintCount > 0,
             ),
-            RailDestination(CarHubTab.EMERGENCY, Icons.Default.Emergency, "ฉุกเฉิน"),
+            RailDestination(
+                tab = CarHubTab.EMERGENCY,
+                icon = Icons.Default.Emergency,
+                label = "ฉุกเฉิน",
+                badgeCount = pendingWitnessCount,
+                isAlertBadge = pendingWitnessCount > 0,
+            ),
             RailDestination(CarHubTab.SETTINGS, Icons.Default.Settings, "ตั้งค่า"),
         )
 
@@ -598,11 +646,25 @@ fun CarHubMainScreen(
                             onClick = { currentTab = CarHubTab.EMERGENCY },
                             modifier = Modifier.size(36.dp),
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Emergency,
-                                contentDescription = "บัตรฉุกเฉิน 2 วินาที",
-                                tint = if (currentTab == CarHubTab.EMERGENCY) Color(0xFFEF4444) else Color(0xFFF87171),
-                            )
+                            if (pendingWitnessCount > 0) {
+                                BadgedBox(
+                                    badge = {
+                                        Badge { Text("$pendingWitnessCount", fontSize = 9.sp) }
+                                    },
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Emergency,
+                                        contentDescription = "บัตรฉุกเฉิน & ส่งหลักฐาน 1584",
+                                        tint = if (currentTab == CarHubTab.EMERGENCY) Color(0xFFEF4444) else Color(0xFFF87171),
+                                    )
+                                }
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.Emergency,
+                                    contentDescription = "บัตรฉุกเฉิน & ส่งหลักฐาน 1584",
+                                    tint = if (currentTab == CarHubTab.EMERGENCY) Color(0xFFEF4444) else Color(0xFFF87171),
+                                )
+                            }
                         }
                         Box {
                             TextButton(

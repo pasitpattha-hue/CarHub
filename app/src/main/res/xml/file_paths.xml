@@ -4,5 +4,7 @@
     <cache-path name="ota_cache" path="ota/" />
     <external-cache-path name="ota_external_cache" path="ota/" />
     <files-path name="parking_photos" path="parking_photos/" />
+    <files-path name="witness_1584" path="witness_1584/" />
+    <files-path name="osm_gpx" path="osm_gpx/" />
     <external-files-path name="external_files" path="." />
 </paths>
