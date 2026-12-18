@@ -31,6 +31,7 @@ import com.carhub.app.domain.MaintenanceForecastEngine
 import com.carhub.app.domain.MaintenancePresetCatalog
 import com.carhub.app.domain.ParkingAndGeofenceEngine
 import com.carhub.app.service.CarHubAutomationPrefs
+import com.carhub.app.service.CarHubCloudSyncWorker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -610,6 +611,10 @@ object CarHubCloudSyncClient {
                 if (pushRes.spreadsheetId.isNotBlank()) {
                     resolvedId = pushRes.spreadsheetId
                 }
+                CarHubAutomationPrefs.clearPendingManualOdos(
+                    context,
+                    dao.getVehiclesByYear(year).map { it.id },
+                )
             }
 
             val currentSyncedIds = buildSet {
@@ -695,6 +700,10 @@ object CarHubCloudSyncClient {
             existingSheetTitles = existingSheetTitles,
             tabs = mergedTabs,
         )
+        CarHubAutomationPrefs.clearPendingManualOdos(
+            context,
+            dao.getVehiclesByYear(year).map { it.id },
+        )
 
         val currentSyncedIds = buildSet {
             addAll(dao.getSchedulesByYear(year).map { it.id })
@@ -767,8 +776,11 @@ object CarHubCloudSyncClient {
         withContext(Dispatchers.IO) {
             // Always pull & merge before pushing so background auto-sync never clobbers newer
             // remote data with a push-only overwrite.
-            runCatching {
+            val outcome = runCatching {
                 syncBidirectional(context = context, dao = dao, year = year)
+            }.getOrNull()
+            if (outcome?.ok != true) {
+                CarHubCloudSyncWorker.enqueueOnNetwork(context, year)
             }
         }
     }
@@ -968,7 +980,7 @@ object CarHubCloudSyncClient {
         return rows
     }
 
-    private suspend fun mergeRemoteTabsIntoRoom(
+    internal suspend fun mergeRemoteTabsIntoRoom(
         context: Context,
         dao: CarHubDao,
         year: Int,
@@ -980,6 +992,9 @@ object CarHubCloudSyncClient {
 
         // 1. VEHICLES
         val localVehiclesById = dao.getVehiclesByYear(year).associateBy { it.id }
+        val pendingManualOdos = CarHubAutomationPrefs.getPendingManualOdos(context)
+        val refreshedLocalPendingVehicles = mutableListOf<VehicleEntity>()
+        val clearedPendingIds = mutableListOf<String>()
         val remoteVehicles = parseTableMaps(tabs["VEHICLES"]).mapNotNull { m ->
             val id = m["vehicleid"]?.ifBlank { null } ?: m["id"]?.ifBlank { null } ?: return@mapNotNull null
             val existing = localVehiclesById[id]
@@ -988,7 +1003,68 @@ object CarHubCloudSyncClient {
             val remoteMs = parseUpdatedAtEpochMs(remoteUpdated)
             val hasTimestampOrder = localMs > 0L && remoteMs > 0L && localMs != remoteMs
             val remoteOdo = m["currentodokm"]?.toDoubleOrNull() ?: 0.0
-            val remoteConfirmedOdo = m["lastconfirmedodokm"]?.toDoubleOrNull() ?: 0.0
+            val remoteConfirmedOdo = m["lastconfirmedodokm"]?.toDoubleOrNull() ?: remoteOdo
+            val pending = pendingManualOdos[id]
+            if (pending != null) {
+                val remoteIsStalePreEdit = kotlin.math.abs(remoteConfirmedOdo - pending.previousConfirmedOdoKm) <= 0.5
+                val remoteIsNewerDistinctManualEdit = !remoteIsStalePreEdit &&
+                    remoteMs > pending.editedAtEpochMs + 5_000L &&
+                    kotlin.math.abs(remoteConfirmedOdo - pending.lastConfirmedOdoKm) > 0.05
+                if (!remoteIsNewerDistinctManualEdit) {
+                    val winningMs = maxOf(System.currentTimeMillis(), remoteMs + 1_000L, localMs)
+                    val winningIso = Instant.ofEpochMilli(winningMs).toString()
+                    val preservedCurrent = roundMoney(maxOf(pending.currentOdoKm, pending.lastConfirmedOdoKm))
+                    val preservedConfirmed = roundMoney(pending.lastConfirmedOdoKm)
+                    val preservedInitial = roundMoney(
+                        pending.initialOdoKm.takeIf { it > 0.0 }
+                            ?: existing?.initialOdoKm?.takeIf { it > 0.0 }
+                            ?: preservedConfirmed
+                    )
+                    if (existing != null) {
+                        refreshedLocalPendingVehicles.add(
+                            existing.copy(
+                                initialOdoKm = preservedInitial,
+                                currentOdoKm = preservedCurrent,
+                                lastConfirmedOdoKm = preservedConfirmed,
+                                updatedAt = winningIso,
+                            )
+                        )
+                    } else {
+                        val modeRaw = (m["powertrain"] ?: m["fuelmode"]).orEmpty().uppercase()
+                        val fuelMode = VehicleFuelMode.entries.firstOrNull { it.name == modeRaw } ?: VehicleFuelMode.GASOLINE
+                        val obdProtoRaw = (m["obdprotocol"] ?: m["obdconnectiontype"]).orEmpty().uppercase()
+                        val obdType = ObdConnectionType.entries.firstOrNull { it.name == obdProtoRaw } ?: ObdConnectionType.MOCK
+                        val ratio = (m["calibrationfactor"] ?: m["odoscaleratio"])?.toDoubleOrNull()?.takeIf { it in 0.5..2.0 } ?: 1.0
+                        refreshedLocalPendingVehicles.add(
+                            VehicleEntity(
+                                id = id,
+                                year = m["year"]?.toIntOrNull()?.takeIf { it >= 2020 } ?: year,
+                                name = m["name"]?.ifBlank { "รถยนต์" } ?: "รถยนต์",
+                                plateNumber = m["platenumber"].orEmpty(),
+                                makeModel = m["makemodel"].orEmpty(),
+                                fuelMode = fuelMode,
+                                initialOdoKm = preservedInitial,
+                                currentOdoKm = preservedCurrent,
+                                lastConfirmedOdoKm = preservedConfirmed,
+                                tankCapacityLiters = roundMoney(m["tankcapacityliters"]?.toDoubleOrNull() ?: 45.0),
+                                gaugeTotalTicks = m["gaugetotalticks"]?.toIntOrNull()?.coerceIn(4, 20) ?: 10,
+                                odoScaleRatio = ratio,
+                                btStereoName = m["btdevicename"].orEmpty(),
+                                btStereoMac = m["btstereomac"].orEmpty(),
+                                obdConnectionType = obdType,
+                                obdAddress = m["obddeviceaddress"].orEmpty(),
+                                isActive = true,
+                                isPrimary = parseBool(m["isprimary"], false),
+                                updatedAt = winningIso,
+                            )
+                        )
+                    }
+                    return@mapNotNull null
+                } else {
+                    clearedPendingIds.add(id)
+                }
+            }
+
             // Monotonic progress fallback only applies when timestamps cannot determine who edited last.
             val hasMonotonicProgress = !hasTimestampOrder && existing != null && (
                 remoteOdo > existing.currentOdoKm + 0.001 ||
@@ -1003,7 +1079,12 @@ object CarHubCloudSyncClient {
             val obdProtoRaw = (m["obdprotocol"] ?: m["obdconnectiontype"]).orEmpty().uppercase()
             val obdType = ObdConnectionType.entries.firstOrNull { it.name == obdProtoRaw } ?: existing?.obdConnectionType ?: ObdConnectionType.MOCK
             val currentOdo = m["currentodokm"]?.toDoubleOrNull() ?: existing?.currentOdoKm ?: 0.0
-            val confirmedOdo = m["lastconfirmedodokm"]?.toDoubleOrNull() ?: existing?.lastConfirmedOdoKm ?: currentOdo
+            val remoteConfirmedRaw = m["lastconfirmedodokm"]?.toDoubleOrNull()
+            val confirmedOdo = remoteConfirmedRaw ?: if (remoteStrictlyNewer || existing == null) {
+                currentOdo
+            } else {
+                existing.lastConfirmedOdoKm
+            }
             val resolvedCurrentOdo = if (remoteStrictlyNewer || existing == null) currentOdo else maxOf(currentOdo, existing.currentOdoKm)
             val resolvedConfirmedOdo = if (remoteStrictlyNewer || existing == null) confirmedOdo else maxOf(confirmedOdo, existing.lastConfirmedOdoKm)
             val remoteInitialOdo = m["initialodokm"]?.toDoubleOrNull()?.takeIf { it > 0.0 }
@@ -1038,6 +1119,8 @@ object CarHubCloudSyncClient {
             )
         }
         if (remoteVehicles.isNotEmpty()) dao.upsertVehicles(remoteVehicles)
+        if (refreshedLocalPendingVehicles.isNotEmpty()) dao.upsertVehicles(refreshedLocalPendingVehicles)
+        if (clearedPendingIds.isNotEmpty()) CarHubAutomationPrefs.clearPendingManualOdos(context, clearedPendingIds)
 
         // 2. FUEL_LOGS
         val localFuelById = dao.getFuelLogsByYear(year).associateBy { it.id }

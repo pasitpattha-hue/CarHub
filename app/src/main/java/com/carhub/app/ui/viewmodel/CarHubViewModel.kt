@@ -68,6 +68,7 @@ import com.carhub.app.domain.YearlyRolloverManager
 import com.carhub.app.service.ActiveDriveSnapshot
 import com.carhub.app.service.AndroidAutoStatus
 import com.carhub.app.service.CarHubAutomationPrefs
+import com.carhub.app.service.CarHubCloudSyncWorker
 import com.carhub.app.service.DriveTriggerLauncher
 import com.carhub.app.service.HeadUnitDisplayMode
 import com.carhub.app.service.HeadUnitRailSide
@@ -75,6 +76,7 @@ import com.carhub.app.service.HomeArrivalOdoPrompter
 import com.carhub.app.service.LiveDriveBus
 import com.carhub.app.service.MaintenanceAlertNotifier
 import com.carhub.app.service.PendingHomeOdoPrompt
+import com.carhub.app.service.PendingManualVehicleOdo
 import com.carhub.app.ui.components.hasLocationPermission
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -215,7 +217,8 @@ private data class AutomationBundle(
 @OptIn(ExperimentalCoroutinesApi::class)
 class CarHubViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val dao = CarHubDatabase.getInstance(application).carHubDao()
+    private val db = CarHubDatabase.getInstance(application)
+    private val dao = db.carHubDao()
     private val activeYearFlow = MutableStateFlow(SeedFixtures.DEMO_YEAR)
     private val transientFlow = MutableStateFlow(
         TransientState(
@@ -298,6 +301,7 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
             if (years.isNotEmpty() && activeYearFlow.value !in years) {
                 activeYearFlow.value = years.first()
             }
+            restorePendingManualOdosIfNeeded(activeYearFlow.value)
             healLegacyInitialOdoSpikes(activeYearFlow.value)
             if (CarHubAutomationPrefs.isAutoCloudSyncEnabled(appCtx) &&
                 (CarHubAutomationPrefs.isGoogleSignedIn(appCtx) ||
@@ -326,6 +330,65 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
                 }
             }
             triggerPmAlertCheckForYear(activeYearFlow.value)
+        }
+    }
+
+    private suspend fun persistManualVehicleOdo(
+        previousConfirmedOdoKm: Double,
+        updatedVehicle: VehicleEntity,
+    ) {
+        val appCtx = getApplication<Application>()
+        dao.upsertVehicle(updatedVehicle)
+        db.flushWalCheckpoint()
+        val nowMs = CarHubCloudSyncClient.parseUpdatedAtEpochMs(updatedVehicle.updatedAt)
+            .takeIf { it > 0L } ?: System.currentTimeMillis()
+        CarHubAutomationPrefs.savePendingManualOdo(
+            appCtx,
+            PendingManualVehicleOdo(
+                vehicleId = updatedVehicle.id,
+                year = updatedVehicle.year,
+                previousConfirmedOdoKm = roundMoney(previousConfirmedOdoKm),
+                initialOdoKm = roundMoney(updatedVehicle.initialOdoKm),
+                currentOdoKm = roundMoney(updatedVehicle.currentOdoKm),
+                lastConfirmedOdoKm = roundMoney(updatedVehicle.lastConfirmedOdoKm),
+                editedAtIso = updatedVehicle.updatedAt,
+                editedAtEpochMs = nowMs,
+            ),
+        )
+        CarHubAutomationPrefs.setActiveTripCheckpoint(appCtx, null)
+        val live = LiveDriveBus.activeDrive.value
+        if (live.isRecording && live.vehicleId == updatedVehicle.id) {
+            LiveDriveBus.resetActiveSessionBaseline(updatedVehicle.lastConfirmedOdoKm, updatedVehicle.updatedAt)
+        }
+        CarHubCloudSyncWorker.enqueueOnNetwork(appCtx, updatedVehicle.year)
+    }
+
+    private suspend fun restorePendingManualOdosIfNeeded(year: Int) {
+        val appCtx = getApplication<Application>()
+        val pendingMap = CarHubAutomationPrefs.getPendingManualOdos(appCtx)
+        if (pendingMap.isEmpty()) return
+        val localVehicles = dao.getVehiclesByYear(year).associateBy { it.id }
+        var restoredAny = false
+        pendingMap.values.filter { it.year == year }.forEach { pending ->
+            val current = localVehicles[pending.vehicleId] ?: return@forEach
+            val curMs = CarHubCloudSyncClient.parseUpdatedAtEpochMs(current.updatedAt)
+            if (curMs < pending.editedAtEpochMs ||
+                kotlin.math.abs(current.lastConfirmedOdoKm - pending.lastConfirmedOdoKm) > 0.01 ||
+                kotlin.math.abs(current.currentOdoKm - pending.currentOdoKm) > 0.01
+            ) {
+                dao.upsertVehicle(
+                    current.copy(
+                        initialOdoKm = roundMoney(pending.initialOdoKm),
+                        currentOdoKm = roundMoney(pending.currentOdoKm),
+                        lastConfirmedOdoKm = roundMoney(pending.lastConfirmedOdoKm),
+                        updatedAt = pending.editedAtIso.ifBlank { current.updatedAt },
+                    )
+                )
+                restoredAny = true
+            }
+        }
+        if (restoredAny) {
+            db.flushWalCheckpoint()
         }
     }
 
@@ -681,14 +744,16 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
                 val resolvedInitialOdo = rec.inferredInitialOdoKm
                     ?: vehicle.initialOdoKm.takeIf { it > 0.0 }
                     ?: roundMoney(odometerKm)
-                dao.upsertVehicle(
-                    vehicle.copy(
-                        initialOdoKm = resolvedInitialOdo,
-                        currentOdoKm = roundMoney(odometerKm),
-                        lastConfirmedOdoKm = roundMoney(odometerKm),
-                        odoScaleRatio = newRatio,
-                        updatedAt = nowIso,
-                    )
+                val updatedVeh = vehicle.copy(
+                    initialOdoKm = resolvedInitialOdo,
+                    currentOdoKm = roundMoney(odometerKm),
+                    lastConfirmedOdoKm = roundMoney(odometerKm),
+                    odoScaleRatio = newRatio,
+                    updatedAt = nowIso,
+                )
+                persistManualVehicleOdo(
+                    previousConfirmedOdoKm = vehicle.lastConfirmedOdoKm,
+                    updatedVehicle = updatedVeh,
                 )
             }
 
@@ -725,13 +790,50 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch(Dispatchers.IO) {
             val state = uiState.value
             val vehicle = state.activeVehicle ?: return@launch
+            val cleanNewOdo = roundMoney(newConfirmedOdoKm.coerceAtLeast(0.0))
             val pending = dao.getPendingTrips(state.activeYear, vehicle.id)
             val nowIso = Instant.now().toString()
+            if (cleanNewOdo < vehicle.lastConfirmedOdoKm) {
+                if (pending.isNotEmpty()) {
+                    dao.upsertTrips(
+                        pending.map { trip ->
+                            trip.copy(
+                                isReconciled = true,
+                                checkpointEnd = cleanNewOdo,
+                                updatedAt = nowIso,
+                            )
+                        }
+                    )
+                }
+                val updatedInitial = if (vehicle.initialOdoKm > 0.0) {
+                    roundMoney(minOf(vehicle.initialOdoKm, cleanNewOdo))
+                } else {
+                    cleanNewOdo
+                }
+                persistManualVehicleOdo(
+                    previousConfirmedOdoKm = vehicle.lastConfirmedOdoKm,
+                    updatedVehicle = vehicle.copy(
+                        initialOdoKm = updatedInitial,
+                        currentOdoKm = cleanNewOdo,
+                        lastConfirmedOdoKm = cleanNewOdo,
+                        updatedAt = nowIso,
+                    ),
+                )
+                CarHubAutomationPrefs.setPendingHomeOdoPrompt(getApplication(), null)
+                transientFlow.value = transientFlow.value.copy(
+                    lastSanityIssues = emptyList(),
+                    statusBanner = "แก้ไขเลขไมล์ ODO เป็น ${formatCurrencyComma(cleanNewOdo)} km แล้ว (บันทึกในเครื่องเรียบร้อย)",
+                )
+                triggerPmAlertCheckForYear(state.activeYear)
+                triggerBackgroundAutoPush(state.activeYear)
+                return@launch
+            }
+
             val rec = OdoReconciliationEngine.reconcile(
                 vehicleId = vehicle.id,
                 year = state.activeYear,
                 lastConfirmedOdoKm = vehicle.lastConfirmedOdoKm,
-                newConfirmedOdoKm = newConfirmedOdoKm,
+                newConfirmedOdoKm = cleanNewOdo,
                 pendingTrips = pending,
                 fuelMode = vehicle.fuelMode,
                 timestampIso = nowIso,
@@ -739,31 +841,29 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
             if (rec.reconciledTrips.isNotEmpty()) {
                 dao.upsertTrips(rec.reconciledTrips)
             }
-            var updatedRatio = vehicle.odoScaleRatio
-            if (newConfirmedOdoKm >= vehicle.lastConfirmedOdoKm) {
-                updatedRatio = OdoReconciliationEngine.computeCalibratedOdoRatio(
-                    previousRatio = vehicle.odoScaleRatio,
-                    segmentScaleFactor = rec.scaleFactor,
-                    sumRawGpsKm = rec.sumRawTripKm,
-                )
-                val resolvedInitialOdo = rec.inferredInitialOdoKm
-                    ?: vehicle.initialOdoKm.takeIf { it > 0.0 }
-                    ?: roundMoney(newConfirmedOdoKm)
-                dao.upsertVehicle(
-                    vehicle.copy(
-                        initialOdoKm = resolvedInitialOdo,
-                        currentOdoKm = roundMoney(newConfirmedOdoKm),
-                        lastConfirmedOdoKm = roundMoney(newConfirmedOdoKm),
-                        odoScaleRatio = updatedRatio,
-                        updatedAt = nowIso,
-                    )
-                )
-            }
+            val updatedRatio = OdoReconciliationEngine.computeCalibratedOdoRatio(
+                previousRatio = vehicle.odoScaleRatio,
+                segmentScaleFactor = rec.scaleFactor,
+                sumRawGpsKm = rec.sumRawTripKm,
+            )
+            val resolvedInitialOdo = rec.inferredInitialOdoKm
+                ?: vehicle.initialOdoKm.takeIf { it > 0.0 }
+                ?: cleanNewOdo
+            persistManualVehicleOdo(
+                previousConfirmedOdoKm = vehicle.lastConfirmedOdoKm,
+                updatedVehicle = vehicle.copy(
+                    initialOdoKm = resolvedInitialOdo,
+                    currentOdoKm = cleanNewOdo,
+                    lastConfirmedOdoKm = cleanNewOdo,
+                    odoScaleRatio = updatedRatio,
+                    updatedAt = nowIso,
+                ),
+            )
             CarHubAutomationPrefs.setPendingHomeOdoPrompt(getApplication(), null)
             transientFlow.value = transientFlow.value.copy(
                 lastSanityIssues = rec.sanityIssues,
                 statusBanner = if (rec.inferredInitialOdoKm != null && rec.reconciledTrips.isEmpty()) {
-                    "ตั้งเลขไมล์เริ่มต้นรถเป็น ${formatCurrencyComma(newConfirmedOdoKm)} km แล้ว (ไม่นับเป็นระยะทางวิ่งในกราฟ)"
+                    "ตั้งเลขไมล์เริ่มต้นรถเป็น ${formatCurrencyComma(cleanNewOdo)} km แล้ว (ไม่นับเป็นระยะทางวิ่งในกราฟ)"
                 } else {
                     "เทียบเลขไมล์ ${rec.reconciledTrips.size} ทริป • ปรับ GPS Ratio เป็น ×${"%.4f".format(updatedRatio)}"
                 },
@@ -1546,7 +1646,10 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
                 obdAddress = obdAddress,
                 updatedAt = Instant.now().toString(),
             )
-            dao.upsertVehicle(updated)
+            persistManualVehicleOdo(
+                previousConfirmedOdoKm = existing.lastConfirmedOdoKm,
+                updatedVehicle = updated,
+            )
             healLegacyInitialOdoSpikes(year)
             transientFlow.value = transientFlow.value.copy(
                 selectedVehicleId = updated.id,

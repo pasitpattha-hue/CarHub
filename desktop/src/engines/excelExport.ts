@@ -79,6 +79,7 @@ export function buildCarHubExportTabs(
         'suggestedWalletId',
         'updatedAt',
         'initialOdoKm',
+        'lastConfirmedOdoKm',
       ],
       rows: yearData.vehicles.map((v) => [
         v.vehicleId,
@@ -100,6 +101,7 @@ export function buildCarHubExportTabs(
         v.suggestedWalletId ?? '',
         v.updatedAt ?? '',
         round2(v.initialOdoKm && v.initialOdoKm > 0 ? v.initialOdoKm : v.currentOdoKm),
+        round2(v.currentOdoKm),
       ]),
     },
     {

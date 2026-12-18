@@ -322,6 +322,9 @@ describe('carhubCloudSync 12-tab bidirectional engine', () => {
     const baseVeh = { ...baseYear.vehicles[0], initialOdoKm: 240000, currentOdoKm: 240120 };
     const sheets = buildTwelveTabPayload({ ...baseYear, vehicles: [baseVeh] });
     expect(sheets.VEHICLES[0]).toContain('initialOdoKm');
+    expect(sheets.VEHICLES[0]).toContain('lastConfirmedOdoKm');
+    const lastConfIdx = sheets.VEHICLES[0].indexOf('lastConfirmedOdoKm');
+    expect(sheets.VEHICLES[1][lastConfIdx]).toBe('240120');
 
     const merged = mergeRemoteSheetsIntoYearData(baseYear, {
       ...sheets,

@@ -77,6 +77,12 @@ class CarHubConverters {
 abstract class CarHubDatabase : RoomDatabase() {
     abstract fun carHubDao(): CarHubDao
 
+    fun flushWalCheckpoint() {
+        runCatching {
+            openHelper.writableDatabase.query("PRAGMA wal_checkpoint(FULL)").use { it.moveToFirst() }
+        }
+    }
+
     companion object {
         @Volatile
         private var INSTANCE: CarHubDatabase? = null

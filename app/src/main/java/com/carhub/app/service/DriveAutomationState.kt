@@ -148,6 +148,46 @@ data class PendingHomeOdoPrompt(
     }
 }
 
+data class PendingManualVehicleOdo(
+    val vehicleId: String,
+    val year: Int,
+    val previousConfirmedOdoKm: Double,
+    val initialOdoKm: Double,
+    val currentOdoKm: Double,
+    val lastConfirmedOdoKm: Double,
+    val editedAtIso: String,
+    val editedAtEpochMs: Long,
+) {
+    fun toJsonObject(): JSONObject = JSONObject().apply {
+        put("vehicleId", vehicleId)
+        put("year", year)
+        put("previousConfirmedOdoKm", previousConfirmedOdoKm)
+        put("initialOdoKm", initialOdoKm)
+        put("currentOdoKm", currentOdoKm)
+        put("lastConfirmedOdoKm", lastConfirmedOdoKm)
+        put("editedAtIso", editedAtIso)
+        put("editedAtEpochMs", editedAtEpochMs)
+    }
+
+    companion object {
+        fun fromJsonObject(obj: JSONObject?): PendingManualVehicleOdo? {
+            if (obj == null) return null
+            val vid = obj.optString("vehicleId", "").trim()
+            if (vid.isBlank()) return null
+            return PendingManualVehicleOdo(
+                vehicleId = vid,
+                year = obj.optInt("year", 2026),
+                previousConfirmedOdoKm = obj.optDouble("previousConfirmedOdoKm", 0.0),
+                initialOdoKm = obj.optDouble("initialOdoKm", 0.0),
+                currentOdoKm = obj.optDouble("currentOdoKm", 0.0),
+                lastConfirmedOdoKm = obj.optDouble("lastConfirmedOdoKm", 0.0),
+                editedAtIso = obj.optString("editedAtIso", ""),
+                editedAtEpochMs = obj.optLong("editedAtEpochMs", 0L),
+            )
+        }
+    }
+}
+
 sealed interface TriggerEvent {
     data class Start(val trigger: TriggerSource) : TriggerEvent
     data class End(val trigger: TriggerSource, val forceEnd: Boolean = false) : TriggerEvent
@@ -174,6 +214,7 @@ object CarHubAutomationPrefs {
     const val KEY_KEEP_SCREEN_ON_IN_CAR = "head_unit_keep_screen_on"
     const val KEY_AUTO_TRIP_ON_HEAD_UNIT_BOOT = "head_unit_auto_trip_boot"
     const val KEY_ACTIVE_TRIP_CHECKPOINT_JSON = "active_trip_checkpoint_json"
+    const val KEY_PENDING_MANUAL_ODOS_JSON = "pending_manual_vehicle_odos_json"
     const val KEY_AUTO_CAPTURE_TOLL_NOTIFICATIONS = "auto_capture_toll_notifications"
     const val KEY_DELETED_ENTITY_IDS = "deleted_entity_ids"
     const val KEY_LAST_SYNCED_ENTITY_IDS = "last_synced_entity_ids"
@@ -366,9 +407,59 @@ object CarHubAutomationPrefs {
 
     fun setActiveTripCheckpoint(context: Context, checkpoint: ActiveTripCheckpoint?) {
         if (checkpoint == null) {
-            prefs(context).edit().remove(KEY_ACTIVE_TRIP_CHECKPOINT_JSON).apply()
+            prefs(context).edit().remove(KEY_ACTIVE_TRIP_CHECKPOINT_JSON).commit()
         } else {
             prefs(context).edit().putString(KEY_ACTIVE_TRIP_CHECKPOINT_JSON, checkpoint.toJsonString()).apply()
+        }
+    }
+
+    fun getPendingManualOdos(context: Context): Map<String, PendingManualVehicleOdo> {
+        val raw = prefs(context).getString(KEY_PENDING_MANUAL_ODOS_JSON, null) ?: return emptyMap()
+        return runCatching {
+            val root = JSONObject(raw)
+            val result = LinkedHashMap<String, PendingManualVehicleOdo>()
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                val parsed = PendingManualVehicleOdo.fromJsonObject(root.optJSONObject(key))
+                if (parsed != null) {
+                    result[key] = parsed
+                }
+            }
+            result
+        }.getOrDefault(emptyMap())
+    }
+
+    fun savePendingManualOdo(context: Context, entry: PendingManualVehicleOdo) {
+        val current = getPendingManualOdos(context).toMutableMap()
+        current[entry.vehicleId] = entry
+        val root = JSONObject().apply {
+            current.forEach { (k, v) -> put(k, v.toJsonObject()) }
+        }
+        prefs(context).edit().putString(KEY_PENDING_MANUAL_ODOS_JSON, root.toString()).commit()
+    }
+
+    fun clearPendingManualOdo(context: Context, vehicleId: String) {
+        if (vehicleId.isBlank()) return
+        clearPendingManualOdos(context, listOf(vehicleId))
+    }
+
+    fun clearPendingManualOdos(context: Context, vehicleIds: Collection<String>) {
+        if (vehicleIds.isEmpty()) return
+        val current = getPendingManualOdos(context).toMutableMap()
+        var changed = false
+        vehicleIds.forEach { vid ->
+            if (current.remove(vid) != null) changed = true
+        }
+        if (!changed) return
+        val editor = prefs(context).edit()
+        if (current.isEmpty()) {
+            editor.remove(KEY_PENDING_MANUAL_ODOS_JSON).commit()
+        } else {
+            val root = JSONObject().apply {
+                current.forEach { (k, v) -> put(k, v.toJsonObject()) }
+            }
+            editor.putString(KEY_PENDING_MANUAL_ODOS_JSON, root.toString()).commit()
         }
     }
 

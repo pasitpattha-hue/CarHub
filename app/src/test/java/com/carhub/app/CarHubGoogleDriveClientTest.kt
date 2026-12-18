@@ -1,13 +1,20 @@
 package com.carhub.app
 
 import android.content.Context
+import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.carhub.app.data.local.CarHubDatabase
+import com.carhub.app.data.local.VehicleEntity
+import com.carhub.app.data.model.VehicleFuelMode
 import com.carhub.app.data.remote.CarHubCloudSyncClient
 import com.carhub.app.data.remote.CarHubDriveAppConfig
 import com.carhub.app.data.remote.CarHubGeminiService
 import com.carhub.app.data.remote.CarHubGoogleDriveClient
 import com.carhub.app.service.CarHubAutomationPrefs
+import com.carhub.app.service.PendingManualVehicleOdo
+import kotlinx.coroutines.test.runTest
+import java.time.Instant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -166,5 +173,133 @@ class CarHubGoogleDriveClientTest {
         )
         assertEquals("AIzaLocalOverrideKey", CarHubGeminiService.getConfiguredApiKey(context))
         CarHubGeminiService.setRuntimeApiKey(context, "")
+    }
+
+    @Test
+    fun `pending manual ODO protects Head Unit edit against stale Phone push, allows newer distinct edit, and syncs Desktop lastConfirmedOdoKm`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, CarHubDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val dao = db.carHubDao()
+            val vId = "veh_sync_guard"
+            CarHubAutomationPrefs.clearPendingManualOdo(context, vId)
+
+            val editMs = 1_800_000_000_000L
+            val editIso = Instant.ofEpochMilli(editMs).toString()
+            val stalePhoneRemoteIso = Instant.ofEpochMilli(editMs + 30_000L).toString()
+            val newerManualRemoteIso = Instant.ofEpochMilli(editMs + 60_000L).toString()
+
+            dao.upsertVehicle(
+                VehicleEntity(
+                    id = vId,
+                    year = 2026,
+                    name = "Head Unit Sedan",
+                    plateNumber = "9กข 1234",
+                    makeModel = "Demo Sedan",
+                    fuelMode = VehicleFuelMode.GASOLINE,
+                    initialOdoKm = 240000.0,
+                    currentOdoKm = 240150.0,
+                    lastConfirmedOdoKm = 240150.0,
+                    tankCapacityLiters = 45.0,
+                    updatedAt = editIso,
+                )
+            )
+            CarHubAutomationPrefs.savePendingManualOdo(
+                context,
+                PendingManualVehicleOdo(
+                    vehicleId = vId,
+                    year = 2026,
+                    previousConfirmedOdoKm = 240042.0,
+                    initialOdoKm = 240000.0,
+                    currentOdoKm = 240150.0,
+                    lastConfirmedOdoKm = 240150.0,
+                    editedAtIso = editIso,
+                    editedAtEpochMs = editMs,
+                ),
+            )
+
+            // 1. Stale Phone BT-disconnect push (lastConfirmedOdoKm=240042, currentOdoKm=240054, +30s newer timestamp)
+            // Must NOT overwrite Head Unit's pending manual ODO (240150)!
+            val headers = listOf(
+                "vehicleId", "name", "makeModel", "year", "plateNumber", "powertrain",
+                "tankCapacityLiters", "batteryCapacityKwh", "gaugeTotalTicks", "currentOdoKm",
+                "calibrationFactor", "frontPsiTarget", "rearPsiTarget", "btDeviceName",
+                "obdDeviceAddress", "obdProtocol", "suggestedWalletId", "lastConfirmedOdoKm",
+                "btStereoMac", "isPrimary", "updatedAt", "initialOdoKm"
+            )
+            CarHubCloudSyncClient.mergeRemoteTabsIntoRoom(
+                context = context,
+                dao = dao,
+                year = 2026,
+                tabs = mapOf(
+                    "VEHICLES" to listOf(
+                        headers,
+                        listOf(
+                            vId, "Head Unit Sedan", "Demo Sedan", "2026", "9กข 1234", "gasoline",
+                            "45.00", "", "10", "240054.00",
+                            "1.0", "33", "32", "", "", "MOCK", "wallet_car_main", "240042.00",
+                            "", "TRUE", stalePhoneRemoteIso, "240000.00",
+                        ),
+                    )
+                ),
+            )
+            val afterStalePull = dao.getVehicleById(vId)!!
+            assertEquals(240150.0, afterStalePull.currentOdoKm, 0.01)
+            assertEquals(240150.0, afterStalePull.lastConfirmedOdoKm, 0.01)
+            assertTrue(
+                CarHubCloudSyncClient.parseUpdatedAtEpochMs(afterStalePull.updatedAt) >
+                    CarHubCloudSyncClient.parseUpdatedAtEpochMs(stalePhoneRemoteIso)
+            )
+            assertTrue(CarHubAutomationPrefs.getPendingManualOdos(context).containsKey(vId))
+
+            // 2. Genuine newer distinct manual ODO edit from Phone (+60s, lastConfirmedOdoKm=240300) wins and clears pending
+            CarHubCloudSyncClient.mergeRemoteTabsIntoRoom(
+                context = context,
+                dao = dao,
+                year = 2026,
+                tabs = mapOf(
+                    "VEHICLES" to listOf(
+                        headers,
+                        listOf(
+                            vId, "Head Unit Sedan", "Demo Sedan", "2026", "9กข 1234", "gasoline",
+                            "45.00", "", "10", "240300.00",
+                            "1.0", "33", "32", "", "", "MOCK", "wallet_car_main", "240300.00",
+                            "", "TRUE", newerManualRemoteIso, "240000.00",
+                        ),
+                    )
+                ),
+            )
+            val afterNewerManual = dao.getVehicleById(vId)!!
+            assertEquals(240300.0, afterNewerManual.currentOdoKm, 0.01)
+            assertEquals(240300.0, afterNewerManual.lastConfirmedOdoKm, 0.01)
+            assertFalse(CarHubAutomationPrefs.getPendingManualOdos(context).containsKey(vId))
+
+            // 3. Desktop push omitting lastConfirmedOdoKm must update Android lastConfirmedOdoKm to currentOdoKm
+            val desktopRemoteIso = Instant.ofEpochMilli(editMs + 120_000L).toString()
+            CarHubCloudSyncClient.mergeRemoteTabsIntoRoom(
+                context = context,
+                dao = dao,
+                year = 2026,
+                tabs = mapOf(
+                    "VEHICLES" to listOf(
+                        headers,
+                        listOf(
+                            vId, "Head Unit Sedan", "Demo Sedan", "2026", "9กข 1234", "gasoline",
+                            "45.00", "", "10", "240450.00",
+                            "1.0", "33", "32", "", "", "MOCK", "wallet_car_main", "",
+                            "", "TRUE", desktopRemoteIso, "240000.00",
+                        ),
+                    )
+                ),
+            )
+            val afterDesktop = dao.getVehicleById(vId)!!
+            assertEquals(240450.0, afterDesktop.currentOdoKm, 0.01)
+            assertEquals(240450.0, afterDesktop.lastConfirmedOdoKm, 0.01)
+        } finally {
+            CarHubAutomationPrefs.clearPendingManualOdo(context, "veh_sync_guard")
+            db.close()
+        }
     }
 }

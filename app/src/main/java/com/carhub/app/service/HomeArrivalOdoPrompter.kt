@@ -148,7 +148,8 @@ object HomeArrivalOdoPrompter {
         vehicleId: String,
         newConfirmedOdoKm: Double,
     ): HomeOdoCalibrationOutcome {
-        val dao = CarHubDatabase.getInstance(context).carHubDao()
+        val db = CarHubDatabase.getInstance(context)
+        val dao = db.carHubDao()
         val vehicle = dao.getVehicleById(vehicleId)
             ?: return HomeOdoCalibrationOutcome(false, "ไม่พบข้อมูลรถยนต์")
 
@@ -217,19 +218,37 @@ object HomeArrivalOdoPrompter {
             sumRawGpsKm = rec.sumRawTripKm,
         )
 
-        dao.upsertVehicle(
-            vehicle.copy(
-                currentOdoKm = cleanNewOdo,
-                lastConfirmedOdoKm = cleanNewOdo,
-                odoScaleRatio = calibratedRatio,
-                updatedAt = nowIso,
-            )
+        val resolvedInitialOdo = rec.inferredInitialOdoKm
+            ?: vehicle.initialOdoKm.takeIf { it > 0.0 }
+            ?: cleanNewOdo
+        val updatedVehicle = vehicle.copy(
+            initialOdoKm = resolvedInitialOdo,
+            currentOdoKm = cleanNewOdo,
+            lastConfirmedOdoKm = cleanNewOdo,
+            odoScaleRatio = calibratedRatio,
+            updatedAt = nowIso,
         )
+        dao.upsertVehicle(updatedVehicle)
+        db.flushWalCheckpoint()
+        CarHubAutomationPrefs.savePendingManualOdo(
+            context,
+            PendingManualVehicleOdo(
+                vehicleId = updatedVehicle.id,
+                year = updatedVehicle.year,
+                previousConfirmedOdoKm = vehicle.lastConfirmedOdoKm,
+                initialOdoKm = updatedVehicle.initialOdoKm,
+                currentOdoKm = updatedVehicle.currentOdoKm,
+                lastConfirmedOdoKm = updatedVehicle.lastConfirmedOdoKm,
+                editedAtIso = nowIso,
+                editedAtEpochMs = Instant.now().toEpochMilli(),
+            ),
+        )
+        CarHubAutomationPrefs.setActiveTripCheckpoint(context, null)
 
-        // The active segment just finalized was reconciled into Room above; reset the live
-        // session baseline to the actual ODO so the still-recording trip does not double-count
-        // that distance when it eventually stops.
-        if (activeSegment != null) {
+        // The active segment just finalized was reconciled into Room above (or if ODO was updated
+        // while the trip was still active); reset the live session baseline to the actual ODO
+        // so the still-recording trip does not double-count or overwrite with stale ODO.
+        if (activeDrive.isRecording && activeDrive.vehicleId == vehicle.id) {
             LiveDriveBus.resetActiveSessionBaseline(cleanNewOdo, nowIso)
         }
 

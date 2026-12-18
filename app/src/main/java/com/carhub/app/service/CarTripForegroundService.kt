@@ -783,7 +783,11 @@ class CarTripForegroundService : Service() {
                 obdDistanceKm = obdDistKm,
                 odoScaleRatio = ratio,
             )
-            val startOdo = if (sessionBaselineOdoKm > 0.0) sessionBaselineOdoKm else (vehicle?.currentOdoKm ?: 0.0)
+            val startOdo = if (sessionBaselineOdoKm > 0.0) {
+                maxOf(sessionBaselineOdoKm, vehicle?.lastConfirmedOdoKm ?: 0.0)
+            } else {
+                vehicle?.currentOdoKm ?: 0.0
+            }
             val endOdo = roundMoney(startOdo + effectiveKm)
 
             if (effectiveKm > 0.05 && vehicle != null) {
@@ -813,7 +817,10 @@ class CarTripForegroundService : Service() {
                     points = activeGpxPoints.toList(),
                     geofences = dao.getActiveGeofences(),
                 )
-                dao.upsertVehicle(vehicle.copy(currentOdoKm = endOdo, updatedAt = nowIso))
+                val nextCurrentOdo = roundMoney(maxOf(vehicle.currentOdoKm, endOdo))
+                // Do not bump vehicle.updatedAt on automatic trip end so Phone BT disconnects
+                // never masquerade as a newer manual edit over Head Unit ODO edits.
+                dao.upsertVehicle(vehicle.copy(currentOdoKm = nextCurrentOdo))
             }
             activeGpxPoints.clear()
 
@@ -937,6 +944,11 @@ class CarTripForegroundService : Service() {
         CarHubAutomationPrefs.setActiveTripCheckpoint(this, null)
         if (cp.rawGpsKm <= 0.05) return
 
+        val pendingManual = CarHubAutomationPrefs.getPendingManualOdos(this)[cp.vehicleId]
+        if (pendingManual != null && pendingManual.editedAtEpochMs >= cp.updatedAtMs) {
+            return
+        }
+
         val vehicle = dao.getVehicleById(cp.vehicleId) ?: return
         val ratio = vehicle.odoScaleRatio.takeIf { it > 0.0 } ?: cp.odoScaleRatio
         val effectiveKm = OdoReconciliationEngine.estimateAdjustedDistanceKm(
@@ -948,7 +960,7 @@ class CarTripForegroundService : Service() {
 
         val nowIso = Instant.now().toString()
         val endIso = if (cp.updatedAtMs > 0L) Instant.ofEpochMilli(cp.updatedAtMs).toString() else nowIso
-        val startOdo = if (cp.baselineOdoKm > 0.0) cp.baselineOdoKm else vehicle.currentOdoKm
+        val startOdo = if (cp.baselineOdoKm > 0.0) maxOf(cp.baselineOdoKm, vehicle.lastConfirmedOdoKm) else vehicle.currentOdoKm
         val endOdo = roundMoney(startOdo + effectiveKm)
         dao.upsertTrip(
             TripLogEntity(
@@ -969,7 +981,8 @@ class CarTripForegroundService : Service() {
                 updatedAt = nowIso,
             )
         )
-        dao.upsertVehicle(vehicle.copy(currentOdoKm = endOdo, updatedAt = nowIso))
+        val nextCurrentOdo = roundMoney(maxOf(vehicle.currentOdoKm, endOdo))
+        dao.upsertVehicle(vehicle.copy(currentOdoKm = nextCurrentOdo))
     }
 
     private fun publishLiveSnapshot() {
