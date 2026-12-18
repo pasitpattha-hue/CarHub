@@ -79,7 +79,6 @@ import com.carhub.app.data.model.TriggerSource
 import com.carhub.app.data.model.VehicleFuelMode
 import com.carhub.app.data.model.formatCurrencyComma
 import com.carhub.app.data.model.formatMoney2Dec
-import com.carhub.app.domain.OdoReconciliationEngine
 import com.carhub.app.service.AndroidAutoStatus
 import com.carhub.app.ui.adaptive.CarHubLayoutClass
 import com.carhub.app.ui.adaptive.CarHubWindowSpec
@@ -89,6 +88,9 @@ import com.carhub.app.ui.components.CarHubNowPlayingCard
 import com.carhub.app.ui.components.CarTouchNumpadDialog
 import com.carhub.app.ui.components.DrivingSummaryChartCard
 import com.carhub.app.ui.components.NumpadPreset
+import com.carhub.app.ui.components.OdoDialogRequest
+import com.carhub.app.ui.components.buildOdoCalibrationPreview
+import com.carhub.app.ui.components.formatNumpadInitialValue
 import com.carhub.app.ui.viewmodel.CarHubTab
 import com.carhub.app.ui.viewmodel.CarHubUiState
 import kotlinx.coroutines.delay
@@ -123,11 +125,35 @@ fun DashboardScreen(
     val urgentForecasts = state.forecasts.filter { it.isOverdue || it.isDueSoon }
     val hasOverdue = urgentForecasts.any { it.isOverdue }
 
-    var showOdoNumpad by remember { mutableStateOf(false) }
+    var odoDialogRequest by remember { mutableStateOf<OdoDialogRequest?>(null) }
     var showQuickTollDialog by remember { mutableStateOf(false) }
     var showAnalyticsOnRight by remember { mutableStateOf(false) }
     var elapsedSec by remember { mutableLongStateOf(0L) }
     var standbyGpsSpeedKmh by remember { mutableDoubleStateOf(0.0) }
+
+    fun openOdoDialog(isAfterParking: Boolean) {
+        val activeVeh = vehicle ?: return
+        val activeRawKm = if (state.activeDrive.isRecording && state.activeDrive.vehicleId == activeVeh.id) {
+            state.activeDrive.rawGpsKm
+        } else {
+            0.0
+        }
+        val pendingRawKm = state.tripLogs.filter { !it.isReconciled }.sumOf { it.rawGpsKm } + activeRawKm
+        odoDialogRequest = OdoDialogRequest(
+            isAfterParking = isAfterParking,
+            initialOdoKm = state.liveEstimatedOdoKm,
+            pendingRawKm = pendingRawKm,
+        )
+    }
+
+    fun parkAndPromptOdo(stopActiveTripIfRecording: Boolean) {
+        openOdoDialog(isAfterParking = true)
+        if (stopActiveTripIfRecording && state.activeDrive.isRecording) {
+            onStopDriveTrip()
+        } else {
+            onQuickSaveParking()
+        }
+    }
 
     LaunchedEffect(state.activeDrive.isRecording, state.activeDrive.startedAtEpochMs) {
         if (!state.activeDrive.isRecording || state.activeDrive.startedAtEpochMs <= 0L) {
@@ -171,8 +197,8 @@ fun DashboardScreen(
                     onNavigateFuel = { onNavigate(CarHubTab.FUEL) },
                     onStartDriveTrip = onStartDriveTrip,
                     onStopDriveTrip = onStopDriveTrip,
-                    onOdoCalibrateClick = { showOdoNumpad = true },
-                    onParkClick = onQuickSaveParking,
+                    onOdoCalibrateClick = { openOdoDialog(isAfterParking = false) },
+                    onParkClick = { parkAndPromptOdo(stopActiveTripIfRecording = false) },
                     onTollClick = { showQuickTollDialog = true },
                     onWashClick = onQuickWash,
                     onEnableHeadUnitAutoTrip = onEnableHeadUnitAutoTrip,
@@ -202,14 +228,8 @@ fun DashboardScreen(
                         onToggleGpsTrip = {
                             if (state.activeDrive.isRecording) onStopDriveTrip() else onStartDriveTrip()
                         },
-                        onOdoEstClick = { showOdoNumpad = true },
-                        onParkNow = {
-                            if (state.activeDrive.isRecording) {
-                                onStopDriveTrip()
-                            } else {
-                                onQuickSaveParking()
-                            }
-                        },
+                        onOdoEstClick = { openOdoDialog(isAfterParking = false) },
+                        onParkNow = { parkAndPromptOdo(stopActiveTripIfRecording = true) },
                         onFuelNow = { onNavigate(CarHubTab.FUEL) },
                         onCaptureWitness1584 = onCaptureWitness1584,
                         modifier = Modifier.fillMaxSize(),
@@ -289,14 +309,8 @@ fun DashboardScreen(
             onToggleGpsTrip = {
                 if (state.activeDrive.isRecording) onStopDriveTrip() else onStartDriveTrip()
             },
-            onOdoEstClick = { showOdoNumpad = true },
-            onParkNow = {
-                if (state.activeDrive.isRecording) {
-                    onStopDriveTrip()
-                } else {
-                    onQuickSaveParking()
-                }
-            },
+            onOdoEstClick = { openOdoDialog(isAfterParking = false) },
+            onParkNow = { parkAndPromptOdo(stopActiveTripIfRecording = true) },
             onFuelNow = { onNavigate(CarHubTab.FUEL) },
             onCaptureWitness1584 = onCaptureWitness1584,
             modifier = Modifier.fillMaxSize().padding(10.dp),
@@ -353,7 +367,7 @@ fun DashboardScreen(
                                 }
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Button(
-                                    onClick = { showOdoNumpad = true },
+                                    onClick = { openOdoDialog(isAfterParking = false) },
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = Color(0xFF22C55E),
                                         contentColor = Color(0xFF051B0E),
@@ -569,7 +583,7 @@ fun DashboardScreen(
                                 )
                             }
                             FilledTonalButton(
-                                onClick = onQuickSaveParking,
+                                onClick = { parkAndPromptOdo(stopActiveTripIfRecording = false) },
                                 enabled = vehicle != null,
                                 shape = RoundedCornerShape(14.dp),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
@@ -590,7 +604,7 @@ fun DashboardScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             FilledTonalButton(
-                                onClick = { showOdoNumpad = true },
+                                onClick = { openOdoDialog(isAfterParking = false) },
                                 enabled = vehicle != null,
                                 shape = RoundedCornerShape(14.dp),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
@@ -704,17 +718,20 @@ fun DashboardScreen(
         }
     }
 
-    if (showOdoNumpad && vehicle != null) {
-        val initialOdo = if (state.liveEstimatedOdoKm % 1.0 == 0.0) {
-            state.liveEstimatedOdoKm.toInt().toString()
-        } else {
-            formatMoney2Dec(state.liveEstimatedOdoKm)
-        }
-        val pendingRawKm = state.tripLogs.filter { !it.isReconciled }.sumOf { it.rawGpsKm } +
-            if (state.activeDrive.isRecording && state.activeDrive.vehicleId == vehicle.id) state.activeDrive.rawGpsKm else 0.0
+    val activeOdoRequest = odoDialogRequest
+    if (activeOdoRequest != null && vehicle != null) {
         CarTouchNumpadDialog(
-            title = "เทียบเลขไมล์หน้าปัดรถ (${vehicle.name})",
-            initialValue = initialOdo,
+            title = if (activeOdoRequest.isAfterParking) {
+                "ปรับ ODO ที่จอด (${vehicle.name})"
+            } else {
+                "เทียบเลขไมล์หน้าปัดรถ (${vehicle.name})"
+            },
+            subtitle = if (activeOdoRequest.isAfterParking) {
+                "บันทึกจุดจอดแล้ว • ไมล์คาดการณ์ที่จอด ${formatMoney2Dec(activeOdoRequest.initialOdoKm)} km (ยืนยันล่าสุด ${formatMoney2Dec(vehicle.lastConfirmedOdoKm)} km)"
+            } else {
+                null
+            },
+            initialValue = formatNumpadInitialValue(activeOdoRequest.initialOdoKm),
             unitLabel = "km",
             isLandscapeWide = windowSpec.isTwoPane,
             presets = listOf(
@@ -724,23 +741,20 @@ fun DashboardScreen(
                 NumpadPreset("+5", delta = +5.0),
             ),
             previewProvider = { typed ->
-                if (typed != null && typed > vehicle.lastConfirmedOdoKm && pendingRawKm >= 0.5) {
-                    val segScale = (typed - vehicle.lastConfirmedOdoKm) / pendingRawKm
-                    val newRatio = OdoReconciliationEngine.computeCalibratedOdoRatio(
-                        previousRatio = vehicle.odoScaleRatio,
-                        segmentScaleFactor = segScale,
-                        sumRawGpsKm = pendingRawKm,
-                    )
-                    "ปรับ GPS Ratio เป็น ×${"%.4f".format(newRatio)}"
-                } else {
-                    "ไมล์ยืนยันล่าสุด ${formatMoney2Dec(vehicle.lastConfirmedOdoKm)} km"
-                }
+                buildOdoCalibrationPreview(
+                    typedOdoKm = typed,
+                    lastConfirmedOdoKm = vehicle.lastConfirmedOdoKm,
+                    previousRatio = vehicle.odoScaleRatio,
+                    pendingRawKm = activeOdoRequest.pendingRawKm,
+                    isAfterParking = activeOdoRequest.isAfterParking,
+                )
             },
-            confirmLabel = "บันทึก & ปรับ Ratio",
-            onDismiss = { showOdoNumpad = false },
+            confirmLabel = if (activeOdoRequest.isAfterParking) "บันทึก ODO ที่จอด" else "บันทึก & ปรับ Ratio",
+            dismissLabel = if (activeOdoRequest.isAfterParking) "ข้าม" else "ปิด",
+            onDismiss = { odoDialogRequest = null },
             onConfirm = { newOdo ->
                 onReconcileTrips(newOdo)
-                showOdoNumpad = false
+                odoDialogRequest = null
             },
         )
     }

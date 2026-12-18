@@ -171,8 +171,18 @@ fun CarHubMainScreen(
                     timerMinutes = 120,
                 )
             } else {
-                currentTab = CarHubTab.TRIPS_PARKING
-                snackbarHostState.showSnackbar("ไม่พบสัญญาณ GPS — กรุณาเปิดตำแหน่งหรือกรอกพิกัดในหน้า ทริป & จอด")
+                val lastLat = state.activeDrive.lastLat
+                val lastLng = state.activeDrive.lastLng
+                if (lastLat != null && lastLng != null) {
+                    viewModel.saveManualParkingSpot(
+                        lat = lastLat,
+                        lng = lastLng,
+                        floorZonePillar = "จุดจอด (พิกัดล่าสุด)",
+                        timerMinutes = 120,
+                    )
+                } else {
+                    snackbarHostState.showSnackbar("ไม่พบสัญญาณ GPS — ปรับ ODO ที่จอดได้ทันที หรือระบุพิกัดในหน้า ทริป/จอด")
+                }
             }
         }
     }

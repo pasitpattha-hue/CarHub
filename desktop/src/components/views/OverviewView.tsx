@@ -125,6 +125,9 @@ export function OverviewView({
   const [odoCheckpointInput, setOdoCheckpointInput] = useState<string>(
     String(Math.round(liveOdoKm))
   );
+  const [parkingOdoInput, setParkingOdoInput] = useState<string>(
+    String(Math.round(liveOdoKm))
+  );
   const [parkingLocationInput, setParkingLocationInput] = useState<string>(
     activeParking?.locationName || 'อาคารจอดรถ'
   );
@@ -133,7 +136,9 @@ export function OverviewView({
   const [isSubmittingQuick, setIsSubmittingQuick] = useState(false);
 
   useEffect(() => {
-    setOdoCheckpointInput(String(Math.round(liveOdoKm)));
+    const rounded = String(Math.round(liveOdoKm));
+    setOdoCheckpointInput(rounded);
+    setParkingOdoInput(rounded);
   }, [liveOdoKm, vehicle.vehicleId]);
 
   const allScheduleStatuses = vSchedules
@@ -185,6 +190,24 @@ export function OverviewView({
     { name: 'ค่าเดินทาง/ทางด่วน', cost: tollsTotalCost, bahtPerKm: tollsBahtPerKm, color: '#A78BFA' },
   ];
 
+  const commitQuickOdoUpdate = (newOdo: number) => {
+    const res = reconcileTripsWithOdo({
+      vehicleId: vehicle.vehicleId,
+      lastConfirmedOdoKm: vehicle.currentOdoKm,
+      newConfirmedOdoKm: newOdo,
+      pendingTrips,
+    });
+    const reconciledById = new Map(res.reconciledTrips.map((t) => [t.tripId, t]));
+    const mergedTrips = [
+      ...vTrips.map((t) => reconciledById.get(t.tripId) || t),
+      ...res.reconciledTrips.filter(
+        (t) => !vTrips.some((existing) => existing.tripId === t.tripId)
+      ),
+    ];
+    onReconcileTrips(newOdo, mergedTrips, res.inferredInitialOdoKm);
+    return res;
+  };
+
   const handleQuickOdoSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (isSubmittingQuick) return;
@@ -211,20 +234,7 @@ export function OverviewView({
 
     setIsSubmittingQuick(true);
     try {
-      const res = reconcileTripsWithOdo({
-        vehicleId: vehicle.vehicleId,
-        lastConfirmedOdoKm: vehicle.currentOdoKm,
-        newConfirmedOdoKm: newOdo,
-        pendingTrips,
-      });
-      const reconciledById = new Map(res.reconciledTrips.map((t) => [t.tripId, t]));
-      const mergedTrips = [
-        ...vTrips.map((t) => reconciledById.get(t.tripId) || t),
-        ...res.reconciledTrips.filter(
-          (t) => !vTrips.some((existing) => existing.tripId === t.tripId)
-        ),
-      ];
-      onReconcileTrips(newOdo, mergedTrips, res.inferredInitialOdoKm);
+      const res = commitQuickOdoUpdate(newOdo);
       setQuickPanel(null);
       if (res.inferredInitialOdoKm && res.deltaOdoKm === 0) {
         onToast(
@@ -245,21 +255,50 @@ export function OverviewView({
   const handleQuickParkingSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (isSubmittingQuick) return;
+
+    const trimmedOdo = parkingOdoInput.trim();
+    const parsedOdo = trimmedOdo !== '' ? Number(trimmedOdo) : null;
+    if (parsedOdo !== null && (!Number.isFinite(parsedOdo) || parsedOdo <= 0)) {
+      onToast('กรุณาระบุเลขไมล์ ODO ที่จอดเป็นตัวเลขมากกว่า 0 หรือเว้นว่างไว้', 'error');
+      return;
+    }
+    const shouldUpdateOdo =
+      parsedOdo !== null &&
+      (Math.abs(parsedOdo - vehicle.currentOdoKm) >= 0.05 || pendingTrips.length > 0);
+    if (shouldUpdateOdo && parsedOdo !== null && vehicle.currentOdoKm > 0) {
+      const sanity = checkOdoSanity({
+        lastOdoKm: vehicle.currentOdoKm,
+        newOdoKm: parsedOdo,
+      });
+      const blockingError = sanity.find((s) => s.severity === 'error');
+      if (blockingError) {
+        onToast(blockingError.messageTh, 'error');
+        return;
+      }
+    }
+
     setIsSubmittingQuick(true);
     try {
+      const savedLoc = parkingLocationInput.trim() || 'จุดจอดรถล่าสุด';
+      const savedZone = parkingZoneInput.trim() || 'ชั้น B1';
       onQuickSaveParking({
         parkedAt: new Date().toISOString(),
-        locationName: parkingLocationInput.trim() || 'จุดจอดรถล่าสุด',
-        floorZonePillar: parkingZoneInput.trim() || 'ชั้น B1',
+        locationName: savedLoc,
+        floorZonePillar: savedZone,
         lat: activeParking?.lat ?? 13.7563,
         lng: activeParking?.lng ?? 100.5018,
         timerMinutes: parkingTimerMin > 0 ? parkingTimerMin : undefined,
         parkingFee: 0,
         isActive: true,
       });
+      if (shouldUpdateOdo && parsedOdo !== null) {
+        commitQuickOdoUpdate(parsedOdo);
+      }
       setQuickPanel(null);
       onToast(
-        `บันทึกจุดจอดรถ "${parkingLocationInput.trim() || 'จุดจอดรถล่าสุด'}" (${parkingZoneInput.trim() || 'ชั้น B1'}) แล้ว`,
+        shouldUpdateOdo && parsedOdo !== null
+          ? `บันทึกจุดจอดรถ "${savedLoc}" (${savedZone}) และปรับ ODO เป็น ${formatKm(parsedOdo)} แล้ว`
+          : `บันทึกจุดจอดรถ "${savedLoc}" (${savedZone}) แล้ว`,
         'success'
       );
     } finally {
@@ -602,7 +641,12 @@ export function OverviewView({
             <button
               type="button"
               aria-expanded={quickPanel === 'parking'}
-              onClick={() => setQuickPanel((prev) => (prev === 'parking' ? null : 'parking'))}
+              onClick={() => {
+                if (quickPanel !== 'parking') {
+                  setParkingOdoInput(String(Math.round(liveOdoKm)));
+                }
+                setQuickPanel((prev) => (prev === 'parking' ? null : 'parking'));
+              }}
               className={`rounded-xl px-3.5 py-3 min-h-12 text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
                 quickPanel === 'parking'
                   ? 'bg-sky-500/20 text-sky-200 border border-sky-400/50'
@@ -765,6 +809,41 @@ export function OverviewView({
                   <option value={120}>เตือนจอดฟรี 120 นาที</option>
                   <option value={180}>เตือนจอดฟรี 180 นาที</option>
                 </select>
+              </div>
+              <div className="pt-1 border-t border-slate-700/40 space-y-2">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="text-[11px] font-semibold text-sky-200">
+                    เลขไมล์ ODO ที่จอด (กม.) — ปรับตามหน้าปัดได้ทันที
+                  </span>
+                  <span className="text-[11px] text-slate-400 tabular-nums">
+                    ยืนยันล่าสุด: {formatKm(vehicle.currentOdoKm)} • คาดการณ์: {formatKm(liveOdoKm)}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {[-5, -1, +1, +5].map((delta) => (
+                    <button
+                      key={delta}
+                      type="button"
+                      onClick={() => {
+                        const base = Number(parkingOdoInput) || liveOdoKm;
+                        const next = Math.max(0, Math.round((base + delta) * 10) / 10);
+                        setParkingOdoInput(String(next));
+                      }}
+                      className="px-2.5 py-1 min-h-8 rounded-lg text-[11px] font-semibold tabular-nums crystal-btn-ghost cursor-pointer"
+                    >
+                      {delta > 0 ? `+${delta} km` : `${delta} km`}
+                    </button>
+                  ))}
+                  <input
+                    type="number"
+                    step="0.1"
+                    aria-label="เลขไมล์ ODO ที่จอด (กม.)"
+                    value={parkingOdoInput}
+                    onChange={(e) => setParkingOdoInput(e.target.value)}
+                    placeholder={String(Math.round(liveOdoKm))}
+                    className="crystal-input rounded-xl px-3 py-2 min-h-10 text-xs flex-1 min-w-[140px] tabular-nums"
+                  />
+                </div>
               </div>
               <div className="flex justify-end gap-2">
                 <button

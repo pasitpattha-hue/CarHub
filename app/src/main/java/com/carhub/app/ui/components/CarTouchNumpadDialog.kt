@@ -42,11 +42,56 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 
+import com.carhub.app.data.model.formatMoney2Dec
+import com.carhub.app.domain.OdoReconciliationEngine
+
 data class NumpadPreset(
     val label: String,
     val value: String? = null,
     val delta: Double? = null,
 )
+
+data class OdoDialogRequest(
+    val isAfterParking: Boolean,
+    val initialOdoKm: Double,
+    val pendingRawKm: Double,
+)
+
+fun formatNumpadInitialValue(value: Double): String =
+    if (value % 1.0 == 0.0) {
+        value.toInt().toString()
+    } else {
+        String.format(java.util.Locale.US, "%.2f", value).trimEnd('0').trimEnd('.')
+    }
+
+fun buildOdoCalibrationPreview(
+    typedOdoKm: Double?,
+    lastConfirmedOdoKm: Double,
+    previousRatio: Double,
+    pendingRawKm: Double,
+    isAfterParking: Boolean,
+): String {
+    if (typedOdoKm != null && typedOdoKm > lastConfirmedOdoKm && pendingRawKm >= 0.5) {
+        val segScale = (typedOdoKm - lastConfirmedOdoKm) / pendingRawKm
+        val newRatio = OdoReconciliationEngine.computeCalibratedOdoRatio(
+            previousRatio = previousRatio,
+            segmentScaleFactor = segScale,
+            sumRawGpsKm = pendingRawKm,
+        )
+        val deltaKm = typedOdoKm - lastConfirmedOdoKm
+        return "ปรับ GPS Ratio เป็น ×${"%.4f".format(java.util.Locale.US, newRatio)} (Δ +${formatMoney2Dec(deltaKm)} km)"
+    }
+    if (isAfterParking && typedOdoKm != null) {
+        val diff = typedOdoKm - lastConfirmedOdoKm
+        return if (kotlin.math.abs(diff) < 0.05) {
+            "เท่ากับไมล์ยืนยันล่าสุด (${formatMoney2Dec(lastConfirmedOdoKm)} km)"
+        } else {
+            val sign = if (diff > 0) "+" else ""
+            "ต่างจากไมล์ยืนยันล่าสุด $sign${formatMoney2Dec(diff)} km (เดิม ${formatMoney2Dec(lastConfirmedOdoKm)} km)"
+        }
+    }
+    return "ไมล์ยืนยันล่าสุด ${formatMoney2Dec(lastConfirmedOdoKm)} km"
+}
 
 /**
  * Large-target in-car touch keypad dialog so drivers never fight Android's fullscreen
@@ -56,12 +101,14 @@ data class NumpadPreset(
 fun CarTouchNumpadDialog(
     title: String,
     initialValue: String,
+    subtitle: String? = null,
     unitLabel: String = "",
     allowDecimal: Boolean = true,
     isLandscapeWide: Boolean = true,
     presets: List<NumpadPreset> = emptyList(),
     previewProvider: ((Double?) -> String?)? = null,
     confirmLabel: String = "ตกลง",
+    dismissLabel: String = "ปิด",
     onDismiss: () -> Unit,
     onConfirm: (Double) -> Unit,
 ) {
@@ -109,16 +156,27 @@ fun CarTouchNumpadDialog(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalAlignment = Alignment.Top,
                 ) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.weight(1f),
-                    )
+                    Column(
+                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        if (!subtitle.isNullOrBlank()) {
+                            Text(
+                                text = subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                     TextButton(onClick = onDismiss) {
-                        Text("ปิด", fontWeight = FontWeight.SemiBold)
+                        Text(dismissLabel, fontWeight = FontWeight.SemiBold)
                     }
                 }
 
@@ -194,7 +252,7 @@ fun CarTouchNumpadDialog(
                             onClick = onDismiss,
                             modifier = Modifier.weight(1f).heightIn(min = 52.dp),
                         ) {
-                            Text("ยกเลิก")
+                            Text(dismissLabel, fontWeight = FontWeight.SemiBold)
                         }
                         Button(
                             enabled = parsedValue != null && parsedValue >= 0.0,
