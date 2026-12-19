@@ -2,6 +2,7 @@ package com.carhub.app.ui.components
 
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Backspace
 import androidx.compose.material3.Button
@@ -21,6 +23,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -93,6 +96,48 @@ fun buildOdoCalibrationPreview(
     return "ไมล์ยืนยันล่าสุด ${formatMoney2Dec(lastConfirmedOdoKm)} km"
 }
 
+data class NumpadDialogSizing(
+    val useSideBySide: Boolean,
+    val isCompact: Boolean,
+    val isUltraCompact: Boolean,
+    val outerHorizontalPadDp: Int,
+    val outerVerticalPadDp: Int,
+    val contentPadDp: Int,
+    val sectionSpacingDp: Int,
+    val keyHeightDp: Int,
+    val keySpacingDp: Int,
+    val readoutFontSp: Int,
+    val keyFontSp: Int,
+    val actionButtonHeightDp: Int,
+    val chipHeightDp: Int,
+)
+
+fun resolveNumpadDialogSizing(
+    availableWidthDp: Int,
+    availableHeightDp: Int,
+    preferWide: Boolean,
+): NumpadDialogSizing {
+    val useSideBySide = (preferWide && availableWidthDp >= 560) ||
+        (availableWidthDp >= 520 && availableHeightDp < 500)
+    val isUltraCompact = availableHeightDp < 460 || availableWidthDp < 360
+    val isCompact = isUltraCompact || availableHeightDp < 580 || availableWidthDp < 400
+    return NumpadDialogSizing(
+        useSideBySide = useSideBySide,
+        isCompact = isCompact,
+        isUltraCompact = isUltraCompact,
+        outerHorizontalPadDp = if (isUltraCompact) 8 else if (isCompact) 12 else 20,
+        outerVerticalPadDp = if (isUltraCompact) 6 else if (isCompact) 8 else 12,
+        contentPadDp = if (isUltraCompact) 10 else if (isCompact) 14 else 18,
+        sectionSpacingDp = if (isUltraCompact) 6 else if (isCompact) 8 else 12,
+        keyHeightDp = if (isUltraCompact) 40 else if (isCompact) 46 else 56,
+        keySpacingDp = if (isUltraCompact) 5 else if (isCompact) 6 else 8,
+        readoutFontSp = if (isUltraCompact) 22 else if (isCompact) 26 else 32,
+        keyFontSp = if (isUltraCompact) 17 else if (isCompact) 19 else 21,
+        actionButtonHeightDp = if (isUltraCompact) 44 else if (isCompact) 48 else 52,
+        chipHeightDp = if (isUltraCompact) 36 else if (isCompact) 40 else 44,
+    )
+}
+
 /**
  * Large-target in-car touch keypad dialog so drivers never fight Android's fullscreen
  * landscape soft keyboard on 2000x1200 head units.
@@ -141,125 +186,180 @@ fun CarTouchNumpadDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            tonalElevation = 8.dp,
-            color = MaterialTheme.colorScheme.surface,
-            modifier = Modifier
-                .padding(horizontal = 20.dp, vertical = 12.dp)
-                .widthIn(min = 320.dp, max = if (isLandscapeWide) 780.dp else 440.dp),
-        ) {
-            Column(
-                modifier = Modifier.padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Top,
-                ) {
-                    Column(
-                        modifier = Modifier.weight(1f).padding(end = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Text(
-                            text = title,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        if (!subtitle.isNullOrBlank()) {
-                            Text(
-                                text = subtitle,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                    TextButton(onClick = onDismiss) {
-                        Text(dismissLabel, fontWeight = FontWeight.SemiBold)
-                    }
-                }
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val sizing = resolveNumpadDialogSizing(
+                availableWidthDp = maxWidth.value.toInt(),
+                availableHeightDp = maxHeight.value.toInt(),
+                preferWide = isLandscapeWide,
+            )
+            val maxDialogHeight = (maxHeight - (sizing.outerVerticalPadDp * 2).dp).coerceAtLeast(220.dp)
 
-                if (isLandscapeWide) {
+            Surface(
+                shape = RoundedCornerShape(if (sizing.isUltraCompact) 16.dp else 20.dp),
+                tonalElevation = 8.dp,
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(
+                        horizontal = sizing.outerHorizontalPadDp.dp,
+                        vertical = sizing.outerVerticalPadDp.dp,
+                    )
+                    .fillMaxWidth()
+                    .widthIn(max = if (sizing.useSideBySide) 780.dp else 440.dp)
+                    .heightIn(max = maxDialogHeight),
+            ) {
+                Column(
+                    modifier = Modifier.padding(sizing.contentPadDp.dp),
+                    verticalArrangement = Arrangement.spacedBy(sizing.sectionSpacingDp.dp),
+                ) {
+                    // Pinned Header
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.Top,
                     ) {
                         Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
-                            ReadoutDisplay(draft = draft, unitLabel = unitLabel, previewText = previewText)
+                            Text(
+                                text = title,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = if (sizing.isUltraCompact) 1 else 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (!subtitle.isNullOrBlank()) {
+                                Text(
+                                    text = subtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = if (sizing.isUltraCompact) 1 else 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        TextButton(
+                            onClick = onDismiss,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        ) {
+                            Text(dismissLabel, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+
+                    // Scrollable Middle Body
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(sizing.sectionSpacingDp.dp),
+                    ) {
+                        if (sizing.useSideBySide) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(if (sizing.isCompact) 10.dp else 16.dp),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(sizing.sectionSpacingDp.dp),
+                                ) {
+                                    ReadoutDisplay(
+                                        draft = draft,
+                                        unitLabel = unitLabel,
+                                        previewText = previewText,
+                                        readoutFontSp = sizing.readoutFontSp,
+                                        isCompact = sizing.isCompact,
+                                    )
+                                    if (presets.isNotEmpty()) {
+                                        PresetChipsRow(
+                                            presets = presets,
+                                            currentDraft = draft,
+                                            chipHeightDp = sizing.chipHeightDp,
+                                            isCompact = sizing.isCompact,
+                                            onSelectValue = { draft = it },
+                                            onApplyDelta = ::applyDelta,
+                                        )
+                                    }
+                                }
+                                KeypadGrid(
+                                    allowDecimal = allowDecimal,
+                                    keyHeightDp = sizing.keyHeightDp,
+                                    keySpacingDp = sizing.keySpacingDp,
+                                    keyFontSp = sizing.keyFontSp,
+                                    onDigit = ::appendToken,
+                                    onBackspace = { if (draft.isNotEmpty()) draft = draft.dropLast(1) },
+                                    onClear = { draft = "" },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        } else {
+                            ReadoutDisplay(
+                                draft = draft,
+                                unitLabel = unitLabel,
+                                previewText = previewText,
+                                readoutFontSp = sizing.readoutFontSp,
+                                isCompact = sizing.isCompact,
+                            )
                             if (presets.isNotEmpty()) {
                                 PresetChipsRow(
                                     presets = presets,
                                     currentDraft = draft,
+                                    chipHeightDp = sizing.chipHeightDp,
+                                    isCompact = sizing.isCompact,
                                     onSelectValue = { draft = it },
                                     onApplyDelta = ::applyDelta,
                                 )
                             }
-                            Row(
+                            KeypadGrid(
+                                allowDecimal = allowDecimal,
+                                keyHeightDp = sizing.keyHeightDp,
+                                keySpacingDp = sizing.keySpacingDp,
+                                keyFontSp = sizing.keyFontSp,
+                                onDigit = ::appendToken,
+                                onBackspace = { if (draft.isNotEmpty()) draft = draft.dropLast(1) },
+                                onClear = { draft = "" },
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                OutlinedButton(
-                                    onClick = { draft = "" },
-                                    modifier = Modifier.weight(1f).heightIn(min = 54.dp),
-                                ) {
-                                    Text("ล้าง (C)", fontWeight = FontWeight.SemiBold)
-                                }
-                                Button(
-                                    enabled = parsedValue != null && parsedValue >= 0.0,
-                                    onClick = { parsedValue?.let(onConfirm) },
-                                    modifier = Modifier.weight(1.4f).heightIn(min = 54.dp),
-                                ) {
-                                    Text(confirmLabel, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                                }
-                            }
+                            )
                         }
-                        KeypadGrid(
-                            allowDecimal = allowDecimal,
-                            onDigit = ::appendToken,
-                            onBackspace = { if (draft.isNotEmpty()) draft = draft.dropLast(1) },
-                            onClear = { draft = "" },
-                            modifier = Modifier.weight(1f),
-                        )
                     }
-                } else {
-                    ReadoutDisplay(draft = draft, unitLabel = unitLabel, previewText = previewText)
-                    if (presets.isNotEmpty()) {
-                        PresetChipsRow(
-                            presets = presets,
-                            currentDraft = draft,
-                            onSelectValue = { draft = it },
-                            onApplyDelta = ::applyDelta,
-                        )
-                    }
-                    KeypadGrid(
-                        allowDecimal = allowDecimal,
-                        onDigit = ::appendToken,
-                        onBackspace = { if (draft.isNotEmpty()) draft = draft.dropLast(1) },
-                        onClear = { draft = "" },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
+
+                    // Pinned Footer Action Bar (always visible at any window size)
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         OutlinedButton(
-                            onClick = onDismiss,
-                            modifier = Modifier.weight(1f).heightIn(min = 52.dp),
+                            onClick = { draft = "" },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .weight(0.75f)
+                                .heightIn(min = sizing.actionButtonHeightDp.dp),
                         ) {
-                            Text(dismissLabel, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                text = "ล้าง (C)",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                fontWeight = FontWeight.SemiBold,
+                            )
                         }
                         Button(
                             enabled = parsedValue != null && parsedValue >= 0.0,
                             onClick = { parsedValue?.let(onConfirm) },
-                            modifier = Modifier.weight(1.5f).heightIn(min = 52.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .weight(1.65f)
+                                .heightIn(min = sizing.actionButtonHeightDp.dp),
                         ) {
-                            Text(confirmLabel, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = confirmLabel,
+                                fontSize = if (sizing.isUltraCompact) 14.sp else 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
                 }
@@ -273,6 +373,8 @@ private fun ReadoutDisplay(
     draft: String,
     unitLabel: String,
     previewText: String?,
+    readoutFontSp: Int,
+    isCompact: Boolean,
 ) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
@@ -280,7 +382,12 @@ private fun ReadoutDisplay(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    horizontal = if (isCompact) 10.dp else 14.dp,
+                    vertical = if (isCompact) 8.dp else 12.dp,
+                ),
             horizontalAlignment = Alignment.End,
         ) {
             Row(
@@ -290,7 +397,7 @@ private fun ReadoutDisplay(
             ) {
                 Text(
                     text = draft.ifBlank { "0" },
-                    fontSize = 32.sp,
+                    fontSize = readoutFontSp.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = MaterialTheme.colorScheme.onSurface,
                     textAlign = TextAlign.End,
@@ -301,21 +408,23 @@ private fun ReadoutDisplay(
                 if (unitLabel.isNotBlank()) {
                     Text(
                         text = " $unitLabel",
-                        fontSize = 15.sp,
+                        fontSize = if (isCompact) 13.sp else 15.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(bottom = 4.dp),
+                        modifier = Modifier.padding(bottom = if (isCompact) 2.dp else 4.dp),
                     )
                 }
             }
             if (!previewText.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(if (isCompact) 2.dp else 4.dp))
                 Text(
                     text = previewText,
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.primary,
                     textAlign = TextAlign.End,
+                    maxLines = if (isCompact) 1 else 2,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -327,12 +436,14 @@ private fun ReadoutDisplay(
 private fun PresetChipsRow(
     presets: List<NumpadPreset>,
     currentDraft: String,
+    chipHeightDp: Int,
+    isCompact: Boolean,
     onSelectValue: (String) -> Unit,
     onApplyDelta: (Double) -> Unit,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (isCompact) 6.dp else 8.dp),
     ) {
         presets.forEach { preset ->
             val isSelected = preset.value != null && preset.value == currentDraft
@@ -348,11 +459,11 @@ private fun PresetChipsRow(
                 label = {
                     Text(
                         text = preset.label,
-                        fontSize = 14.sp,
+                        fontSize = if (isCompact) 13.sp else 14.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
                 },
-                modifier = Modifier.heightIn(min = 44.dp),
+                modifier = Modifier.heightIn(min = chipHeightDp.dp),
             )
         }
     }
@@ -361,6 +472,9 @@ private fun PresetChipsRow(
 @Composable
 private fun KeypadGrid(
     allowDecimal: Boolean,
+    keyHeightDp: Int,
+    keySpacingDp: Int,
+    keyFontSp: Int,
     onDigit: (String) -> Unit,
     onBackspace: () -> Unit,
     onClear: () -> Unit,
@@ -374,12 +488,12 @@ private fun KeypadGrid(
     )
     Column(
         modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(keySpacingDp.dp),
     ) {
         rows.forEach { row ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(keySpacingDp.dp),
             ) {
                 row.forEach { key ->
                     val isAction = key == "⌫" || key == "C"
@@ -400,14 +514,14 @@ private fun KeypadGrid(
                             ButtonDefaults.filledTonalButtonColors()
                         },
                         contentPadding = PaddingValues(0.dp),
-                        modifier = Modifier.weight(1f).height(56.dp),
+                        modifier = Modifier.weight(1f).height(keyHeightDp.dp),
                     ) {
                         if (key == "⌫") {
                             Icon(Icons.AutoMirrored.Filled.Backspace, contentDescription = "ลบ")
                         } else {
                             Text(
                                 text = key,
-                                fontSize = 21.sp,
+                                fontSize = keyFontSp.sp,
                                 fontWeight = FontWeight.Bold,
                             )
                         }
