@@ -373,6 +373,17 @@ object CarHubAutomationPrefs {
         prefs(context).edit().putStringSet(KEY_DELETED_ENTITY_IDS, current - id).apply()
     }
 
+    private const val KEY_DISMISSED_PLACE_CANDIDATES = "dismissed_place_candidates"
+
+    fun getDismissedPlaceCandidateKeys(context: Context): Set<String> =
+        prefs(context).getStringSet(KEY_DISMISSED_PLACE_CANDIDATES, emptySet())?.toSet().orEmpty()
+
+    fun addDismissedPlaceCandidateKey(context: Context, key: String) {
+        if (key.isBlank()) return
+        val next = (getDismissedPlaceCandidateKeys(context) + key).take(300).toSet()
+        prefs(context).edit().putStringSet(KEY_DISMISSED_PLACE_CANDIDATES, next).apply()
+    }
+
     fun getLastSyncedEntityIds(context: Context): Set<String> =
         prefs(context).getStringSet(KEY_LAST_SYNCED_ENTITY_IDS, emptySet()).orEmpty().toSet()
 

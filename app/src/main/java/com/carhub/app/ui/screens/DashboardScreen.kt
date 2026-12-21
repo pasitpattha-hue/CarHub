@@ -34,6 +34,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.Emergency
@@ -41,6 +42,8 @@ import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.GpsNotFixed
 import androidx.compose.material.icons.filled.LocalGasStation
 import androidx.compose.material.icons.filled.LocalParking
+import androidx.compose.material.icons.filled.Navigation
+import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
@@ -51,6 +54,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -87,8 +91,16 @@ import com.carhub.app.ui.components.CarHubCockpitMapCard
 import com.carhub.app.ui.components.CarHubNowPlayingCard
 import com.carhub.app.ui.components.CarTouchNumpadDialog
 import com.carhub.app.ui.components.DrivingSummaryChartCard
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.carhub.app.domain.OsmRoadContributorEngine
+import com.carhub.app.domain.OsrmNavigationEngine
+import com.carhub.app.service.CarHubNavigator
+import com.carhub.app.service.NavStatus
+import com.carhub.app.ui.components.DestinationsSheet
+import com.carhub.app.ui.components.FrequentPlaceEditDialog
 import com.carhub.app.ui.components.NumpadPreset
 import com.carhub.app.ui.components.OdoDialogRequest
+import com.carhub.app.ui.components.PlaceDraft
 import com.carhub.app.ui.components.buildOdoCalibrationPreview
 import com.carhub.app.ui.components.formatNumpadInitialValue
 import com.carhub.app.ui.viewmodel.CarHubTab
@@ -115,6 +127,10 @@ fun DashboardScreen(
     onEnableHeadUnitAutoTrip: () -> Unit,
     onSyncCloudNow: () -> Unit = {},
     onCaptureWitness1584: () -> Unit = {},
+    onSaveFrequentPlace: (PlaceDraft) -> String = { "" },
+    onDeleteFrequentPlace: (String) -> Unit = {},
+    onMarkPlaceOsmSubmitted: (String) -> Unit = {},
+    onDismissPlaceCandidate: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     val vehicle = state.activeVehicle
@@ -128,8 +144,11 @@ fun DashboardScreen(
     var odoDialogRequest by remember { mutableStateOf<OdoDialogRequest?>(null) }
     var showQuickTollDialog by remember { mutableStateOf(false) }
     var showAnalyticsOnRight by remember { mutableStateOf(false) }
+    var showPhoneDestinations by remember { mutableStateOf(false) }
+    var phoneEditingPlaceDraft by remember { mutableStateOf<PlaceDraft?>(null) }
     var elapsedSec by remember { mutableLongStateOf(0L) }
     var standbyGpsSpeedKmh by remember { mutableDoubleStateOf(0.0) }
+    val navState by CarHubNavigator.state.collectAsStateWithLifecycle()
 
     fun openOdoDialog(isAfterParking: Boolean) {
         val activeVeh = vehicle ?: return
@@ -232,6 +251,10 @@ fun DashboardScreen(
                         onParkNow = { parkAndPromptOdo(stopActiveTripIfRecording = true) },
                         onFuelNow = { onNavigate(CarHubTab.FUEL) },
                         onCaptureWitness1584 = onCaptureWitness1584,
+                        onSaveFrequentPlace = onSaveFrequentPlace,
+                        onDeleteFrequentPlace = onDeleteFrequentPlace,
+                        onMarkPlaceOsmSubmitted = onMarkPlaceOsmSubmitted,
+                        onDismissPlaceCandidate = onDismissPlaceCandidate,
                         modifier = Modifier.fillMaxSize(),
                     )
                 } else {
@@ -313,6 +336,10 @@ fun DashboardScreen(
             onParkNow = { parkAndPromptOdo(stopActiveTripIfRecording = true) },
             onFuelNow = { onNavigate(CarHubTab.FUEL) },
             onCaptureWitness1584 = onCaptureWitness1584,
+            onSaveFrequentPlace = onSaveFrequentPlace,
+            onDeleteFrequentPlace = onDeleteFrequentPlace,
+            onMarkPlaceOsmSubmitted = onMarkPlaceOsmSubmitted,
+            onDismissPlaceCandidate = onDismissPlaceCandidate,
             modifier = Modifier.fillMaxSize().padding(10.dp),
         )
     } else {
@@ -339,6 +366,49 @@ fun DashboardScreen(
                 val maintSpentThisCar = state.maintenanceLogs.sumOf { it.totalCost }
                 val tollsSpentThisCar = state.tollsOther.sumOf { it.amount }
                 val totalInvestedThisCar = fuelSpentThisCar + maintSpentThisCar + tollsSpentThisCar
+
+                if (navState.status != NavStatus.IDLE) {
+                    item {
+                        val progress = navState.progress
+                        val titleText = when (navState.status) {
+                            NavStatus.ACTIVE -> if (progress != null) {
+                                "${OsrmNavigationEngine.thaiInstruction(progress.nextStep)} (${OsrmNavigationEngine.formatDistanceTh(progress.distanceToNextStepM)})"
+                            } else navState.destLabel
+                            else -> navState.message ?: navState.destLabel
+                        }
+                        val detailText = if (navState.status == NavStatus.ACTIVE && progress != null) {
+                            val eta = OsrmNavigationEngine.formatEta(progress.remainingS, System.currentTimeMillis())
+                            "${OsrmNavigationEngine.formatDistanceTh(progress.remainingM)} • ${OsrmNavigationEngine.formatDurationTh(progress.remainingS)} • ถึง $eta • ${navState.destLabel}"
+                        } else navState.destLabel
+                        Card(
+                            colors = CardDefaults.cardColors(
+                                containerColor = when (navState.status) {
+                                    NavStatus.ARRIVED -> Color(0xFF0A2417)
+                                    NavStatus.ERROR -> MaterialTheme.colorScheme.errorContainer
+                                    else -> MaterialTheme.colorScheme.primaryContainer
+                                },
+                            ),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(Icons.Default.Navigation, contentDescription = null, modifier = Modifier.size(20.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(titleText, fontWeight = FontWeight.ExtraBold, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    if (detailText.isNotBlank()) {
+                                        Text(detailText, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                                IconButton(onClick = { CarHubNavigator.stop() }) {
+                                    Icon(Icons.Default.Close, contentDescription = "หยุดนำทาง")
+                                }
+                            }
+                        }
+                    }
+                }
 
                 if (!homeArrivalName.isNullOrBlank()) {
                     item {
@@ -691,6 +761,24 @@ fun DashboardScreen(
                                 Text("🚨 ล็อก 1584", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
                             }
                         }
+                        FilledTonalButton(
+                            onClick = { showPhoneDestinations = true },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
+                        ) {
+                            Icon(Icons.Default.Place, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (state.placeCandidates.isNotEmpty()) {
+                                    "นำทาง OSRM / สถานที่ไปบ่อย (แนะนำ ${state.placeCandidates.size})"
+                                } else {
+                                    "นำทาง OSRM / สถานที่ไปบ่อย"
+                                },
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }
@@ -767,6 +855,52 @@ fun DashboardScreen(
                 onLogQuickToll(cat, title, amount, LocalDate.now().toString(), "Quick logged from Cockpit")
                 showQuickTollDialog = false
             },
+        )
+    }
+
+    if (showPhoneDestinations) {
+        val activeSpot = activeSpotForMap
+        DestinationsSheet(
+            carLat = state.activeDrive.lastLat,
+            carLng = state.activeDrive.lastLng,
+            frequentPlaces = state.frequentPlaces,
+            placeCandidates = state.placeCandidates,
+            parkingLat = activeSpot?.lat,
+            parkingLng = activeSpot?.lng,
+            parkingLabel = activeSpot?.floorZonePillar,
+            onNavigate = { lat, lng, label ->
+                showPhoneDestinations = false
+                CarHubNavigator.start(context, lat, lng, label, state.activeDrive.lastLat, state.activeDrive.lastLng)
+            },
+            onEditPlace = { draft ->
+                showPhoneDestinations = false
+                phoneEditingPlaceDraft = draft
+            },
+            onDismissCandidate = onDismissPlaceCandidate,
+            onDismiss = { showPhoneDestinations = false },
+        )
+    }
+
+    phoneEditingPlaceDraft?.let { draft ->
+        FrequentPlaceEditDialog(
+            draft = draft,
+            onSave = onSaveFrequentPlace,
+            onDelete = if (draft.existingId != null) onDeleteFrequentPlace else null,
+            onContributeOsm = { id, savedDraft ->
+                onMarkPlaceOsmSubmitted(id)
+                val tags = OsmRoadContributorEngine.buildPlaceOsmTags(
+                    name = savedDraft.name,
+                    categoryKey = savedDraft.categoryKey,
+                    note = savedDraft.note,
+                )
+                OsmRoadContributorEngine.openOsmEditorForPlace(context, savedDraft.lat, savedDraft.lng, tags)
+                phoneEditingPlaceDraft = null
+            },
+            onNavigate = { target ->
+                phoneEditingPlaceDraft = null
+                CarHubNavigator.start(context, target.lat, target.lng, target.name.ifBlank { "จุดหมาย" }, state.activeDrive.lastLat, state.activeDrive.lastLng)
+            },
+            onDismiss = { phoneEditingPlaceDraft = null },
         )
     }
 }
@@ -1502,6 +1636,10 @@ private fun MinimalFourRowCarCockpit(
     onParkNow: () -> Unit,
     onFuelNow: () -> Unit,
     onCaptureWitness1584: () -> Unit = {},
+    onSaveFrequentPlace: (PlaceDraft) -> String = { "" },
+    onDeleteFrequentPlace: (String) -> Unit = {},
+    onMarkPlaceOsmSubmitted: (String) -> Unit = {},
+    onDismissPlaceCandidate: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val isDarkCockpit = MaterialTheme.colorScheme.surface.luminance() < 0.5f
@@ -1647,6 +1785,12 @@ private fun MinimalFourRowCarCockpit(
                 onRequestLocationPermission = onRequestLocationPermission,
                 onOpenLocationSettings = onOpenLocationSettings,
                 onStandbySpeedChange = onStandbySpeedChange,
+                frequentPlaces = state.frequentPlaces,
+                placeCandidates = state.placeCandidates,
+                onSaveFrequentPlace = onSaveFrequentPlace,
+                onDeleteFrequentPlace = onDeleteFrequentPlace,
+                onMarkPlaceOsmSubmitted = onMarkPlaceOsmSubmitted,
+                onDismissPlaceCandidate = onDismissPlaceCandidate,
                 modifier = Modifier.fillMaxSize(),
             )
 

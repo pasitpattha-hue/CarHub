@@ -1484,6 +1484,7 @@ fun SettingsScreen(
     }
 
     fun LazyListScope.geofenceManagementItems() {
+        val safeZones = state.geofences.filter { it.labelType != GeofenceLabelType.FREQUENT }
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1491,7 +1492,7 @@ fun SettingsScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "พื้นที่บ้าน / ที่ทำงาน (${state.geofences.size})",
+                    text = "พื้นที่บ้าน / ที่ทำงาน (${safeZones.size})",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                 )
@@ -1507,7 +1508,7 @@ fun SettingsScreen(
             }
         }
 
-        if (state.geofences.isEmpty()) {
+        if (safeZones.isEmpty()) {
             item {
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Row(
@@ -1535,7 +1536,7 @@ fun SettingsScreen(
                 }
             }
         } else {
-            items(state.geofences, key = { it.id }) { g ->
+            items(safeZones, key = { it.id }) { g ->
                 val isDemo = SeedFixtures.isDemoId(g.id)
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Row(

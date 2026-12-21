@@ -369,6 +369,20 @@ fun CarHubMainScreen(
                         }
                     },
                     onCaptureWitness1584 = captureWitnessAction,
+                    onSaveFrequentPlace = { draft ->
+                        viewModel.saveFrequentPlace(
+                            existingId = draft.existingId,
+                            name = draft.name,
+                            lat = draft.lat,
+                            lng = draft.lng,
+                            categoryKey = draft.categoryKey,
+                            note = draft.note,
+                            candidateKey = draft.candidateKey,
+                        )
+                    },
+                    onDeleteFrequentPlace = viewModel::deleteGeofence,
+                    onMarkPlaceOsmSubmitted = viewModel::markPlaceOsmSubmitted,
+                    onDismissPlaceCandidate = viewModel::dismissPlaceCandidate,
                 )
 
                 CarHubTab.FUEL -> FuelLogScreen(

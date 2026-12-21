@@ -877,7 +877,8 @@ export function mergeRemoteSheetsIntoYearData(
       const geofenceId = m.geofenceid || m.id;
       if (!geofenceId) return null;
       const kindRaw = (m.kind || 'other').toLowerCase();
-      const kind: Geofence['kind'] = kindRaw === 'home' || kindRaw === 'work' ? kindRaw : 'other';
+      const kind: Geofence['kind'] =
+        kindRaw === 'home' || kindRaw === 'work' || kindRaw === 'frequent' ? kindRaw : 'other';
       return {
         geofenceId,
         name: m.name || 'พื้นที่',
@@ -885,7 +886,11 @@ export function mergeRemoteSheetsIntoYearData(
         lat: toNum(m.lat, 0),
         lng: toNum(m.lng, 0),
         radiusMeters: toNum(m.radiusmeters, 150),
-        suppressParkingAlert: toBool(m.suppressparkingalert, true),
+        suppressParkingAlert: toBool(m.suppressparkingalert, kind !== 'frequent'),
+        category: m.category || '',
+        note: m.note || '',
+        osmSubmittedAt: m.osmsubmittedat || '',
+        updatedAt: m.updatedat || '',
       };
     })
     .filter((g): g is Geofence => g !== null);

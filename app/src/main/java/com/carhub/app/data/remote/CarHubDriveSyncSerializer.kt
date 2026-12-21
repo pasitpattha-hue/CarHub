@@ -211,6 +211,7 @@ object CarHubDriveSyncSerializer {
         "id" to id, "name" to name, "labelType" to labelType.name, "lat" to lat, "lng" to lng,
         "radiusMeters" to radiusMeters, "suppressParkingNotification" to suppressParkingNotification,
         "isActive" to isActive, "updatedAt" to updatedAt,
+        "placeCategory" to placeCategory, "placeNote" to placeNote, "osmSubmittedAt" to osmSubmittedAt,
     )
 
     private fun HubOutboxEntity.toHubOutboxEvent(): HubOutboxEvent = HubOutboxEvent(

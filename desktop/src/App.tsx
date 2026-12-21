@@ -65,6 +65,7 @@ import type {
   DtcLog,
   EmergencyDoc,
   FuelLog,
+  Geofence,
   MaintenanceLog,
   MaintenanceSchedule,
   ObdTelemetry,
@@ -548,6 +549,39 @@ export function App() {
       ...yr,
       emergencyDocs: [...yr.emergencyDocs, doc],
     }));
+  };
+
+  const handleSaveGeofence = (geo: Geofence) => {
+    const stamped: Geofence = { ...geo, updatedAt: new Date().toISOString() };
+    const nextGeos = currentYearData.geofences.some((g) => g.geofenceId === stamped.geofenceId)
+      ? currentYearData.geofences.map((g) => (g.geofenceId === stamped.geofenceId ? stamped : g))
+      : [...currentYearData.geofences, stamped];
+    const nextYear: CarHubYearData = { ...currentYearData, geofences: nextGeos };
+    mutateActiveYear((yr) => ({
+      ...yr,
+      geofences: yr.geofences.some((g) => g.geofenceId === stamped.geofenceId)
+        ? yr.geofences.map((g) => (g.geofenceId === stamped.geofenceId ? stamped : g))
+        : [...yr.geofences, stamped],
+    }));
+    if (isCloudConfigured) {
+      void handleSync(undefined, undefined, false, nextYear);
+    }
+  };
+
+  const handleDeleteGeofence = (geofenceId: string) => {
+    addDeletedSyncIds([geofenceId]);
+    const nextYear: CarHubYearData = {
+      ...currentYearData,
+      geofences: currentYearData.geofences.filter((g) => g.geofenceId !== geofenceId),
+    };
+    mutateActiveYear((yr) => ({
+      ...yr,
+      geofences: yr.geofences.filter((g) => g.geofenceId !== geofenceId),
+    }));
+    showToast('ลบสถานที่แล้ว', 'info');
+    if (isCloudConfigured) {
+      void handleSync(undefined, undefined, false, nextYear);
+    }
   };
 
   const handleDeleteEmergencyDoc = (docId: string) => {
@@ -1143,6 +1177,8 @@ export function App() {
             onAddEmergencyDoc={handleAddEmergencyDoc}
             onDeleteEmergencyDoc={handleDeleteEmergencyDoc}
             onAddTaxInsuranceReminder={handleAddTaxInsuranceReminder}
+            onSaveGeofence={handleSaveGeofence}
+            onDeleteGeofence={handleDeleteGeofence}
             onToast={showToast}
           />
         )}

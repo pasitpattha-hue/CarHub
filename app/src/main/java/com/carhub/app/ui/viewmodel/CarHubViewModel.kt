@@ -49,6 +49,8 @@ import com.carhub.app.domain.FuelCalculationResult
 import com.carhub.app.domain.FuelConsumptionEngine
 import com.carhub.app.domain.FuelioImportResult
 import com.carhub.app.domain.FuelioImporter
+import com.carhub.app.domain.FrequentPlacesEngine
+import com.carhub.app.domain.PlaceCandidate
 import com.carhub.app.domain.MaintenanceForecastEngine
 import com.carhub.app.domain.MockObdAdapter
 import com.carhub.app.domain.ObdConnectionProfile
@@ -161,6 +163,10 @@ data class CarHubUiState(
     val dvrFolderUri: String = "",
     val headUnitLanHost: String = "",
     val localLanIps: List<String> = emptyList(),
+    /** Saved FREQUENT places ranked by real visit count (place, visits). */
+    val frequentPlaces: List<Pair<GeofenceEntity, Int>> = emptyList(),
+    /** Auto-detected repeated parking spots waiting for the driver to confirm & name. */
+    val placeCandidates: List<PlaceCandidate> = emptyList(),
 ) {
     val activeVehicle: VehicleEntity?
         get() = vehicles.firstOrNull { it.id == selectedVehicleId } ?: vehicles.firstOrNull()
@@ -206,6 +212,7 @@ private data class TransientState(
     val dvrFolderUri: String = "",
     val headUnitLanHost: String = "",
     val localLanIps: List<String> = emptyList(),
+    val dismissedPlaceKeys: Set<String> = emptySet(),
 )
 
 private data class AutomationBundle(
@@ -242,6 +249,7 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
             autoCaptureTollNotifications = CarHubAutomationPrefs.isAutoCaptureTollNotificationsEnabled(application),
             dvrFolderUri = CarHubAutomationPrefs.getDvrFolderTreeUri(application),
             headUnitLanHost = CarHubAutomationPrefs.getHeadUnitLanHost(application),
+            dismissedPlaceKeys = CarHubAutomationPrefs.getDismissedPlaceCandidateKeys(application),
         )
     )
     private val mockObdAdapter = MockObdAdapter()
@@ -633,6 +641,12 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
             dvrFolderUri = tr.dvrFolderUri,
             headUnitLanHost = tr.headUnitLanHost,
             localLanIps = tr.localLanIps,
+            frequentPlaces = FrequentPlacesEngine.rankPlaces(global.third, b.parking),
+            placeCandidates = FrequentPlacesEngine.detectCandidates(
+                parkingLogs = b.parking,
+                places = global.third,
+                dismissedKeys = tr.dismissedPlaceKeys,
+            ),
         )
     }.stateIn(
         scope = viewModelScope,
@@ -2142,6 +2156,73 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
             transientFlow.value = transientFlow.value.copy(statusBanner = "ลบ Geofence แล้ว")
             triggerBackgroundAutoPush(activeYearFlow.value)
         }
+    }
+
+    /**
+     * Creates or updates a FREQUENT place (never suppresses parking alerts, never clips OSM GPX).
+     * Returns the place id synchronously so the caller can chain an OSM contribution.
+     */
+    fun saveFrequentPlace(
+        existingId: String?,
+        name: String,
+        lat: Double,
+        lng: Double,
+        categoryKey: String,
+        note: String,
+        candidateKey: String? = null,
+    ): String {
+        val id = existingId ?: "geo_place_${UUID.randomUUID().toString().take(8)}"
+        viewModelScope.launch(Dispatchers.IO) {
+            val existing = existingId?.let { eid -> dao.getAllGeofences().firstOrNull { it.id == eid } }
+            val nowIso = Instant.now().toString()
+            dao.upsertGeofence(
+                (existing ?: GeofenceEntity(
+                    id = id,
+                    name = name,
+                    labelType = GeofenceLabelType.FREQUENT,
+                    lat = lat,
+                    lng = lng,
+                    radiusMeters = FrequentPlacesEngine.DEFAULT_PLACE_RADIUS_M,
+                    suppressParkingNotification = false,
+                    updatedAt = nowIso,
+                )).copy(
+                    name = name.trim().ifBlank { "สถานที่ไปบ่อย" },
+                    labelType = GeofenceLabelType.FREQUENT,
+                    lat = lat,
+                    lng = lng,
+                    suppressParkingNotification = false,
+                    isActive = true,
+                    placeCategory = categoryKey,
+                    placeNote = note.trim(),
+                    updatedAt = nowIso,
+                )
+            )
+            if (!candidateKey.isNullOrBlank()) {
+                CarHubAutomationPrefs.addDismissedPlaceCandidateKey(getApplication(), candidateKey)
+                transientFlow.value = transientFlow.value.copy(
+                    dismissedPlaceKeys = transientFlow.value.dismissedPlaceKeys + candidateKey,
+                )
+            }
+            transientFlow.value = transientFlow.value.copy(statusBanner = "บันทึกสถานที่ไปบ่อย \"${name.trim()}\" แล้ว")
+            triggerBackgroundAutoPush(activeYearFlow.value)
+        }
+        return id
+    }
+
+    fun markPlaceOsmSubmitted(placeId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val existing = dao.getAllGeofences().firstOrNull { it.id == placeId } ?: return@launch
+            val nowIso = Instant.now().toString()
+            dao.upsertGeofence(existing.copy(osmSubmittedAt = nowIso, updatedAt = nowIso))
+            triggerBackgroundAutoPush(activeYearFlow.value)
+        }
+    }
+
+    fun dismissPlaceCandidate(candidateKey: String) {
+        CarHubAutomationPrefs.addDismissedPlaceCandidateKey(getApplication(), candidateKey)
+        transientFlow.value = transientFlow.value.copy(
+            dismissedPlaceKeys = transientFlow.value.dismissedPlaceKeys + candidateKey,
+        )
     }
 
     fun deleteEmergencyDoc(docId: String) {

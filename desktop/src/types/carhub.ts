@@ -197,11 +197,15 @@ export interface EmergencyDoc {
 export interface Geofence {
   geofenceId: string;
   name: string;
-  kind: 'home' | 'work' | 'other';
+  kind: 'home' | 'work' | 'frequent' | 'other';
   lat: number;
   lng: number;
   radiusMeters: number;
   suppressParkingAlert: boolean;
+  category?: string;
+  note?: string;
+  osmSubmittedAt?: string;
+  updatedAt?: string;
 }
 
 export interface HubLedgerEvent {

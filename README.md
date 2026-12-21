@@ -1,6 +1,6 @@
-# CarHub — Smart In-Car Cockpit, Telemetry & Maintenance Suite (v1.4.0)
+# CarHub — Smart In-Car Cockpit, Telemetry & Maintenance Suite (v1.5.0)
 
-![Release](https://img.shields.io/badge/Version-v1.4.0-10B981?style=flat-square)
+![Release](https://img.shields.io/badge/Version-v1.5.0-10B981?style=flat-square)
 ![Architecture](https://img.shields.io/badge/Architecture-Local--First%20%E2%80%A2%20Zero%20Server-0EA5E9?style=flat-square)
 ![Android](https://img.shields.io/badge/Android-10--15%20%2B%20Head%20Unit%20%2B%20Android%20Auto-3DDC84?style=flat-square)
 ![Desktop](https://img.shields.io/badge/Desktop-Windows%20Electron%20%2B%20React%2019-6366F1?style=flat-square)
@@ -47,6 +47,8 @@
 - **⛓️🚨 ล็อกหลักฐาน Hash-Chain & แจ้งขนส่ง 1584 + OpenStreetMap (`v1.4.0`)**
   - แตะ **`🚨 ล็อก 1584`** บนหน้าจอรถ ระบบจะดึงคลิปจากโฟลเดอร์ **360° DVR / กล้องหน้ารถ** ตัดช่วงเหตุการณ์ `20 วินาที` แคปภาพนิ่ง คำนวณ **SHA-256 Hash-Chain + Android Keystore ECDSA Signature** กันปลอมแปลง แล้วซิงค์เข้ามือถือผ่าน **Wi-Fi Direct LAN (`:4186`)** หรือ **Google Drive ส่วนตัว** ให้ **Gemini AI** อ่านทะเบียน/ข้อหา และกดส่ง **LINE `@1584DLT`** หรือ **อีเมล `1584`** ได้จากมือถือทันที
   - บันทึกเส้นทาง **`.GPX` (ตัดเขตบ้าน/ที่ทำงาน 200 ม. อัตโนมัติ)** และปุ่มปักหมุด **ที่จอดรถจริง (`underground` / `multi-storey` / ค่าจอด)** ช่วยปรับปรุงแผนที่ **OpenStreetMap** ได้ใน 1 แตะ
+- **🗺️ นำทาง OSRM ในแอป + สถานที่ไปบ่อย + เพิ่มสถานที่ขึ้น OpenStreetMap (`v1.5.0`)**
+  - วาดเส้นทาง บอกเลี้ยวภาษาไทย ระยะทาง/เวลาถึง (ETA) และคำนวณใหม่เมื่อออกนอกเส้นทางด้วย **OSRM** ในแอปเอง (ทั้งจอรถ มือถือ และ Android Auto — ไม่ต้องสลับไปแอปอื่น) พร้อมตรวจจับสถานที่ที่ไปซ้ำอัตโนมัติ แตะค้างบนแผนที่เพื่อปักหมุดตั้งชื่อ/ประเภท/รายละเอียด และเปิด **OSM iD editor** พร้อมคัดลอกแท็กให้เมื่อจุดนั้นยังไม่มีชื่อบนแผนที่
 
 ---
 

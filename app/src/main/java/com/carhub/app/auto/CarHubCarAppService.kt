@@ -15,7 +15,6 @@ import android.graphics.Path
 import android.graphics.Rect
 import android.location.Location
 import android.location.LocationManager
-import android.net.Uri
 import androidx.car.app.AppManager
 import androidx.car.app.CarAppService
 import androidx.car.app.CarContext
@@ -28,6 +27,7 @@ import androidx.car.app.connection.CarConnection
 import androidx.car.app.model.Action
 import androidx.car.app.model.ActionStrip
 import androidx.car.app.model.CarIcon
+import androidx.car.app.model.DateTimeWithZone
 import androidx.car.app.model.Distance
 import androidx.car.app.model.ItemList
 import androidx.car.app.model.ListTemplate
@@ -37,6 +37,7 @@ import androidx.car.app.navigation.model.Maneuver
 import androidx.car.app.navigation.model.NavigationTemplate
 import androidx.car.app.navigation.model.RoutingInfo
 import androidx.car.app.navigation.model.Step
+import androidx.car.app.navigation.model.TravelEstimate
 import androidx.car.app.validation.HostValidator
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.IconCompat
@@ -56,16 +57,24 @@ import com.carhub.app.data.model.TriggerSource
 import com.carhub.app.data.model.formatMoney2Dec
 import com.carhub.app.data.model.roundMoney
 import com.carhub.app.data.remote.CarHubCloudSyncClient
+import com.carhub.app.domain.FrequentPlacesEngine
 import com.carhub.app.domain.FuelConsumptionEngine
 import com.carhub.app.domain.MaintenanceForecastEngine
+import com.carhub.app.domain.NavPoint
+import com.carhub.app.domain.NavStep
+import com.carhub.app.domain.OsrmNavigationEngine
 import com.carhub.app.domain.ParkingAndGeofenceEngine
 import com.carhub.app.service.AndroidAutoStatus
 import com.carhub.app.service.CarHubAutomationPrefs
+import com.carhub.app.service.CarHubNavigator
 import com.carhub.app.service.DriveTriggerLauncher
 import com.carhub.app.service.HomeArrivalOdoPrompter
 import com.carhub.app.service.LiveDriveBus
+import com.carhub.app.service.NavStatus
+import com.carhub.app.service.NavigationState
 import com.carhub.app.service.ParkingAutoSaver
 import com.carhub.app.service.PendingHomeOdoPrompt
+import java.util.TimeZone
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
@@ -118,6 +127,7 @@ class CarHubSurfaceMapRenderer(
     private var surfaceContainer: SurfaceContainer? = null
     private var visibleArea: Rect? = null
     private val breadcrumbPoints = ArrayDeque<Pair<Double, Double>>(64)
+    private var navRoutePoints: List<NavPoint> = emptyList()
     private var isParkedPinActive: Boolean = false
 
     fun recordPoint(lat: Double?, lng: Double?, isRecording: Boolean) {
@@ -129,6 +139,11 @@ class CarHubSurfaceMapRenderer(
             }
         }
         isParkedPinActive = !isRecording && breadcrumbPoints.isNotEmpty()
+        drawFrame()
+    }
+
+    fun setRoute(points: List<NavPoint>) {
+        navRoutePoints = points
         drawFrame()
     }
 
@@ -226,7 +241,31 @@ class CarHubSurfaceMapRenderer(
                 style = Paint.Style.STROKE
                 strokeCap = Paint.Cap.ROUND
             }
-            if (breadcrumbPoints.size >= 2) {
+            // Active OSRM route polyline (projected around latest car location or route start)
+            if (navRoutePoints.size >= 2) {
+                val anchorLat = breadcrumbPoints.lastOrNull()?.first ?: navRoutePoints.first().lat
+                val anchorLng = breadcrumbPoints.lastOrNull()?.second ?: navRoutePoints.first().lng
+                val scale = 85_000.0
+                val navPath = Path()
+                navRoutePoints.forEachIndexed { index, pt ->
+                    val px = (cx + ((pt.lng - anchorLng) * scale).toFloat()).coerceIn(16f, w - 16f)
+                    val py = (cy - ((pt.lat - anchorLat) * scale).toFloat()).coerceIn(16f, h - 16f)
+                    if (index == 0) navPath.moveTo(px, py) else navPath.lineTo(px, py)
+                }
+                val osrmPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = AndroidColor.parseColor("#38BDF8")
+                    strokeWidth = 10f
+                    style = Paint.Style.STROKE
+                    strokeCap = Paint.Cap.ROUND
+                    strokeJoin = Paint.Join.ROUND
+                }
+                canvas.drawPath(navPath, osrmPaint)
+                val endPt = navRoutePoints.last()
+                val ex = (cx + ((endPt.lng - anchorLng) * scale).toFloat()).coerceIn(20f, w - 20f)
+                val ey = (cy - ((endPt.lat - anchorLat) * scale).toFloat()).coerceIn(20f, h - 20f)
+                canvas.drawCircle(ex, ey, 14f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = AndroidColor.parseColor("#EF4444"); style = Paint.Style.FILL })
+                canvas.drawCircle(ex, ey, 14f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = AndroidColor.WHITE; strokeWidth = 3f; style = Paint.Style.STROKE })
+            } else if (breadcrumbPoints.size >= 2) {
                 val pts = breadcrumbPoints.toList()
                 val anchor = pts.last()
                 val trail = Path()
@@ -360,6 +399,7 @@ class CarHubCockpitNavScreen(
     private var lastFuelPricePerLiter: Double = 35.50
     private var isRecordingGps: Boolean = false
     private var arrivedHomeName: String? = null
+    private var navState: NavigationState = CarHubNavigator.state.value
 
     init {
         lifecycleScope.launch {
@@ -371,6 +411,15 @@ class CarHubCockpitNavScreen(
                     if (drive.isRecording && baseConfirmedOdoKm > 0.0) {
                         liveEstOdoKm = roundMoney(baseConfirmedOdoKm + drive.estimatedOdoKmDelta)
                     }
+                    invalidate()
+                }
+            }
+        }
+        lifecycleScope.launch {
+            CarHubNavigator.state.collect { ns ->
+                mapRenderer.setRoute(ns.route?.points.orEmpty())
+                withContext(Dispatchers.Main) {
+                    navState = ns
                     invalidate()
                 }
             }
@@ -419,26 +468,63 @@ class CarHubCockpitNavScreen(
     }
 
     override fun onGetTemplate(): Template {
-        val statusPrefix = when {
-            !arrivedHomeName.isNullOrBlank() -> "ถึง $arrivedHomeName"
-            isRecordingGps -> "● GPS Live"
-            else -> "พร้อมบันทึก"
+        val activeNav = navState
+        val progress = activeNav.progress
+        val isActiveNav = activeNav.status == NavStatus.ACTIVE && progress != null
+
+        val routingInfo = if (isActiveNav) {
+            val nextStep = progress.nextStep
+            val stepText = OsrmNavigationEngine.thaiInstruction(nextStep)
+            val road = nextStep?.roadName?.ifBlank { activeNav.destLabel } ?: activeNav.destLabel
+            val step = Step.Builder(stepText)
+                .setManeuver(mapOsrmStepToCarManeuver(nextStep))
+                .setRoad(road)
+                .build()
+            val dist = toCarDistance(progress.distanceToNextStepM)
+            RoutingInfo.Builder()
+                .setCurrentStep(step, dist)
+                .build()
+        } else {
+            val statusPrefix = when {
+                activeNav.status == NavStatus.ARRIVED -> "ถึง ${activeNav.destLabel}"
+                activeNav.status == NavStatus.ROUTING -> "กำลังคำนวณเส้นทาง..."
+                !arrivedHomeName.isNullOrBlank() -> "ถึง $arrivedHomeName"
+                isRecordingGps -> "● GPS Live"
+                else -> "พร้อมบันทึก"
+            }
+            val odoLine = "ODO : ${"%,.0f".format(baseConfirmedOdoKm)}  |  ODO Est : ${"%,.0f".format(liveEstOdoKm)}"
+            val step = Step.Builder("$statusPrefix • $odoLine")
+                .setManeuver(Maneuver.Builder(Maneuver.TYPE_STRAIGHT).build())
+                .setRoad(activeVehicleName)
+                .build()
+            val deltaKm = (liveEstOdoKm - baseConfirmedOdoKm).coerceAtLeast(0.0)
+            RoutingInfo.Builder()
+                .setCurrentStep(step, Distance.create(deltaKm, Distance.UNIT_KILOMETERS))
+                .build()
         }
-        val odoLine = "ODO : ${"%,.0f".format(baseConfirmedOdoKm)}  |  ODO Est : ${"%,.0f".format(liveEstOdoKm)}"
-        val step = Step.Builder("$statusPrefix • $odoLine")
-            .setManeuver(Maneuver.Builder(Maneuver.TYPE_STRAIGHT).build())
-            .setRoad(activeVehicleName)
-            .build()
-        val deltaKm = (liveEstOdoKm - baseConfirmedOdoKm).coerceAtLeast(0.0)
-        val routingInfo = RoutingInfo.Builder()
-            .setCurrentStep(step, Distance.create(deltaKm, Distance.UNIT_KILOMETERS))
-            .build()
 
         val actionStrip = ActionStrip.Builder()
             .addAction(
                 Action.Builder()
                     .setTitle("จอดรถ")
                     .setOnClickListener { handleParkOnAuto() }
+                    .build()
+            )
+            .addAction(
+                Action.Builder()
+                    .setTitle(if (activeNav.isNavigating) "หยุดนำทาง" else "ไปบ่อย")
+                    .setOnClickListener {
+                        if (activeNav.isNavigating) {
+                            CarHubNavigator.stop()
+                        } else {
+                            screenManager.push(
+                                CarHubFrequentPlacesScreen(
+                                    carContext = carContext,
+                                    onSelected = { invalidate() },
+                                )
+                            )
+                        }
+                    }
                     .build()
             )
             .addAction(
@@ -479,10 +565,22 @@ class CarHubCockpitNavScreen(
             )
             .build()
 
-        return NavigationTemplate.Builder()
+        val navBuilder = NavigationTemplate.Builder()
             .setNavigationInfo(routingInfo)
             .setActionStrip(actionStrip)
-            .build()
+        if (isActiveNav) {
+            val remDist = toCarDistance(progress.remainingM)
+            val remSec = progress.remainingS.toLong().coerceAtLeast(1L)
+            val arrivalMs = System.currentTimeMillis() + remSec * 1000L
+            val estimate = TravelEstimate.Builder(
+                remDist,
+                DateTimeWithZone.create(arrivalMs, TimeZone.getDefault()),
+            )
+                .setRemainingTimeSeconds(remSec)
+                .build()
+            navBuilder.setDestinationTravelEstimate(estimate)
+        }
+        return navBuilder.build()
     }
 
     @SuppressLint("MissingPermission")
@@ -671,7 +769,9 @@ class CarHubHomeScreen(
     private var tripStatusText = "พร้อมบันทึกอัตโนมัติ — แตะเพื่อเริ่มทริป"
     private var parkingSummaryText = "แตะเพื่อบันทึกพิกัด GPS ปัจจุบัน"
     private var navigateSummaryText = "ยังไม่มีจุดจอดที่บันทึก"
-    private var activeParkingUri: String? = null
+    private var activeParkingLat: Double? = null
+    private var activeParkingLng: Double? = null
+    private var activeParkingLabel: String = "จุดจอดรถ"
     private var maintenanceAlertText = "กำลังตรวจสอบรายการเช็กระยะ & PSI..."
     private var obdAndMarkerText = "ซิงค์ Google Sheets / ปักหมุดล้างรถ-ทางด่วน"
     private var homePromptSnapshot: PendingHomeOdoPrompt? = null
@@ -731,7 +831,9 @@ class CarHubHomeScreen(
             val nextTripStatusText: String
             val nextParkingSummaryText: String
             val nextNavigateSummaryText: String
-            val nextActiveParkingUri: String?
+            val nextActiveParkingLat: Double?
+            val nextActiveParkingLng: Double?
+            val nextActiveParkingLabel: String
             val nextMaintenanceAlertText: String
             val nextObdAndMarkerText: String
 
@@ -776,12 +878,16 @@ class CarHubHomeScreen(
                         "${"%.4f".format(activeSpot.lat)}, ${"%.4f".format(activeSpot.lng)}"
                     }
                     nextParkingSummaryText = "บันทึกล่าสุด: $spotLabel • แตะเพื่อบันทึกพิกัดใหม่"
-                    nextNavigateSummaryText = "นำทางเดินไปรถ ($spotLabel)"
-                    nextActiveParkingUri = "geo:${activeSpot.lat},${activeSpot.lng}"
+                    nextNavigateSummaryText = "นำทาง OSRM ไปรถ ($spotLabel)"
+                    nextActiveParkingLat = activeSpot.lat
+                    nextActiveParkingLng = activeSpot.lng
+                    nextActiveParkingLabel = spotLabel
                 } else {
                     nextParkingSummaryText = "แตะเพื่อบันทึกพิกัด GPS ปัจจุบัน"
                     nextNavigateSummaryText = "ยังไม่มีจุดจอดที่บันทึก"
-                    nextActiveParkingUri = null
+                    nextActiveParkingLat = null
+                    nextActiveParkingLng = null
+                    nextActiveParkingLabel = "จุดจอดรถ"
                 }
 
                 val latestObd = dao.getObdTelemetryByYear(year).firstOrNull { it.vehicleId == primary.id }
@@ -801,7 +907,9 @@ class CarHubHomeScreen(
                 nextTripStatusText = "เพิ่มรถยนต์ในแอป CarHub บนมือถือเพื่อใช้งาน"
                 nextParkingSummaryText = "ต้องเพิ่มรถอย่างน้อย 1 คันก่อนบันทึกที่จอด"
                 nextNavigateSummaryText = "ยังไม่มีจุดจอดที่บันทึก"
-                nextActiveParkingUri = null
+                nextActiveParkingLat = null
+                nextActiveParkingLng = null
+                nextActiveParkingLabel = "จุดจอดรถ"
                 nextMaintenanceAlertText = "ไม่มีรายการแจ้งเตือน"
                 nextObdAndMarkerText = "เพิ่มรถก่อนบันทึก Marker"
             }
@@ -817,7 +925,9 @@ class CarHubHomeScreen(
                 tripStatusText = nextTripStatusText
                 parkingSummaryText = nextParkingSummaryText
                 navigateSummaryText = nextNavigateSummaryText
-                activeParkingUri = nextActiveParkingUri
+                activeParkingLat = nextActiveParkingLat
+                activeParkingLng = nextActiveParkingLng
+                activeParkingLabel = nextActiveParkingLabel
                 maintenanceAlertText = nextMaintenanceAlertText
                 obdAndMarkerText = nextObdAndMarkerText
                 invalidate()
@@ -947,15 +1057,14 @@ class CarHubHomeScreen(
                 .addText(navigateSummaryText)
                 .setImage(CarIcon.Builder(IconCompat.createWithResource(carContext, android.R.drawable.ic_menu_directions)).build())
                 .setOnClickListener {
-                    val uri = activeParkingUri
-                    if (uri == null) {
+                    val lat = activeParkingLat
+                    val lng = activeParkingLng
+                    if (lat == null || lng == null) {
                         CarToast.makeText(carContext, "ยังไม่มีจุดจอดที่บันทึกไว้", CarToast.LENGTH_SHORT).show()
                     } else {
-                        runCatching {
-                            carContext.startCarApp(Intent(CarContext.ACTION_NAVIGATE, Uri.parse(uri)))
-                        }.onFailure {
-                            CarToast.makeText(carContext, "ไม่พบแอปนำทางที่รองรับบนจอรถ", CarToast.LENGTH_SHORT).show()
-                        }
+                        CarHubNavigator.start(carContext, lat, lng, activeParkingLabel)
+                        CarToast.makeText(carContext, "เริ่มนำทาง OSRM ไป $activeParkingLabel", CarToast.LENGTH_SHORT).show()
+                        if (showBackHeader) screenManager.pop()
                     }
                 }
                 .build()
@@ -1263,5 +1372,115 @@ class CarHubQuickActionsScreen(
                 screenManager.pop()
             }
         }
+    }
+}
+
+private fun toCarDistance(meters: Double): Distance =
+    if (meters >= 1000.0) {
+        Distance.create(meters / 1000.0, Distance.UNIT_KILOMETERS)
+    } else {
+        Distance.create(meters.coerceAtLeast(0.0), Distance.UNIT_METERS)
+    }
+
+private fun mapOsrmStepToCarManeuver(step: NavStep?): Maneuver {
+    if (step == null) return Maneuver.Builder(Maneuver.TYPE_STRAIGHT).build()
+    val type = when {
+        step.type == "arrive" -> Maneuver.TYPE_DESTINATION
+        step.type == "roundabout" || step.type == "rotary" -> {
+            val builder = Maneuver.Builder(Maneuver.TYPE_ROUNDABOUT_ENTER_AND_EXIT_CW)
+            step.roundaboutExit?.let { builder.setRoundaboutExitNumber(it.coerceAtLeast(1)) }
+            return builder.build()
+        }
+        step.modifier == "uturn" -> Maneuver.TYPE_U_TURN_RIGHT
+        step.modifier == "sharp left" -> Maneuver.TYPE_TURN_SHARP_LEFT
+        step.modifier == "sharp right" -> Maneuver.TYPE_TURN_SHARP_RIGHT
+        step.modifier == "slight left" -> Maneuver.TYPE_TURN_SLIGHT_LEFT
+        step.modifier == "slight right" -> Maneuver.TYPE_TURN_SLIGHT_RIGHT
+        step.modifier == "left" -> Maneuver.TYPE_TURN_NORMAL_LEFT
+        step.modifier == "right" -> Maneuver.TYPE_TURN_NORMAL_RIGHT
+        else -> Maneuver.TYPE_STRAIGHT
+    }
+    return Maneuver.Builder(type).build()
+}
+
+/**
+ * Compact Android Auto destination picker (max 6 rows for Driving UX Restrictions):
+ * top 5 ranked frequent places + latest saved parking spot.
+ */
+class CarHubFrequentPlacesScreen(
+    carContext: CarContext,
+    private val onSelected: () -> Unit,
+) : Screen(carContext) {
+
+    private data class AutoDestItem(val title: String, val subtitle: String, val lat: Double, val lng: Double)
+
+    private var items: List<AutoDestItem> = emptyList()
+    private var isLoading: Boolean = true
+
+    init {
+        lifecycleScope.launch(Dispatchers.IO) {
+            val dao = CarHubDatabase.getInstance(carContext).carHubDao()
+            val year = LocalDate.now().year
+            val places = dao.getAllGeofences()
+            val parkings = dao.getParkingLogsByYear(year)
+            val ranked = FrequentPlacesEngine.rankPlaces(places, parkings).take(5)
+            val built = buildList {
+                ranked.forEach { (place, visits) ->
+                    add(
+                        AutoDestItem(
+                            title = place.name,
+                            subtitle = "${FrequentPlacesEngine.categoryLabel(place.placeCategory)} • ไป $visits ครั้ง",
+                            lat = place.lat,
+                            lng = place.lng,
+                        )
+                    )
+                }
+                val activeSpot = dao.getActiveParkingSpot()
+                if (activeSpot != null) {
+                    val label = activeSpot.floorZonePillar.ifBlank { "จุดจอดรถล่าสุด" }
+                    add(AutoDestItem(title = "จุดจอด: $label", subtitle = "นำทาง OSRM กลับไปที่รถ", lat = activeSpot.lat, lng = activeSpot.lng))
+                }
+            }
+            withContext(Dispatchers.Main) {
+                items = built
+                isLoading = false
+                invalidate()
+            }
+        }
+    }
+
+    override fun onGetTemplate(): Template {
+        val list = ItemList.Builder()
+        if (isLoading) {
+            list.addItem(Row.Builder().setTitle("กำลังโหลดสถานที่ไปบ่อย...").build())
+        } else if (items.isEmpty()) {
+            list.addItem(
+                Row.Builder()
+                    .setTitle("ยังไม่มีสถานที่ไปบ่อย")
+                    .addText("เพิ่มได้ในแอปมือถือ/จอรถ → ไปไหนดี")
+                    .build()
+            )
+        } else {
+            items.take(6).forEach { dest ->
+                list.addItem(
+                    Row.Builder()
+                        .setTitle(dest.title)
+                        .addText(dest.subtitle)
+                        .setImage(CarIcon.Builder(IconCompat.createWithResource(carContext, android.R.drawable.ic_menu_directions)).build())
+                        .setOnClickListener {
+                            CarHubNavigator.start(carContext, dest.lat, dest.lng, dest.title)
+                            CarToast.makeText(carContext, "เริ่มนำทาง OSRM ไป ${dest.title}", CarToast.LENGTH_SHORT).show()
+                            onSelected()
+                            screenManager.pop()
+                        }
+                        .build()
+                )
+            }
+        }
+        return ListTemplate.Builder()
+            .setTitle("สถานที่ไปบ่อย (OSRM)")
+            .setHeaderAction(Action.BACK)
+            .setSingleList(list.build())
+            .build()
     }
 }

@@ -1,10 +1,8 @@
 package com.carhub.app.ui.components
 
 import android.annotation.SuppressLint
-import android.content.Intent
 import android.location.Location
 import android.location.LocationManager
-import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -27,29 +25,19 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.CenterFocusStrong
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.LocalParking
-import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Navigation
-import androidx.compose.material.icons.filled.Remove
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.Button
+import androidx.compose.material.icons.filled.Place
 import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -69,51 +57,35 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.location.LocationListenerCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.carhub.app.data.local.GeofenceEntity
+import com.carhub.app.domain.OsmRoadContributorEngine
+import com.carhub.app.domain.OsrmNavigationEngine
+import com.carhub.app.domain.PlaceCandidate
+import com.carhub.app.service.CarHubNavigator
+import com.carhub.app.service.NavStatus
 import com.google.android.gms.location.LocationCallback
 import com.google.android.gms.location.LocationRequest
 import com.google.android.gms.location.LocationResult
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import org.json.JSONArray
-import java.net.URLEncoder
 import java.util.Locale
-import java.util.concurrent.TimeUnit
-
-private data class CockpitPlaceResult(
-    val displayName: String,
-    val lat: Double,
-    val lng: Double,
-)
-
-private val cockpitMapHttpClient: OkHttpClient by lazy {
-    OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(10, TimeUnit.SECONDS)
-        .build()
-}
 
 /**
  * Full-height right-pane live GPS map card for the RHD Android Auto Coolwalk Cockpit
- * (closest to the right-hand-drive driver). Zero API key required (OpenStreetMap tiles).
+ * with 100% in-app OSRM navigation, frequent places picker, and long-press pin creation.
+ * Zero API key required (OpenStreetMap tiles + OSRM public router).
  */
 @Composable
 fun CarHubCockpitMapCard(
@@ -124,18 +96,25 @@ fun CarHubCockpitMapCard(
     activeParkingLng: Double?,
     activeParkingLabel: String?,
     speedKmh: Double,
-    onSwitchToAnalytics: () -> Unit,
-    minimalOverlay: Boolean = false,
+    @Suppress("UNUSED_PARAMETER") onSwitchToAnalytics: () -> Unit = {},
+    @Suppress("UNUSED_PARAMETER") minimalOverlay: Boolean = true,
     hasLocationPermission: Boolean = true,
     isLocationEnabled: Boolean = true,
     onRequestLocationPermission: () -> Unit = {},
     onOpenLocationSettings: () -> Unit = {},
     onStandbySpeedChange: ((Double) -> Unit)? = null,
+    frequentPlaces: List<Pair<GeofenceEntity, Int>> = emptyList(),
+    placeCandidates: List<PlaceCandidate> = emptyList(),
+    onSaveFrequentPlace: (PlaceDraft) -> String = { "" },
+    onDeleteFrequentPlace: (String) -> Unit = {},
+    onMarkPlaceOsmSubmitted: (String) -> Unit = {},
+    onDismissPlaceCandidate: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val isDarkMap = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val navState by CarHubNavigator.state.collectAsStateWithLifecycle()
 
     var carLat by remember { mutableDoubleStateOf(liveLat ?: activeParkingLat ?: 13.7563) }
     var carLng by remember { mutableDoubleStateOf(liveLng ?: activeParkingLng ?: 100.5018) }
@@ -144,15 +123,11 @@ fun CarHubCockpitMapCard(
     var hasRealGpsFix by remember {
         mutableStateOf(liveLat != null && liveLng != null && isValidCoordinate(liveLat, liveLng))
     }
-    var destLat by remember { mutableStateOf<Double?>(null) }
-    var destLng by remember { mutableStateOf<Double?>(null) }
-    var destLabel by remember { mutableStateOf<String?>(null) }
     var followCar by remember { mutableStateOf(true) }
-
-    var searchQuery by remember { mutableStateOf("") }
-    var searchResults by remember { mutableStateOf<List<CockpitPlaceResult>>(emptyList()) }
-    var isSearching by remember { mutableStateOf(false) }
     var mapWebViewRef by remember { mutableStateOf<WebView?>(null) }
+
+    var showDestinationsSheet by remember { mutableStateOf(false) }
+    var editingPlaceDraft by remember { mutableStateOf<PlaceDraft?>(null) }
 
     LaunchedEffect(liveLat, liveLng, liveHeadingDeg) {
         if (liveLat != null && liveLng != null && isValidCoordinate(liveLat, liveLng)) {
@@ -162,6 +137,13 @@ fun CarHubCockpitMapCard(
         }
         if (liveHeadingDeg != null && liveHeadingDeg.isFinite()) {
             carHeadingDeg = liveHeadingDeg
+        }
+    }
+
+    // Forward latest GPS fix into the shared OSRM navigator
+    LaunchedEffect(carLat, carLng, hasRealGpsFix) {
+        if (hasRealGpsFix) {
+            CarHubNavigator.updatePosition(carLat, carLng)
         }
     }
 
@@ -264,16 +246,16 @@ fun CarHubCockpitMapCard(
         carLng,
         carHeadingDeg,
         headingUpMode,
-        destLat,
-        destLng,
+        navState.destLat,
+        navState.destLng,
         activeParkingLat,
         activeParkingLng,
         followCar,
         mapWebViewRef,
     ) {
         val webView = mapWebViewRef ?: return@LaunchedEffect
-        val dLatStr = destLat?.let { String.format(Locale.US, "%.6f", it) } ?: "null"
-        val dLngStr = destLng?.let { String.format(Locale.US, "%.6f", it) } ?: "null"
+        val dLatStr = navState.destLat?.let { String.format(Locale.US, "%.6f", it) } ?: "null"
+        val dLngStr = navState.destLng?.let { String.format(Locale.US, "%.6f", it) } ?: "null"
         val pLatStr = activeParkingLat?.let { String.format(Locale.US, "%.6f", it) } ?: "null"
         val pLngStr = activeParkingLng?.let { String.format(Locale.US, "%.6f", it) } ?: "null"
         val js = String.format(
@@ -292,31 +274,35 @@ fun CarHubCockpitMapCard(
         webView.evaluateJavascript(js, null)
     }
 
+    // Push OSRM route polyline only when routeVersion changes
+    LaunchedEffect(navState.routeVersion, mapWebViewRef) {
+        val webView = mapWebViewRef ?: return@LaunchedEffect
+        val pts = navState.route?.points.orEmpty()
+        val arr = JSONArray()
+        pts.forEach { pt ->
+            arr.put(JSONArray().put(pt.lat).put(pt.lng))
+        }
+        webView.evaluateJavascript("if (window.setCockpitRoute) window.setCockpitRoute($arr);", null)
+    }
+
     LaunchedEffect(isDarkMap, mapWebViewRef) {
         val webView = mapWebViewRef ?: return@LaunchedEffect
         val jsTheme = if (isDarkMap) "true" else "false"
         webView.evaluateJavascript("if (window.setCockpitMapTheme) window.setCockpitMapTheme($jsTheme);", null)
     }
 
-    fun triggerSearch() {
-        val q = searchQuery.trim()
-        if (q.isBlank()) return
-        isSearching = true
-        scope.launch {
-            val found = searchCockpitPlacesNominatim(q)
-            isSearching = false
-            searchResults = found
-        }
-    }
-
-    fun openExternalNavigation(targetLat: Double, targetLng: Double) {
-        val navIntent = Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=$targetLat,$targetLng"))
-            .setPackage("com.google.android.apps.maps")
-        runCatching { context.startActivity(navIntent) }.onFailure {
-            runCatching {
-                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:$targetLat,$targetLng?q=$targetLat,$targetLng")))
-            }
-        }
+    fun startInAppNavigation(destLat: Double, destLng: Double, label: String) {
+        followCar = true
+        showDestinationsSheet = false
+        editingPlaceDraft = null
+        CarHubNavigator.start(
+            context = context,
+            destLat = destLat,
+            destLng = destLng,
+            label = label,
+            fromLat = if (hasRealGpsFix) carLat else null,
+            fromLng = if (hasRealGpsFix) carLng else null,
+        )
     }
 
     fun handleRecenterClick() {
@@ -351,11 +337,11 @@ fun CarHubCockpitMapCard(
     Card(
         shape = RoundedCornerShape(22.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         modifier = modifier,
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val isCompactMap = maxHeight < 420.dp
+            val isCompactOverlay = maxHeight < 280.dp || maxWidth < 360.dp
 
             CockpitSlippyMapWebView(
                 initialLat = carLat,
@@ -363,146 +349,81 @@ fun CarHubCockpitMapCard(
                 isDarkMap = isDarkMap,
                 onWebViewReady = { mapWebViewRef = it },
                 onUserPanned = { followCar = false },
+                onLongPress = { lat, lng ->
+                    editingPlaceDraft = PlaceDraft(null, "", lat, lng)
+                },
             )
 
-            // Top Search & Analytics Toggle Bar (hidden in minimal 4-row Split-Screen mode)
-            if (!minimalOverlay) Column(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .padding(if (isCompactMap) 8.dp else 10.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
+            // Top overlay: Active OSRM Navigation Banner OR compact Speed Pill + GPS warning
+            if (navState.status != NavStatus.IDLE) {
+                val progress = navState.progress
+                val primaryText = when (navState.status) {
+                    NavStatus.ACTIVE -> if (progress != null) {
+                        "${OsrmNavigationEngine.thaiInstruction(progress.nextStep)} (${OsrmNavigationEngine.formatDistanceTh(progress.distanceToNextStepM)})"
+                    } else {
+                        navState.destLabel
+                    }
+                    else -> navState.message ?: navState.destLabel
+                }
+                val subText = if (navState.status == NavStatus.ACTIVE && progress != null) {
+                    val eta = OsrmNavigationEngine.formatEta(progress.remainingS, System.currentTimeMillis())
+                    "${OsrmNavigationEngine.formatDistanceTh(progress.remainingM)} • ${OsrmNavigationEngine.formatDurationTh(progress.remainingS)} • ถึง $eta • ${navState.destLabel}"
+                } else {
+                    navState.destLabel
+                }
+                val bannerBg = when (navState.status) {
+                    NavStatus.ARRIVED -> Color(0xE614532D)
+                    NavStatus.ERROR -> Color(0xE67F1D1D)
+                    else -> Color(0xE60F172A)
+                }
                 Surface(
+                    color = bannerBg,
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
                     shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                    tonalElevation = 4.dp,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .padding(8.dp),
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 5.dp),
+                        modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
-                            modifier = Modifier.weight(1f).height(40.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxSize().padding(start = 10.dp, end = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Box(
-                                    modifier = Modifier.weight(1f),
-                                    contentAlignment = Alignment.CenterStart,
-                                ) {
-                                    if (searchQuery.isEmpty()) {
-                                        Text(
-                                            text = "ค้นหาสถานที่ / ปั๊ม...",
-                                            fontSize = 13.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                    BasicTextField(
-                                        value = searchQuery,
-                                        onValueChange = { searchQuery = it },
-                                        singleLine = true,
-                                        textStyle = TextStyle(
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            fontSize = 13.sp,
-                                        ),
-                                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                        keyboardActions = KeyboardActions(onSearch = { triggerSearch() }),
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                }
-                                if (isSearching) {
-                                    Box(
-                                        modifier = Modifier.size(36.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                                    }
-                                } else {
-                                    IconButton(
-                                        onClick = { triggerSearch() },
-                                        modifier = Modifier.size(36.dp),
-                                    ) {
-                                        Icon(Icons.Default.Search, contentDescription = "ค้นหา", modifier = Modifier.size(18.dp))
-                                    }
-                                }
-                            }
-                        }
-
-                        FilledTonalButton(
-                            onClick = onSwitchToAnalytics,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                            modifier = Modifier.height(40.dp),
-                        ) {
-                            Icon(Icons.Default.BarChart, contentDescription = null, modifier = Modifier.size(17.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("สถิติ", fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                        }
-                    }
-                }
-
-                if (searchResults.isNotEmpty()) {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f)),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(modifier = Modifier.padding(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            searchResults.forEach { place ->
+                        Icon(
+                            imageVector = Icons.Default.Navigation,
+                            contentDescription = null,
+                            tint = Color(0xFF38BDF8),
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = primaryText,
+                                color = Color.White,
+                                fontSize = if (isCompactOverlay) 12.sp else 13.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (subText.isNotBlank()) {
                                 Text(
-                                    text = place.displayName,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    maxLines = 2,
+                                    text = subText,
+                                    color = Color(0xFFCBD5E1),
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable {
-                                            destLat = place.lat
-                                            destLng = place.lng
-                                            destLabel = place.displayName.substringBefore(",").trim()
-                                            followCar = false
-                                            searchResults = emptyList()
-                                            mapWebViewRef?.evaluateJavascript(
-                                                String.format(
-                                                    Locale.US,
-                                                    "window.focusCockpitPoint && window.focusCockpitPoint(%.6f, %.6f);",
-                                                    place.lat,
-                                                    place.lng,
-                                                ),
-                                                null,
-                                            )
-                                        }
-                                        .padding(horizontal = 10.dp, vertical = 8.dp),
                                 )
                             }
                         }
+                        IconButton(
+                            onClick = { CarHubNavigator.stop() },
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = "หยุดนำทาง", tint = Color.White, modifier = Modifier.size(18.dp))
+                        }
                     }
                 }
-
-                if (!hasLocationPermission || !isLocationEnabled || !hasRealGpsFix) {
-                    CockpitGpsStatusBannerPill(
-                        hasLocationPermission = hasLocationPermission,
-                        isLocationEnabled = isLocationEnabled,
-                        isDarkMap = isDarkMap,
-                        onRequestLocationPermission = onRequestLocationPermission,
-                        onOpenLocationSettings = onOpenLocationSettings,
-                    )
-                }
-            }
-
-            if (minimalOverlay) {
-                // Ultra-clean 4-Row Cockpit Map Overlay: Top-Left Speed Pill + Top-Right GPS warning (if needed) + Bottom-Right Recenter
+            } else {
                 Surface(
                     color = if (isDarkMap) Color(0xCC0F172A) else Color(0xE6FFFFFF),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
@@ -529,146 +450,125 @@ fun CarHubCockpitMapCard(
                         )
                     }
                 }
+            }
 
-                Row(
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    FilledTonalIconButton(
-                        onClick = { headingUpMode = !headingUpMode },
-                        modifier = Modifier.size(36.dp),
-                    ) {
-                        Icon(
-                            imageVector = if (headingUpMode) Icons.Default.Navigation else Icons.Default.Explore,
-                            contentDescription = if (headingUpMode) "แผนที่ตามหัวรถ" else "แผนที่ทิศเหนือ",
-                            tint = if (headingUpMode) Color(0xFF10B981) else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                    FilledTonalIconButton(
-                        onClick = ::handleRecenterClick,
-                        modifier = Modifier.size(36.dp),
-                    ) {
-                        Icon(Icons.Default.CenterFocusStrong, contentDescription = "กลับตำแหน่งรถ", modifier = Modifier.size(18.dp))
-                    }
-                }
-            } else {
-            // Bottom-Left Destination / Parking Info Banner
-            Column(
+            // Bottom-Left: "ไปไหนดี" destinations & frequent places trigger
+            val candidateCount = placeCandidates.size
+            Surface(
+                color = if (isDarkMap) Color(0xE60F172A) else Color(0xF2FFFFFF),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)),
+                shape = RoundedCornerShape(999.dp),
                 modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                    .padding(8.dp)
+                    .heightIn(min = 38.dp)
+                    .clickable { showDestinationsSheet = true },
             ) {
-                if (destLat != null && destLng != null) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.95f),
-                        shape = RoundedCornerShape(14.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                text = destLabel ?: "จุดหมาย",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Button(
-                                onClick = { openExternalNavigation(destLat!!, destLng!!) },
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                                modifier = Modifier.height(38.dp),
-                            ) {
-                                Icon(Icons.Default.Navigation, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("นำทาง", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                }
-
-                Surface(
-                    color = Color(0xCC0F172A),
-                    shape = RoundedCornerShape(999.dp),
+                Row(
+                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
+                    Icon(
+                        imageVector = Icons.Default.Place,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp),
+                    )
                     Text(
-                        text = "${speedKmh.toInt()} km/h • ${String.format(Locale.US, "%.4f, %.4f", carLat, carLng)}",
-                        color = Color.White,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        text = if (candidateCount > 0) "ไปไหนดี ($candidateCount)" else "ไปไหนดี",
+                        color = if (isDarkMap) Color.White else Color(0xFF0F172A),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
                     )
                 }
             }
 
-            // Bottom-Right Floating Touch Controls (closest to RHD driver, 2 compact rows)
-            val btnSize = if (isCompactMap) 40.dp else 46.dp
-            val iconSize = if (isCompactMap) 20.dp else 22.dp
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                horizontalAlignment = Alignment.End,
+            // Bottom-Right: Park Nav (if spot exists) + Heading-Up toggle + Recenter
+            Row(
+                modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (activeParkingLat != null && activeParkingLng != null && !navState.isNavigating) {
                     FilledTonalIconButton(
-                        onClick = { mapWebViewRef?.evaluateJavascript("window.cockpitZoom && window.cockpitZoom(-1);", null) },
-                        modifier = Modifier.size(btnSize),
-                    ) {
-                        Icon(Icons.Default.Remove, contentDescription = "ซูมออก", modifier = Modifier.size(iconSize))
-                    }
-                    FilledTonalIconButton(
-                        onClick = { mapWebViewRef?.evaluateJavascript("window.cockpitZoom && window.cockpitZoom(1);", null) },
-                        modifier = Modifier.size(btnSize),
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = "ซูมเข้า", modifier = Modifier.size(iconSize))
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilledTonalIconButton(
-                        onClick = { headingUpMode = !headingUpMode },
-                        modifier = Modifier.size(btnSize),
+                        onClick = {
+                            startInAppNavigation(
+                                activeParkingLat,
+                                activeParkingLng,
+                                activeParkingLabel?.ifBlank { null } ?: "จุดจอดรถ",
+                            )
+                        },
+                        modifier = Modifier.size(36.dp),
                     ) {
                         Icon(
-                            imageVector = if (headingUpMode) Icons.Default.Navigation else Icons.Default.Explore,
-                            contentDescription = if (headingUpMode) "แผนที่ตามหัวรถ" else "แผนที่ทิศเหนือ",
-                            tint = if (headingUpMode) Color(0xFF10B981) else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(iconSize),
+                            imageVector = Icons.Default.LocalParking,
+                            contentDescription = "นำทางไปจุดจอด",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp),
                         )
                     }
-                    FilledTonalIconButton(
-                        onClick = ::handleRecenterClick,
-                        modifier = Modifier.size(btnSize),
-                    ) {
-                        Icon(Icons.Default.CenterFocusStrong, contentDescription = "กลับตำแหน่งรถ", modifier = Modifier.size(iconSize))
-                    }
-                    if (activeParkingLat != null && activeParkingLng != null) {
-                        FilledTonalIconButton(
-                            onClick = { openExternalNavigation(activeParkingLat, activeParkingLng) },
-                            modifier = Modifier.size(btnSize),
-                        ) {
-                            Icon(
-                                Icons.Default.LocalParking,
-                                contentDescription = "นำทางไปจุดจอด ${activeParkingLabel ?: ""}",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(iconSize),
-                            )
-                        }
-                    }
-                    FilledTonalIconButton(
-                        onClick = { openExternalNavigation(destLat ?: carLat, destLng ?: carLng) },
-                        modifier = Modifier.size(btnSize),
-                    ) {
-                        Icon(Icons.Default.Map, contentDescription = "เปิด Google Maps", modifier = Modifier.size(iconSize))
-                    }
+                }
+                FilledTonalIconButton(
+                    onClick = { headingUpMode = !headingUpMode },
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Icon(
+                        imageVector = if (headingUpMode) Icons.Default.Navigation else Icons.Default.Explore,
+                        contentDescription = if (headingUpMode) "แผนที่ตามหัวรถ" else "แผนที่ทิศเหนือ",
+                        tint = if (headingUpMode) Color(0xFF10B981) else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                FilledTonalIconButton(
+                    onClick = ::handleRecenterClick,
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Icon(Icons.Default.CenterFocusStrong, contentDescription = "กลับตำแหน่งรถ", modifier = Modifier.size(18.dp))
                 }
             }
-            }
         }
+    }
+
+    if (showDestinationsSheet) {
+        DestinationsSheet(
+            carLat = if (hasRealGpsFix) carLat else null,
+            carLng = if (hasRealGpsFix) carLng else null,
+            frequentPlaces = frequentPlaces,
+            placeCandidates = placeCandidates,
+            parkingLat = activeParkingLat,
+            parkingLng = activeParkingLng,
+            parkingLabel = activeParkingLabel,
+            onNavigate = ::startInAppNavigation,
+            onEditPlace = { draft ->
+                showDestinationsSheet = false
+                editingPlaceDraft = draft
+            },
+            onDismissCandidate = onDismissPlaceCandidate,
+            onDismiss = { showDestinationsSheet = false },
+        )
+    }
+
+    editingPlaceDraft?.let { draft ->
+        FrequentPlaceEditDialog(
+            draft = draft,
+            onSave = onSaveFrequentPlace,
+            onDelete = if (draft.existingId != null) onDeleteFrequentPlace else null,
+            onContributeOsm = { id, savedDraft ->
+                onMarkPlaceOsmSubmitted(id)
+                val tags = OsmRoadContributorEngine.buildPlaceOsmTags(
+                    name = savedDraft.name,
+                    categoryKey = savedDraft.categoryKey,
+                    note = savedDraft.note,
+                )
+                OsmRoadContributorEngine.openOsmEditorForPlace(context, savedDraft.lat, savedDraft.lng, tags)
+                editingPlaceDraft = null
+            },
+            onNavigate = { target ->
+                startInAppNavigation(target.lat, target.lng, target.name.ifBlank { "จุดหมาย" })
+            },
+            onDismiss = { editingPlaceDraft = null },
+        )
     }
 }
 
@@ -730,13 +630,21 @@ private fun CockpitSlippyMapWebView(
     isDarkMap: Boolean,
     onWebViewReady: (WebView) -> Unit,
     onUserPanned: () -> Unit,
+    onLongPress: (Double, Double) -> Unit,
 ) {
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
-    val bridge = remember(onUserPanned) {
+    val bridge = remember(onUserPanned, onLongPress) {
         object {
             @JavascriptInterface
             fun onUserDrag() {
                 mainHandler.post { onUserPanned() }
+            }
+
+            @JavascriptInterface
+            fun onMapLongPress(lat: Double, lng: Double) {
+                if (isValidCoordinate(lat, lng)) {
+                    mainHandler.post { onLongPress(lat, lng) }
+                }
             }
         }
     }
@@ -751,7 +659,7 @@ private fun CockpitSlippyMapWebView(
                 )
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
-                settings.userAgentString = "CarHub-Android/1.0"
+                settings.userAgentString = "CarHub-Android/1.5"
                 webViewClient = object : WebViewClient() {
                     override fun shouldInterceptRequest(
                         view: WebView?,
@@ -801,34 +709,6 @@ private fun CockpitSlippyMapWebView(
     )
 }
 
-private suspend fun searchCockpitPlacesNominatim(query: String): List<CockpitPlaceResult> =
-    withContext(Dispatchers.IO) {
-        runCatching {
-            val encoded = URLEncoder.encode(query, "UTF-8")
-            val url = "https://nominatim.openstreetmap.org/search?format=json&limit=4&accept-language=th,en&q=$encoded"
-            val req = Request.Builder()
-                .url(url)
-                .header("User-Agent", "CarHub-Android/1.0")
-                .build()
-            cockpitMapHttpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@runCatching emptyList()
-                val body = resp.body?.string().orEmpty()
-                val arr = JSONArray(body)
-                buildList {
-                    for (i in 0 until arr.length()) {
-                        val obj = arr.optJSONObject(i) ?: continue
-                        val latVal = obj.optString("lat").toDoubleOrNull() ?: continue
-                        val lonVal = obj.optString("lon").toDoubleOrNull() ?: continue
-                        val nameVal = obj.optString("display_name")
-                        if (nameVal.isNotBlank()) {
-                            add(CockpitPlaceResult(nameVal, latVal, lonVal))
-                        }
-                    }
-                }
-            }
-        }.getOrDefault(emptyList())
-    }
-
 private fun buildCockpitMapHtml(initLat: Double, initLng: Double, isDarkMap: Boolean): String {
     val initialBodyClass = if (isDarkMap) "dark-map" else "light-map"
     return String.format(
@@ -862,6 +742,7 @@ private fun buildCockpitMapHtml(initLat: Double, initLng: Double, isDarkMap: Boo
               <div id="tiles"></div>
             </div>
             <svg id="overlay" width="100%%" height="100%%">
+              <polyline id="routeLine" fill="none" stroke="#38bdf8" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.92" />
               <g id="parkPin" style="display:none">
                 <circle cx="0" cy="0" r="13" fill="#0d9488" stroke="#ffffff" stroke-width="2.5"/>
                 <text x="0" y="4" fill="#ffffff" font-family="sans-serif" font-size="12" font-weight="bold" text-anchor="middle">P</text>
@@ -881,6 +762,7 @@ private fun buildCockpitMapHtml(initLat: Double, initLng: Double, isDarkMap: Boo
               var mapEl = document.getElementById('map');
               var rotatorEl = document.getElementById('mapRotator');
               var tilesEl = document.getElementById('tiles');
+              var routeLine = document.getElementById('routeLine');
               var carPin = document.getElementById('carPin');
               var destPin = document.getElementById('destPin');
               var parkPin = document.getElementById('parkPin');
@@ -894,6 +776,7 @@ private fun buildCockpitMapHtml(initLat: Double, initLng: Double, isDarkMap: Boo
                 destLng: null,
                 parkLat: null,
                 parkLng: null,
+                routePoints: [],
                 zoom: 16,
                 heading: 0,
                 headingUp: true,
@@ -984,6 +867,27 @@ private fun buildCockpitMapHtml(initLat: Double, initLng: Double, isDarkMap: Boo
                   }
                 }
 
+                if (routeLine) {
+                  if (state.routePoints && state.routePoints.length >= 2) {
+                    var rad = state.renderedMapAngle * Math.PI / 180;
+                    var cosR = Math.cos(rad);
+                    var sinR = Math.sin(rad);
+                    var ptsStr = [];
+                    for (var i = 0; i < state.routePoints.length; i++) {
+                      var rp = state.routePoints[i];
+                      var rpt = latLngToWorld(rp[0], rp[1], state.zoom);
+                      var rdx = rpt.x - centerWorld.x;
+                      var rdy = rpt.y - centerWorld.y;
+                      var rsx = anchor.x + (rdx * cosR - rdy * sinR);
+                      var rsy = anchor.y + (rdx * sinR + rdy * cosR);
+                      ptsStr.push(rsx.toFixed(1) + ',' + rsy.toFixed(1));
+                    }
+                    routeLine.setAttribute('points', ptsStr.join(' '));
+                  } else {
+                    routeLine.setAttribute('points', '');
+                  }
+                }
+
                 var carPinAngle = state.headingUp ? 0 : state.heading;
                 placePin(parkPin, state.parkLat, state.parkLng, centerWorld, anchor, state.renderedMapAngle, 0);
                 placePin(destPin, state.destLat, state.destLng, centerWorld, anchor, state.renderedMapAngle, 0);
@@ -1011,6 +915,11 @@ private fun buildCockpitMapHtml(initLat: Double, initLng: Double, isDarkMap: Boo
                 render();
               };
 
+              window.setCockpitRoute = function(pts) {
+                state.routePoints = Array.isArray(pts) ? pts : [];
+                render();
+              };
+
               window.focusCockpitPoint = function(lat, lng) {
                 state.viewLat = lat;
                 state.viewLng = lng;
@@ -1029,12 +938,40 @@ private fun buildCockpitMapHtml(initLat: Double, initLng: Double, isDarkMap: Boo
               var dragging = false;
               var startX = 0, startY = 0;
               var startCenterWorld = null;
+              var lpTimer = null;
+              var lpMoved = false;
+
+              function clearLp() {
+                if (lpTimer) { clearTimeout(lpTimer); lpTimer = null; }
+              }
 
               mapEl.addEventListener('pointerdown', function(e) {
                 dragging = true;
                 startX = e.clientX;
                 startY = e.clientY;
+                lpMoved = false;
                 startCenterWorld = latLngToWorld(state.viewLat, state.viewLng, state.zoom);
+                clearLp();
+                lpTimer = setTimeout(function() {
+                  if (lpMoved || !dragging) return;
+                  dragging = false;
+                  var rect = mapEl.getBoundingClientRect();
+                  var w = mapEl.clientWidth || 400;
+                  var h = mapEl.clientHeight || 300;
+                  var anchor = activeAnchor(w, h);
+                  var sx = startX - rect.left - anchor.x;
+                  var sy = startY - rect.top - anchor.y;
+                  var rad = state.renderedMapAngle * Math.PI / 180;
+                  var cosR = Math.cos(rad);
+                  var sinR = Math.sin(rad);
+                  var worldDx = sx * cosR + sy * sinR;
+                  var worldDy = -sx * sinR + sy * cosR;
+                  var cWorld = latLngToWorld(state.viewLat, state.viewLng, state.zoom);
+                  var tapped = worldToLatLng(cWorld.x + worldDx, cWorld.y + worldDy, state.zoom);
+                  if (window.CarHubCockpitMapBridge && window.CarHubCockpitMapBridge.onMapLongPress) {
+                    window.CarHubCockpitMapBridge.onMapLongPress(tapped.lat, tapped.lng);
+                  }
+                }, 600);
               });
 
               window.addEventListener('pointermove', function(e) {
@@ -1042,6 +979,8 @@ private fun buildCockpitMapHtml(initLat: Double, initLng: Double, isDarkMap: Boo
                 var dx = e.clientX - startX;
                 var dy = e.clientY - startY;
                 if (Math.abs(dx) > 6 || Math.abs(dy) > 6) {
+                  lpMoved = true;
+                  clearLp();
                   state.followCar = false;
                   if (window.CarHubCockpitMapBridge) window.CarHubCockpitMapBridge.onUserDrag();
                   var rad = state.renderedMapAngle * Math.PI / 180;
@@ -1056,7 +995,8 @@ private fun buildCockpitMapHtml(initLat: Double, initLng: Double, isDarkMap: Boo
                 }
               });
 
-              window.addEventListener('pointerup', function() { dragging = false; });
+              window.addEventListener('pointerup', function() { dragging = false; clearLp(); });
+              window.addEventListener('pointercancel', function() { dragging = false; clearLp(); });
               window.addEventListener('resize', render);
               render();
             })();

@@ -283,6 +283,11 @@ data class GeofenceEntity(
     val suppressParkingNotification: Boolean = true,
     val isActive: Boolean = true,
     val updatedAt: String,
+    /** FREQUENT places only: key of [com.carhub.app.domain.FrequentPlacesEngine.PLACE_CATEGORIES]. */
+    val placeCategory: String = "",
+    val placeNote: String = "",
+    /** ISO time the user opened the OSM editor to contribute this place (blank = not yet). */
+    val osmSubmittedAt: String = "",
 )
 
 @Entity(

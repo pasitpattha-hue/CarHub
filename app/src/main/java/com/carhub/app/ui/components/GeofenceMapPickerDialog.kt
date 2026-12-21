@@ -273,11 +273,12 @@ fun GeofenceMapPickerDialog(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        GeofenceLabelType.entries.forEach { t ->
+                        listOf(GeofenceLabelType.HOME, GeofenceLabelType.WORK, GeofenceLabelType.CUSTOM).forEach { t ->
                             val defaultLabel = when (t) {
                                 GeofenceLabelType.HOME -> "บ้าน"
                                 GeofenceLabelType.WORK -> "ออฟฟิศ"
                                 GeofenceLabelType.CUSTOM -> "จุดสำคัญ"
+                                GeofenceLabelType.FREQUENT -> "ที่ไปบ่อย"
                             }
                             FilterChip(
                                 selected = type == t,
@@ -286,6 +287,7 @@ fun GeofenceMapPickerDialog(
                                         GeofenceLabelType.HOME -> "บ้าน"
                                         GeofenceLabelType.WORK -> "ออฟฟิศ"
                                         GeofenceLabelType.CUSTOM -> "จุดสำคัญ"
+                                        GeofenceLabelType.FREQUENT -> "ที่ไปบ่อย"
                                     }
                                     if (name.isBlank() || name == prevDefault || name == type.name) {
                                         name = defaultLabel

@@ -396,7 +396,19 @@ export function buildCarHubExportTabs(
     },
     {
       name: CARHUB_SHEET_TABS[10], // GEOFENCES
-      headers: ['geofenceId', 'name', 'kind', 'lat', 'lng', 'radiusMeters', 'suppressParkingAlert'],
+      headers: [
+        'geofenceId',
+        'name',
+        'kind',
+        'lat',
+        'lng',
+        'radiusMeters',
+        'suppressParkingAlert',
+        'updatedAt',
+        'category',
+        'note',
+        'osmSubmittedAt',
+      ],
       rows: yearData.geofences.map((g) => [
         g.geofenceId,
         g.name,
@@ -405,6 +417,10 @@ export function buildCarHubExportTabs(
         g.lng,
         g.radiusMeters,
         g.suppressParkingAlert ? 'TRUE' : 'FALSE',
+        g.updatedAt || '',
+        g.category || '',
+        g.note || '',
+        g.osmSubmittedAt || '',
       ]),
     },
     {

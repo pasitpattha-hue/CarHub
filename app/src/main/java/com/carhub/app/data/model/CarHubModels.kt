@@ -65,6 +65,9 @@ enum class GeofenceLabelType {
     HOME,
     WORK,
     CUSTOM,
+
+    /** Frequently visited public place (auto-detected or user-added). Never suppresses parking or clips GPX. */
+    FREQUENT,
 }
 
 enum class ObdConnectionType {

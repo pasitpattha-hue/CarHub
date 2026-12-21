@@ -35,7 +35,44 @@ interface ParkingEmergencyViewProps {
   onAddEmergencyDoc: (doc: EmergencyDoc) => void;
   onDeleteEmergencyDoc: (docId: string) => void;
   onAddTaxInsuranceReminder: (schedule: MaintenanceSchedule, log?: MaintenanceLog) => void;
+  onSaveGeofence?: (geo: Geofence) => void;
+  onDeleteGeofence?: (geofenceId: string) => void;
   onToast: (msg: string, type?: 'success' | 'error' | 'info') => void;
+}
+
+const PLACE_CATEGORIES: Array<{ key: string; label: string; osmTags: Record<string, string> }> = [
+  { key: 'restaurant', label: 'ร้านอาหาร', osmTags: { amenity: 'restaurant' } },
+  { key: 'cafe', label: 'คาเฟ่', osmTags: { amenity: 'cafe' } },
+  { key: 'fuel', label: 'ปั๊มน้ำมัน', osmTags: { amenity: 'fuel' } },
+  { key: 'parking', label: 'ที่จอดรถ', osmTags: { amenity: 'parking' } },
+  { key: 'convenience', label: 'ร้านสะดวกซื้อ', osmTags: { shop: 'convenience' } },
+  { key: 'mall', label: 'ห้าง', osmTags: { shop: 'mall' } },
+  { key: 'marketplace', label: 'ตลาด', osmTags: { amenity: 'marketplace' } },
+  { key: 'car_repair', label: 'อู่ซ่อมรถ', osmTags: { shop: 'car_repair' } },
+  { key: 'car_wash', label: 'ล้างรถ', osmTags: { amenity: 'car_wash' } },
+  { key: 'hospital', label: 'โรงพยาบาล', osmTags: { amenity: 'hospital' } },
+  { key: 'school', label: 'โรงเรียน', osmTags: { amenity: 'school' } },
+  { key: 'temple', label: 'วัด', osmTags: { amenity: 'place_of_worship', religion: 'buddhist' } },
+  { key: 'office', label: 'ออฟฟิศ', osmTags: { office: 'company' } },
+  { key: 'other', label: 'อื่น ๆ', osmTags: {} },
+];
+
+function placeCategoryLabel(key?: string): string {
+  return PLACE_CATEGORIES.find((c) => c.key === key)?.label || 'ไม่ระบุประเภท';
+}
+
+function buildPlaceOsmTags(name: string, category?: string, note?: string): string {
+  const clean = (v?: string) => (v || '').replace(/\s+/g, ' ').trim().slice(0, 255);
+  const lines: string[] = [];
+  const cleanName = clean(name);
+  if (cleanName) lines.push(`name=${cleanName}`);
+  const preset = PLACE_CATEGORIES.find((c) => c.key === category);
+  if (preset) {
+    Object.entries(preset.osmTags).forEach(([k, v]) => lines.push(`${k}=${v}`));
+  }
+  const cleanNote = clean(note);
+  if (cleanNote) lines.push(`description=${cleanNote}`);
+  return lines.join('\n');
 }
 
 const DOC_BADGE: Record<EmergencyDoc['docType'], string> = {
@@ -61,8 +98,51 @@ export function ParkingEmergencyView({
   onAddEmergencyDoc,
   onDeleteEmergencyDoc,
   onAddTaxInsuranceReminder,
+  onSaveGeofence,
+  onDeleteGeofence,
   onToast,
 }: ParkingEmergencyViewProps) {
+  const [editingPlaceId, setEditingPlaceId] = useState<string | null>(null);
+  const [editPlaceName, setEditPlaceName] = useState('');
+  const [editPlaceCategory, setEditPlaceCategory] = useState('');
+  const [editPlaceNote, setEditPlaceNote] = useState('');
+
+  const frequentPlaces = geofences.filter((g) => g.kind === 'frequent');
+  const safeZones = geofences.filter((g) => g.kind !== 'frequent');
+
+  const startEditPlace = (g: Geofence) => {
+    setEditingPlaceId(g.geofenceId);
+    setEditPlaceName(g.name);
+    setEditPlaceCategory(g.category || '');
+    setEditPlaceNote(g.note || '');
+  };
+
+  const commitEditPlace = (g: Geofence) => {
+    if (!onSaveGeofence || !editPlaceName.trim()) return;
+    onSaveGeofence({
+      ...g,
+      name: editPlaceName.trim(),
+      category: editPlaceCategory,
+      note: editPlaceNote.trim(),
+    });
+    setEditingPlaceId(null);
+    onToast(`อัปเดต "${editPlaceName.trim()}" แล้ว`, 'success');
+  };
+
+  const openOsmForPlace = async (g: Geofence) => {
+    const tags = buildPlaceOsmTags(g.name, g.category, g.note);
+    try {
+      await navigator.clipboard.writeText(tags);
+      onToast('คัดลอกแท็ก OSM แล้ว — ในหน้าแก้ไขกด จุด (Point) → Text view → วาง → บันทึก', 'success');
+    } catch {
+      onToast('เปิดหน้าแก้ไข OpenStreetMap แล้ว (คัดลอกแท็กอัตโนมัติไม่สำเร็จ)', 'info');
+    }
+    const url = `https://www.openstreetmap.org/edit?editor=id&lat=${g.lat.toFixed(6)}&lon=${g.lng.toFixed(6)}&zoom=19`;
+    window.open(url, '_blank', 'noopener,noreferrer');
+    if (onSaveGeofence) {
+      onSaveGeofence({ ...g, osmSubmittedAt: new Date().toISOString() });
+    }
+  };
   const vParking = parkingLogs.filter((p) => p.vehicleId === vehicle.vehicleId);
   const vDocs = emergencyDocs.filter(
     (d) => !d.vehicleId || d.vehicleId === vehicle.vehicleId
@@ -599,9 +679,9 @@ export function ParkingEmergencyView({
         </div>
 
         <div className="crystal-card rounded-2xl p-5 space-y-3">
-          <h2 className="text-sm font-semibold text-white">Geofencing Safe Zones ({geofences.length})</h2>
+          <h2 className="text-sm font-semibold text-white">Geofencing Safe Zones ({safeZones.length})</h2>
           <div className="space-y-2">
-            {geofences.map((g) => (
+            {safeZones.map((g) => (
               <div
                 key={g.geofenceId}
                 className="p-3 rounded-xl bg-white/[0.04] border border-white/10 space-y-1 text-xs"
@@ -621,6 +701,125 @@ export function ParkingEmergencyView({
             ))}
           </div>
         </div>
+      </div>
+
+      {/* Synced Frequent Places & OpenStreetMap Contribution */}
+      <div className="crystal-card rounded-2xl p-5 space-y-3">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <h2 className="text-sm font-semibold text-white">สถานที่ไปบ่อย ({frequentPlaces.length})</h2>
+          <span className="text-[11px] text-slate-400">
+            ซิงค์จากมือถือ/จอรถ • แก้ไขชื่อ ประเภท รายละเอียด และเปิดแก้ไขบน OpenStreetMap ได้
+          </span>
+        </div>
+        {frequentPlaces.length === 0 ? (
+          <div className="text-xs text-slate-400">
+            ยังไม่มีสถานที่ไปบ่อย — เพิ่มได้จากปุ่ม &ldquo;ไปไหนดี&rdquo; หรือแตะค้างบนแผนที่ในแอป Android
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {frequentPlaces.map((g) => {
+              const isEditing = editingPlaceId === g.geofenceId;
+              return (
+                <div
+                  key={g.geofenceId}
+                  className="p-3.5 rounded-xl bg-white/[0.04] border border-white/10 space-y-2 text-xs"
+                >
+                  {isEditing ? (
+                    <div className="space-y-2">
+                      <input
+                        type="text"
+                        aria-label="ชื่อสถานที่ไปบ่อย"
+                        value={editPlaceName}
+                        onChange={(e) => setEditPlaceName(e.target.value)}
+                        className="crystal-input w-full rounded-lg px-2.5 py-2 text-xs"
+                      />
+                      <select
+                        aria-label="ประเภทสถานที่"
+                        value={editPlaceCategory}
+                        onChange={(e) => setEditPlaceCategory(e.target.value)}
+                        className="crystal-input w-full rounded-lg px-2.5 py-2 text-xs"
+                      >
+                        <option value="">ไม่ระบุประเภท</option>
+                        {PLACE_CATEGORIES.map((c) => (
+                          <option key={c.key} value={c.key}>
+                            {c.label}
+                          </option>
+                        ))}
+                      </select>
+                      <textarea
+                        rows={2}
+                        aria-label="รายละเอียดสถานที่"
+                        value={editPlaceNote}
+                        onChange={(e) => setEditPlaceNote(e.target.value)}
+                        placeholder="รายละเอียด เช่น ทางเข้า เวลาเปิด จุดจอด"
+                        className="crystal-input w-full rounded-lg px-2.5 py-2 text-xs"
+                      />
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setEditingPlaceId(null)}
+                          className="crystal-btn-ghost rounded-lg px-3 py-1.5 text-xs cursor-pointer"
+                        >
+                          ยกเลิก
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!editPlaceName.trim()}
+                          onClick={() => commitEditPlace(g)}
+                          className="crystal-btn-primary rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer disabled:opacity-50"
+                        >
+                          บันทึก
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-semibold text-white truncate">⭐ {g.name}</div>
+                          <div className="text-[11px] text-slate-400 tabular-nums">
+                            {placeCategoryLabel(g.category)} • {g.lat.toFixed(5)}, {g.lng.toFixed(5)}
+                            {g.osmSubmittedAt ? ` • ส่ง OSM แล้ว (${g.osmSubmittedAt.slice(0, 10)})` : ''}
+                          </div>
+                        </div>
+                        {onDeleteGeofence && (
+                          <button
+                            type="button"
+                            aria-label={`ลบ ${g.name}`}
+                            onClick={() => onDeleteGeofence(g.geofenceId)}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                      {g.note && <div className="text-[11px] text-slate-300">{g.note}</div>}
+                      <div className="flex items-center gap-2 flex-wrap pt-1">
+                        {onSaveGeofence && (
+                          <button
+                            type="button"
+                            onClick={() => startEditPlace(g)}
+                            className="crystal-btn-ghost rounded-lg px-2.5 py-1.5 text-[11px] font-medium cursor-pointer"
+                          >
+                            แก้ไข
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => void openOsmForPlace(g)}
+                          className="crystal-btn-ghost rounded-lg px-2.5 py-1.5 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <ExternalLink className="w-3 h-3 text-emerald-300" />
+                          <span>เปิดแก้ไขบน OpenStreetMap</span>
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
     </div>
   );

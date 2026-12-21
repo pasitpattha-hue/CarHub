@@ -37,7 +37,7 @@ object OsmRoadContributorEngine {
         minHomeBufferMeters: Double = 200.0,
     ): List<GpxTrackPoint> {
         if (points.isEmpty()) return emptyList()
-        val activeFences = geofences.filter { it.isActive }
+        val activeFences = geofences.filter { it.isActive && it.labelType != GeofenceLabelType.FREQUENT }
         if (activeFences.isEmpty()) return points
 
         return points.filter { pt ->
@@ -45,6 +45,7 @@ object OsmRoadContributorEngine {
                 val buffer = when (fence.labelType) {
                     GeofenceLabelType.HOME -> maxOf(fence.radiusMeters, minHomeBufferMeters)
                     GeofenceLabelType.WORK, GeofenceLabelType.CUSTOM -> fence.radiusMeters.coerceAtLeast(100.0)
+                    GeofenceLabelType.FREQUENT -> 0.0
                 }
                 ParkingAndGeofenceEngine.distanceMeters(pt.lat, pt.lng, fence.lat, fence.lng) <= buffer
             }
@@ -156,6 +157,47 @@ object OsmRoadContributorEngine {
         val url = "https://www.openstreetmap.org/?mlat=$latStr&mlon=$lngStr#map=19/$latStr/$lngStr"
         runCatching {
             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
+
+    /**
+     * Builds OSM tags for a user-named frequent place (name + category preset + optional description).
+     * Values are single-line and trimmed to OSM's 255-char tag value limit.
+     */
+    fun buildPlaceOsmTags(name: String, categoryKey: String, note: String): Map<String, String> {
+        fun clean(v: String) = v.replace(Regex("\\s+"), " ").trim().take(255)
+        val tags = linkedMapOf<String, String>()
+        val cleanName = clean(name)
+        if (cleanName.isNotBlank()) tags["name"] = cleanName
+        FrequentPlacesEngine.categoryByKey(categoryKey)?.osmTags?.forEach { (k, v) -> tags[k] = v }
+        val cleanNote = clean(note)
+        if (cleanNote.isNotBlank()) tags["description"] = cleanNote
+        return tags
+    }
+
+    fun buildOsmEditorUrl(lat: Double, lng: Double): String {
+        val latStr = "%.6f".format(java.util.Locale.US, lat)
+        val lngStr = "%.6f".format(java.util.Locale.US, lng)
+        return "https://www.openstreetmap.org/edit?editor=id&lat=$latStr&lon=$lngStr&zoom=19"
+    }
+
+    /**
+     * Copies the place tags to the clipboard and opens the OSM iD editor at the exact point.
+     * The user adds a point, pastes the tags in the "Text view" tag editor, and saves with their own OSM account.
+     */
+    fun openOsmEditorForPlace(context: Context, lat: Double, lng: Double, tags: Map<String, String>) {
+        val tagLines = tags.entries.joinToString("\n") { "${it.key}=${it.value}" }
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        cm?.setPrimaryClip(ClipData.newPlainText("CarHub OSM Place Tags", tagLines))
+        Toast.makeText(
+            context,
+            "คัดลอกแท็กแล้ว — ใน OSM กด จุด (Point) ที่ตำแหน่งนี้ → Text view → วางแท็ก → บันทึก",
+            Toast.LENGTH_LONG,
+        ).show()
+        runCatching {
+            context.startActivity(
+                Intent(Intent.ACTION_VIEW, Uri.parse(buildOsmEditorUrl(lat, lng))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
         }
     }
 }

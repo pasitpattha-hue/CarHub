@@ -394,13 +394,19 @@ object CarHubCloudSyncClient {
         }
 
         tabs["GEOFENCES"] = buildList {
-            add(listOf("geofenceId", "name", "kind", "lat", "lng", "radiusMeters", "suppressParkingAlert", "updatedAt"))
+            add(
+                listOf(
+                    "geofenceId", "name", "kind", "lat", "lng", "radiusMeters", "suppressParkingAlert", "updatedAt",
+                    "category", "note", "osmSubmittedAt",
+                )
+            )
             geofences.forEach { g ->
                 add(
                     listOf(
                         g.id, g.name, g.labelType.name.lowercase(),
                         g.lat.toString(), g.lng.toString(), g.radiusMeters.toString(),
                         if (g.suppressParkingNotification) "TRUE" else "FALSE", g.updatedAt,
+                        g.placeCategory, g.placeNote, g.osmSubmittedAt,
                     )
                 )
             }
@@ -1462,9 +1468,15 @@ object CarHubCloudSyncClient {
                 lat = m["lat"]?.toDoubleOrNull() ?: 0.0,
                 lng = m["lng"]?.toDoubleOrNull() ?: 0.0,
                 radiusMeters = m["radiusmeters"]?.toDoubleOrNull() ?: 150.0,
-                suppressParkingNotification = parseBool(m["suppressparkingalert"], true),
+                suppressParkingNotification = parseBool(
+                    m["suppressparkingalert"],
+                    labelType != GeofenceLabelType.FREQUENT,
+                ),
                 isActive = true,
                 updatedAt = remoteUpdated.ifBlank { existing?.updatedAt ?: nowIso },
+                placeCategory = m["category"] ?: existing?.placeCategory.orEmpty(),
+                placeNote = m["note"] ?: existing?.placeNote.orEmpty(),
+                osmSubmittedAt = m["osmsubmittedat"] ?: existing?.osmSubmittedAt.orEmpty(),
             )
         }
         if (remoteGeos.isNotEmpty()) dao.upsertGeofences(remoteGeos)

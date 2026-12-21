@@ -355,4 +355,34 @@ describe('carhubCloudSync 12-tab bidirectional engine', () => {
     expect(syncedVeh?.initialOdoKm).toBe(240000);
     expect(merged.tripLogs.some((t) => t.tripId === 'trip_remote_spike')).toBe(false);
   });
+
+  it('round-trips frequent places with category, note, and osmSubmittedAt in GEOFENCES tab', () => {
+    const seed = createDummyDataset();
+    const baseYear = seed.yearArchives[seed.activeYear];
+    const frequentPlace = {
+      geofenceId: 'geo_place_demo1',
+      name: 'คาเฟ่ตัวอย่าง',
+      kind: 'frequent' as const,
+      lat: 13.7563,
+      lng: 100.5018,
+      radiusMeters: 150,
+      suppressParkingAlert: false,
+      category: 'cafe',
+      note: 'จอดหน้าร้านได้',
+      osmSubmittedAt: '2026-12-20T09:00:00Z',
+      updatedAt: '2026-12-20T09:00:00Z',
+    };
+    const sheets = buildTwelveTabPayload({ ...baseYear, geofences: [frequentPlace] });
+    expect(sheets.GEOFENCES[0]).toContain('category');
+    expect(sheets.GEOFENCES[0]).toContain('note');
+    expect(sheets.GEOFENCES[0]).toContain('osmSubmittedAt');
+
+    const merged = mergeRemoteSheetsIntoYearData(baseYear, sheets);
+    const synced = merged.geofences.find((g) => g.geofenceId === 'geo_place_demo1');
+    expect(synced?.kind).toBe('frequent');
+    expect(synced?.suppressParkingAlert).toBe(false);
+    expect(synced?.category).toBe('cafe');
+    expect(synced?.note).toBe('จอดหน้าร้านได้');
+    expect(synced?.osmSubmittedAt).toBe('2026-12-20T09:00:00Z');
+  });
 });
