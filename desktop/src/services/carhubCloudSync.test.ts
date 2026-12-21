@@ -385,4 +385,17 @@ describe('carhubCloudSync 12-tab bidirectional engine', () => {
     expect(synced?.note).toBe('จอดหน้าร้านได้');
     expect(synced?.osmSubmittedAt).toBe('2026-12-20T09:00:00Z');
   });
+
+  it('round-trips gaugeAllowHalfTicks=false in VEHICLES tab', () => {
+    const seed = createDummyDataset();
+    const baseYear = seed.yearArchives[seed.activeYear];
+    const veh = { ...baseYear.vehicles[0], gaugeTotalTicks: 8, gaugeAllowHalfTicks: false };
+    const sheets = buildTwelveTabPayload({ ...baseYear, vehicles: [veh] });
+    expect(sheets.VEHICLES[0]).toContain('gaugeAllowHalfTicks');
+
+    const merged = mergeRemoteSheetsIntoYearData(baseYear, sheets);
+    const synced = merged.vehicles.find((v) => v.vehicleId === veh.vehicleId);
+    expect(synced?.gaugeTotalTicks).toBe(8);
+    expect(synced?.gaugeAllowHalfTicks).toBe(false);
+  });
 });

@@ -689,8 +689,8 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
             val logId = "fuel_${UUID.randomUUID().toString().take(8)}"
             val refId = "car_fuel_${state.activeYear}_$logId"
 
-            val snappedBefore = ticksBefore?.let { FuelConsumptionEngine.snapTicks(it, vehicle.gaugeTotalTicks) }
-            val snappedAfter = ticksAfter?.let { FuelConsumptionEngine.snapTicks(it, vehicle.gaugeTotalTicks) }
+            val snappedBefore = ticksBefore?.let { FuelConsumptionEngine.snapTicks(it, vehicle.gaugeTotalTicks, vehicle.gaugeAllowHalfTicks) }
+            val snappedAfter = ticksAfter?.let { FuelConsumptionEngine.snapTicks(it, vehicle.gaugeTotalTicks, vehicle.gaugeAllowHalfTicks) }
 
             val candidate = FuelLogEntity(
                 id = logId,
@@ -1433,7 +1433,11 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
                         )
                         return@launch
                     }
-                    val snap = ObdProtocolEngine.pollSnapshot(transport, vehicle.gaugeTotalTicks)
+                    val snap = ObdProtocolEngine.pollSnapshot(
+                        transport = transport,
+                        gaugeTotalTicks = vehicle.gaugeTotalTicks,
+                        gaugeAllowHalfTicks = vehicle.gaugeAllowHalfTicks,
+                    )
                     persistPolledObdSnapshot(vehicle.id, state.activeYear, snap)
                 } finally {
                     runCatching { transport.disconnect() }
@@ -1441,7 +1445,11 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
             } else {
                 mockObdAdapter.scenario = scenario ?: MockObdAdapter.MockScenario.NORMAL_CRUISE
                 mockObdAdapter.connect()
-                val snap = ObdProtocolEngine.pollSnapshot(mockObdAdapter, vehicle.gaugeTotalTicks)
+                val snap = ObdProtocolEngine.pollSnapshot(
+                    transport = mockObdAdapter,
+                    gaugeTotalTicks = vehicle.gaugeTotalTicks,
+                    gaugeAllowHalfTicks = vehicle.gaugeAllowHalfTicks,
+                )
                 persistPolledObdSnapshot(vehicle.id, state.activeYear, snap)
             }
         }
@@ -1667,6 +1675,7 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
         btStereoMac: String,
         obdType: ObdConnectionType,
         obdAddress: String,
+        gaugeAllowHalfTicks: Boolean = true,
     ) {
         viewModelScope.launch(Dispatchers.IO) {
             val year = activeYearFlow.value
@@ -1685,6 +1694,7 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
                 lastConfirmedOdoKm = cleanOdo,
                 tankCapacityLiters = roundMoney(tankCapacity),
                 gaugeTotalTicks = gaugeTotalTicks.coerceIn(4, 20),
+                gaugeAllowHalfTicks = gaugeAllowHalfTicks,
                 btStereoName = btStereoName,
                 btStereoMac = btStereoMac,
                 obdConnectionType = obdType,
@@ -1716,6 +1726,7 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
         btStereoMac: String,
         obdType: ObdConnectionType,
         obdAddress: String,
+        gaugeAllowHalfTicks: Boolean = existing.gaugeAllowHalfTicks,
     ) {
         viewModelScope.launch(Dispatchers.IO) {
             val year = activeYearFlow.value
@@ -1731,6 +1742,7 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
                 lastConfirmedOdoKm = cleanOdo,
                 tankCapacityLiters = roundMoney(tankCapacity),
                 gaugeTotalTicks = gaugeTotalTicks.coerceIn(4, 20),
+                gaugeAllowHalfTicks = gaugeAllowHalfTicks,
                 btStereoName = btStereoName,
                 btStereoMac = btStereoMac,
                 obdConnectionType = obdType,
@@ -1747,6 +1759,24 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
                 statusBanner = "อัปเดตข้อมูลรถ $name แล้ว",
             )
             triggerBackgroundAutoPush(year)
+        }
+    }
+
+    fun updateVehicleFuelGaugeConfig(totalTicks: Int, allowHalfTicks: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val vehicle = uiState.value.activeVehicle ?: return@launch
+            val safeTicks = totalTicks.coerceIn(4, 20)
+            val updated = vehicle.copy(
+                gaugeTotalTicks = safeTicks,
+                gaugeAllowHalfTicks = allowHalfTicks,
+                updatedAt = Instant.now().toString(),
+            )
+            dao.upsertVehicle(updated)
+            val modeLabel = if (allowHalfTicks) "รองรับขีดครึ่ง 0.5" else "เต็มขีดเท่านั้น"
+            transientFlow.value = transientFlow.value.copy(
+                statusBanner = "ตั้งค่าเกจน้ำมันเป็น $safeTicks ขีด ($modeLabel) แล้ว",
+            )
+            triggerBackgroundAutoPush(activeYearFlow.value)
         }
     }
 

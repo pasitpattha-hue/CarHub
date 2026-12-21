@@ -124,6 +124,7 @@ export function FuelView({ vehicle, fuelLogs, tripLogs = [], onOpenAddFuel }: Fu
                 totalTicks={vehicle.gaugeTotalTicks}
                 capacityLiters={isEv ? vehicle.batteryCapacityKwh || 60 : vehicle.tankCapacityLiters}
                 unitLabel={isEv ? 'kWh' : 'L'}
+                allowHalfTicks={vehicle.gaugeAllowHalfTicks !== false}
               />
               <FuelTickGaugeBar
                 label="หลังเติม (Ticks After)"
@@ -131,6 +132,7 @@ export function FuelView({ vehicle, fuelLogs, tripLogs = [], onOpenAddFuel }: Fu
                 totalTicks={vehicle.gaugeTotalTicks}
                 capacityLiters={isEv ? vehicle.batteryCapacityKwh || 60 : vehicle.tankCapacityLiters}
                 unitLabel={isEv ? 'kWh' : 'L'}
+                allowHalfTicks={vehicle.gaugeAllowHalfTicks !== false}
               />
               <div className="crystal-well rounded-xl p-3 text-xs flex items-center justify-between">
                 <span className="text-slate-400">

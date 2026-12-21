@@ -19,19 +19,42 @@ data class FuelCalculationResult(
 object FuelConsumptionEngine {
 
     /**
-     * Snap any tick value to the nearest 0.5 step within [0.0, totalTicks].
+     * Snap any tick value to either 0.5-step (analog/half-tick gauge) or whole integers
+     * (digital full-bar gauge) within [0.0, totalTicks].
      */
-    fun snapTicks(rawTicks: Double, totalTicks: Int): Double {
+    fun snapTicks(
+        rawTicks: Double,
+        totalTicks: Int,
+        allowHalfTicks: Boolean = true,
+    ): Double {
         val clamped = rawTicks.coerceIn(0.0, totalTicks.toDouble())
-        return (clamped * 2.0).roundToInt() / 2.0
+        return if (allowHalfTicks) {
+            (clamped * 2.0).roundToInt() / 2.0
+        } else {
+            clamped.roundToInt().toDouble()
+        }
     }
 
     /**
-     * Convert OBD PID 012F fuel percentage (0..100) into 0.5-step gauge ticks.
+     * Formats a tick value without redundant ".0" (e.g. 3.0 -> "3", 3.5 -> "3.5").
      */
-    fun percentToTicks(percent: Double, totalTicks: Int): Double {
+    fun formatTickValue(value: Double): String =
+        if (value % 1.0 == 0.0) {
+            value.toInt().toString()
+        } else {
+            String.format(java.util.Locale.US, "%.1f", value)
+        }
+
+    /**
+     * Convert OBD PID 012F fuel percentage (0..100) into gauge ticks.
+     */
+    fun percentToTicks(
+        percent: Double,
+        totalTicks: Int,
+        allowHalfTicks: Boolean = true,
+    ): Double {
         val raw = (percent.coerceIn(0.0, 100.0) / 100.0) * totalTicks
-        return snapTicks(raw, totalTicks)
+        return snapTicks(raw, totalTicks, allowHalfTicks)
     }
 
     /**

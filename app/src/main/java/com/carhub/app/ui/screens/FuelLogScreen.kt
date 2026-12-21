@@ -25,6 +25,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -44,9 +45,12 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -101,6 +105,7 @@ fun FuelLogScreen(
         station: String,
         grade: String,
     ) -> Unit,
+    onUpdateGaugeConfig: (totalTicks: Int, allowHalfTicks: Boolean) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -110,6 +115,7 @@ fun FuelLogScreen(
     val isEv = fuelMode == VehicleFuelMode.EV
     val unitLabel = if (isEv) "kWh" else "ลิตร"
     val totalTicks = vehicle?.gaugeTotalTicks ?: 10
+    val allowHalfTicks = vehicle?.gaugeAllowHalfTicks ?: true
     val latestLog = state.fuelLogs.firstOrNull()
 
     val brandOptions = remember(fuelMode) { ThaiFuelStationCatalog.brandsFor(fuelMode) }
@@ -166,6 +172,16 @@ fun FuelLogScreen(
     var ticksAfter by remember(totalTicks) { mutableDoubleStateOf(totalTicks.toDouble()) }
     var activeNumpadField by remember { mutableStateOf<FuelNumpadField?>(null) }
     var showExtraStationAndTicks by remember { mutableStateOf(false) }
+    var showGaugeConfigDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(totalTicks, allowHalfTicks) {
+        ticksBefore = FuelConsumptionEngine.snapTicks(ticksBefore, totalTicks, allowHalfTicks)
+        ticksAfter = if (isFullTank) {
+            totalTicks.toDouble()
+        } else {
+            FuelConsumptionEngine.snapTicks(ticksAfter, totalTicks, allowHalfTicks)
+        }
+    }
 
     val obdTicks = state.liveObdSnapshot?.fuelTicks
     val enteredOdo = odoText.toDoubleOrNull() ?: 0.0
@@ -540,16 +556,32 @@ fun FuelLogScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "เกจก่อนเติม: $ticksBefore/$totalTicks ขีด",
+                        text = "เกจก่อนเติม: ${FuelConsumptionEngine.formatTickValue(ticksBefore)}/$totalTicks ขีด",
                         style = MaterialTheme.typography.labelLarge,
                         modifier = Modifier.weight(1f),
                     )
-                    OutlinedButton(onClick = {
-                        onReadObdFuelTicks()
-                        if (obdTicks != null) ticksBefore = obdTicks
-                    }) {
+                    OutlinedButton(
+                        enabled = vehicle != null,
+                        onClick = { showGaugeConfigDialog = true },
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                    ) {
                         Text(
-                            text = if (obdTicks != null) "OBD: $obdTicks" else "OBD 012F",
+                            text = "ตั้งค่าเกจ: ${totalTicks}ขีด • ${if (allowHalfTicks) "0.5" else "เต็ม"}",
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            onReadObdFuelTicks()
+                            if (obdTicks != null) {
+                                ticksBefore = FuelConsumptionEngine.snapTicks(obdTicks, totalTicks, allowHalfTicks)
+                            }
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                    ) {
+                        Text(
+                            text = if (obdTicks != null) "OBD: ${FuelConsumptionEngine.formatTickValue(obdTicks)}" else "OBD 012F",
                             maxLines = 1,
                             softWrap = false,
                         )
@@ -559,14 +591,19 @@ fun FuelLogScreen(
                 TickSliderWithStepButtons(
                     value = ticksBefore,
                     totalTicks = totalTicks,
+                    allowHalfTicks = allowHalfTicks,
                     onValueChange = { ticksBefore = it },
                 )
 
                 if (!isFullTank) {
-                    Text("เกจหลังเติม: $ticksAfter/$totalTicks ขีด", style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        "เกจหลังเติม: ${FuelConsumptionEngine.formatTickValue(ticksAfter)}/$totalTicks ขีด",
+                        style = MaterialTheme.typography.labelLarge,
+                    )
                     TickSliderWithStepButtons(
                         value = ticksAfter,
                         totalTicks = totalTicks,
+                        allowHalfTicks = allowHalfTicks,
                         onValueChange = { ticksAfter = it },
                     )
                 }
@@ -713,14 +750,110 @@ fun FuelLogScreen(
             }
         }
     }
+
+    if (showGaugeConfigDialog && vehicle != null) {
+        FuelGaugeConfigDialog(
+            initialTotalTicks = totalTicks,
+            initialAllowHalfTicks = allowHalfTicks,
+            onDismiss = { showGaugeConfigDialog = false },
+            onSave = { nextTicks, nextHalf ->
+                onUpdateGaugeConfig(nextTicks, nextHalf)
+                ticksBefore = FuelConsumptionEngine.snapTicks(ticksBefore, nextTicks, nextHalf)
+                ticksAfter = if (isFullTank) {
+                    nextTicks.toDouble()
+                } else {
+                    FuelConsumptionEngine.snapTicks(ticksAfter, nextTicks, nextHalf)
+                }
+                showGaugeConfigDialog = false
+            },
+        )
+    }
+}
+
+@Composable
+private fun FuelGaugeConfigDialog(
+    initialTotalTicks: Int,
+    initialAllowHalfTicks: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (totalTicks: Int, allowHalfTicks: Boolean) -> Unit,
+) {
+    var draftTicks by remember(initialTotalTicks) { mutableIntStateOf(initialTotalTicks.coerceIn(4, 20)) }
+    var draftAllowHalf by remember(initialAllowHalfTicks) { mutableStateOf(initialAllowHalfTicks) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("ตั้งค่าขีดเกจน้ำมัน", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("จำนวนขีดเต็มถัง: $draftTicks ขีด", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    listOf(6, 8, 10, 12, 16).forEach { preset ->
+                        FilterChip(
+                            selected = draftTicks == preset,
+                            onClick = { draftTicks = preset },
+                            label = { Text("$preset ขีด", fontWeight = FontWeight.SemiBold) },
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    FilledTonalButton(
+                        onClick = { draftTicks = (draftTicks - 1).coerceAtLeast(4) },
+                        modifier = Modifier.weight(1f).height(48.dp),
+                    ) {
+                        Text("-1 ขีด", fontWeight = FontWeight.Bold)
+                    }
+                    FilledTonalButton(
+                        onClick = { draftTicks = (draftTicks + 1).coerceAtMost(20) },
+                        modifier = Modifier.weight(1f).height(48.dp),
+                    ) {
+                        Text("+1 ขีด", fontWeight = FontWeight.Bold)
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text("รองรับขีดครึ่ง (0.5 ขีด)", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                        Text(
+                            "ปิดสำหรับเกจดิจิทัลเต็มขีด เช่น 8 ขีด",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(checked = draftAllowHalf, onCheckedChange = { draftAllowHalf = it })
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onSave(draftTicks, draftAllowHalf) }) {
+                Text("บันทึก", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("ยกเลิก") }
+        },
+    )
 }
 
 @Composable
 private fun TickSliderWithStepButtons(
     value: Double,
     totalTicks: Int,
+    allowHalfTicks: Boolean,
     onValueChange: (Double) -> Unit,
 ) {
+    val step = if (allowHalfTicks) 0.5 else 1.0
+    val stepLabel = if (allowHalfTicks) "0.5" else "1"
+    val sliderSteps = if (allowHalfTicks) (totalTicks * 2 - 1).coerceAtLeast(0) else (totalTicks - 1).coerceAtLeast(0)
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -728,30 +861,30 @@ private fun TickSliderWithStepButtons(
     ) {
         FilledTonalButton(
             onClick = {
-                onValueChange(FuelConsumptionEngine.snapTicks((value - 0.5).coerceAtLeast(0.0), totalTicks))
+                onValueChange(FuelConsumptionEngine.snapTicks((value - step).coerceAtLeast(0.0), totalTicks, allowHalfTicks))
             },
             contentPadding = PaddingValues(horizontal = 10.dp),
             modifier = Modifier.height(48.dp),
         ) {
-            Text("-0.5", fontWeight = FontWeight.Bold)
+            Text("-$stepLabel", fontWeight = FontWeight.Bold)
         }
         Slider(
-            value = value.toFloat(),
+            value = value.toFloat().coerceIn(0f, totalTicks.toFloat()),
             onValueChange = {
-                onValueChange(FuelConsumptionEngine.snapTicks(it.toDouble(), totalTicks))
+                onValueChange(FuelConsumptionEngine.snapTicks(it.toDouble(), totalTicks, allowHalfTicks))
             },
             valueRange = 0f..totalTicks.toFloat(),
-            steps = (totalTicks * 2) - 1,
+            steps = sliderSteps,
             modifier = Modifier.weight(1f),
         )
         FilledTonalButton(
             onClick = {
-                onValueChange(FuelConsumptionEngine.snapTicks((value + 0.5).coerceAtMost(totalTicks.toDouble()), totalTicks))
+                onValueChange(FuelConsumptionEngine.snapTicks((value + step).coerceAtMost(totalTicks.toDouble()), totalTicks, allowHalfTicks))
             },
             contentPadding = PaddingValues(horizontal = 10.dp),
             modifier = Modifier.height(48.dp),
         ) {
-            Text("+0.5", fontWeight = FontWeight.Bold)
+            Text("+$stepLabel", fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -841,8 +974,10 @@ private fun FuelLogItemCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            val beforeText = log.ticksBefore?.let { FuelConsumptionEngine.formatTickValue(it) } ?: "-"
+            val afterText = log.ticksAfter?.let { FuelConsumptionEngine.formatTickValue(it) } ?: "-"
             Text(
-                text = "ODO ${"%,.1f".format(log.odometerKm)} km • ${formatMoney2Dec(log.litersOrKwh)} $unitLabel @ ฿${formatMoney2Dec(log.pricePerUnit)} • ขีด ${log.ticksBefore ?: "-"} -> ${log.ticksAfter ?: "-"}",
+                text = "ODO ${"%,.1f".format(log.odometerKm)} km • ${formatMoney2Dec(log.litersOrKwh)} $unitLabel @ ฿${formatMoney2Dec(log.pricePerUnit)} • ขีด $beforeText -> $afterText",
                 style = MaterialTheme.typography.bodySmall,
             )
             val kmPerUnit = calc?.kmPerUnit ?: log.computedKmPerUnit

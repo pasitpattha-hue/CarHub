@@ -655,6 +655,7 @@ export function mergeRemoteSheetsIntoYearData(
         tankCapacityLiters: toNum(m.tankcapacityliters, 45),
         ...(m.batterycapacitykwh ? { batteryCapacityKwh: toNum(m.batterycapacitykwh, 60) } : {}),
         gaugeTotalTicks: Math.max(4, Math.round(toNum(m.gaugetotalticks, 10))),
+        gaugeAllowHalfTicks: toBool(m.gaugeallowhalfticks, true),
         ...(parsedInitialOdo > 0 ? { initialOdoKm: parsedInitialOdo } : {}),
         currentOdoKm: roundMoney(toNum(m.currentodokm || m.lastconfirmedodokm, 0)),
         calibrationFactor: toNum(m.calibrationfactor || m.odoscaleratio, 1) || 1,

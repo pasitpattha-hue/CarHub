@@ -80,6 +80,7 @@ export function buildCarHubExportTabs(
         'updatedAt',
         'initialOdoKm',
         'lastConfirmedOdoKm',
+        'gaugeAllowHalfTicks',
       ],
       rows: yearData.vehicles.map((v) => [
         v.vehicleId,
@@ -102,6 +103,7 @@ export function buildCarHubExportTabs(
         v.updatedAt ?? '',
         round2(v.initialOdoKm && v.initialOdoKm > 0 ? v.initialOdoKm : v.currentOdoKm),
         round2(v.currentOdoKm),
+        v.gaugeAllowHalfTicks === false ? 'FALSE' : 'TRUE',
       ]),
     },
     {

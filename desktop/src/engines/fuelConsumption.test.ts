@@ -5,6 +5,7 @@ import {
   computeCalibrationRatio,
   percentToTicks,
   snapTickHalf,
+  snapTickStep,
   ticksToLiters,
 } from './fuelConsumption';
 
@@ -43,6 +44,14 @@ describe('fuelConsumption', () => {
     expect(ticksToLiters(2.5, 48, 8)).toBe(15);
     expect(percentToTicks(50, 8)).toBe(4);
     expect(percentToTicks(44, 8)).toBe(3.5);
+  });
+
+  it('snaps digital whole-tick gauges to whole integers when half ticks are disabled', () => {
+    expect(snapTickStep(3.3, 8, false)).toBe(3);
+    expect(snapTickStep(3.6, 8, false)).toBe(4);
+    expect(snapTickStep(9.2, 8, false)).toBe(8);
+    expect(percentToTicks(44, 8, false)).toBe(4);
+    expect(ticksToLiters(3.3, 48, 8, 1, false)).toBe(18);
   });
 
   it('computes calibration ratio from actual liters vs tick delta', () => {

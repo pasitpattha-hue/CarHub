@@ -391,6 +391,7 @@ fun CarHubMainScreen(
                     windowSpec = resolvedSpec,
                     onReadObdFuelTicks = { viewModel.pollObdSnapshot() },
                     onAddFuelLog = viewModel::addFuelLog,
+                    onUpdateGaugeConfig = viewModel::updateVehicleFuelGaugeConfig,
                 )
 
                 CarHubTab.MAINTENANCE -> MaintenanceScreen(

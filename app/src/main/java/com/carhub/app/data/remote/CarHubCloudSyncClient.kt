@@ -144,7 +144,7 @@ object CarHubCloudSyncClient {
                     "tankCapacityLiters", "batteryCapacityKwh", "gaugeTotalTicks", "currentOdoKm",
                     "calibrationFactor", "frontPsiTarget", "rearPsiTarget", "btDeviceName",
                     "obdDeviceAddress", "obdProtocol", "suggestedWalletId", "lastConfirmedOdoKm",
-                    "btStereoMac", "isPrimary", "updatedAt", "initialOdoKm"
+                    "btStereoMac", "isPrimary", "updatedAt", "initialOdoKm", "gaugeAllowHalfTicks"
                 )
             )
             vehicles.forEach { v ->
@@ -173,6 +173,7 @@ object CarHubCloudSyncClient {
                         if (v.isPrimary) "TRUE" else "FALSE",
                         v.updatedAt,
                         formatMoney2Dec(v.resolvedInitialOdoKm()),
+                        if (v.gaugeAllowHalfTicks) "TRUE" else "FALSE",
                     )
                 )
             }
@@ -1054,6 +1055,7 @@ object CarHubCloudSyncClient {
                                 lastConfirmedOdoKm = preservedConfirmed,
                                 tankCapacityLiters = roundMoney(m["tankcapacityliters"]?.toDoubleOrNull() ?: 45.0),
                                 gaugeTotalTicks = m["gaugetotalticks"]?.toIntOrNull()?.coerceIn(4, 20) ?: 10,
+                                gaugeAllowHalfTicks = parseBool(m["gaugeallowhalfticks"], true),
                                 odoScaleRatio = ratio,
                                 btStereoName = m["btdevicename"].orEmpty(),
                                 btStereoMac = m["btstereomac"].orEmpty(),
@@ -1114,6 +1116,7 @@ object CarHubCloudSyncClient {
                 lastConfirmedOdoKm = roundMoney(resolvedConfirmedOdo),
                 tankCapacityLiters = roundMoney(m["tankcapacityliters"]?.toDoubleOrNull() ?: existing?.tankCapacityLiters ?: 45.0),
                 gaugeTotalTicks = m["gaugetotalticks"]?.toIntOrNull()?.coerceIn(4, 20) ?: existing?.gaugeTotalTicks ?: 10,
+                gaugeAllowHalfTicks = parseBool(m["gaugeallowhalfticks"], existing?.gaugeAllowHalfTicks ?: true),
                 odoScaleRatio = ratio,
                 btStereoName = m["btdevicename"]?.ifBlank { existing?.btStereoName.orEmpty() } ?: existing?.btStereoName.orEmpty(),
                 btStereoMac = m["btstereomac"]?.ifBlank { existing?.btStereoMac.orEmpty() } ?: existing?.btStereoMac.orEmpty(),

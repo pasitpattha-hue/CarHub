@@ -70,4 +70,18 @@ class FuelConsumptionEngineTest {
         assertEquals(0.0, FuelConsumptionEngine.computeUnitsFromAmount(500.0, 0.0), 0.001)
         assertEquals(0.0, FuelConsumptionEngine.computeUnitsFromAmount(-100.0, 35.00), 0.001)
     }
+
+    @Test
+    fun `whole-tick digital gauge snaps to integers and formats without trailing dot zero`() {
+        assertEquals(3.0, FuelConsumptionEngine.snapTicks(3.3, totalTicks = 8, allowHalfTicks = false), 0.001)
+        assertEquals(4.0, FuelConsumptionEngine.snapTicks(3.6, totalTicks = 8, allowHalfTicks = false), 0.001)
+        assertEquals(8.0, FuelConsumptionEngine.snapTicks(9.5, totalTicks = 8, allowHalfTicks = false), 0.001)
+        assertEquals(3.5, FuelConsumptionEngine.snapTicks(3.3, totalTicks = 8, allowHalfTicks = true), 0.001)
+
+        assertEquals(4.0, FuelConsumptionEngine.percentToTicks(44.0, totalTicks = 8, allowHalfTicks = false), 0.001)
+        assertEquals(3.5, FuelConsumptionEngine.percentToTicks(44.0, totalTicks = 8, allowHalfTicks = true), 0.001)
+
+        assertEquals("3", FuelConsumptionEngine.formatTickValue(3.0))
+        assertEquals("3.5", FuelConsumptionEngine.formatTickValue(3.5))
+    }
 }

@@ -677,7 +677,11 @@ class CarTripForegroundService : Service() {
                     }
 
                     val snap = runCatching {
-                        ObdProtocolEngine.pollSnapshot(transport, vehicle.gaugeTotalTicks)
+                        ObdProtocolEngine.pollSnapshot(
+                            transport = transport,
+                            gaugeTotalTicks = vehicle.gaugeTotalTicks,
+                            gaugeAllowHalfTicks = vehicle.gaugeAllowHalfTicks,
+                        )
                     }.getOrNull()
 
                     if (snap == null || (snap.supportedPids.isEmpty() && snap.batteryVoltage <= 0.0 && snap.rpm <= 0.0)) {

@@ -147,8 +147,8 @@ fun SettingsScreen(
     onCompleteGoogleSignIn: (String) -> Unit,
     onReportGoogleAuthError: (String) -> Unit,
     onSignOutGoogle: () -> Unit,
-    onAddVehicle: (String, String, String, VehicleFuelMode, Double, Double, Int, String, String, ObdConnectionType, String) -> Unit,
-    onUpdateVehicle: (VehicleEntity, String, String, String, VehicleFuelMode, Double, Double, Double, Int, String, String, ObdConnectionType, String) -> Unit,
+    onAddVehicle: (String, String, String, VehicleFuelMode, Double, Double, Int, String, String, ObdConnectionType, String, Boolean) -> Unit,
+    onUpdateVehicle: (VehicleEntity, String, String, String, VehicleFuelMode, Double, Double, Double, Int, String, String, ObdConnectionType, String, Boolean) -> Unit,
     onSetPrimaryVehicle: (String) -> Unit,
     onDeleteVehicle: (String) -> Unit,
     onAddGeofence: (String, GeofenceLabelType, Double, Double, Double, Boolean) -> Unit,
@@ -1877,12 +1877,12 @@ fun SettingsScreen(
                 showVehicleDialog = false
                 editingVehicle = null
             },
-            onSave = { name, plate, model, mode, initialOdo, currentOdo, tank, ticks, btName, btMac, obdType, obdAddr ->
+            onSave = { name, plate, model, mode, initialOdo, currentOdo, tank, ticks, btName, btMac, obdType, obdAddr, allowHalf ->
                 val target = editingVehicle
                 if (target != null) {
-                    onUpdateVehicle(target, name, plate, model, mode, initialOdo, currentOdo, tank, ticks, btName, btMac, obdType, obdAddr)
+                    onUpdateVehicle(target, name, plate, model, mode, initialOdo, currentOdo, tank, ticks, btName, btMac, obdType, obdAddr, allowHalf)
                 } else {
-                    onAddVehicle(name, plate, model, mode, initialOdo, tank, ticks, btName, btMac, obdType, obdAddr)
+                    onAddVehicle(name, plate, model, mode, initialOdo, tank, ticks, btName, btMac, obdType, obdAddr, allowHalf)
                 }
                 showVehicleDialog = false
                 editingVehicle = null
@@ -1915,7 +1915,7 @@ fun SettingsScreen(
 private fun VehicleFormDialog(
     initialVehicle: VehicleEntity?,
     onDismiss: () -> Unit,
-    onSave: (String, String, String, VehicleFuelMode, Double, Double, Double, Int, String, String, ObdConnectionType, String) -> Unit,
+    onSave: (String, String, String, VehicleFuelMode, Double, Double, Double, Int, String, String, ObdConnectionType, String, Boolean) -> Unit,
 ) {
     fun formatOdoInput(km: Double?): String {
         val v = km ?: return "0"
@@ -1936,6 +1936,7 @@ private fun VehicleFormDialog(
         mutableStateOf(initialVehicle?.tankCapacityLiters?.let { if (it % 1.0 == 0.0) it.toInt().toString() else it.toString() } ?: "45")
     }
     var ticks by remember(initialVehicle) { mutableStateOf(initialVehicle?.gaugeTotalTicks?.toString() ?: "10") }
+    var allowHalfTicks by remember(initialVehicle) { mutableStateOf(initialVehicle?.gaugeAllowHalfTicks ?: true) }
     var btName by remember(initialVehicle) { mutableStateOf(initialVehicle?.btStereoName ?: "") }
     var btMac by remember(initialVehicle) { mutableStateOf(initialVehicle?.btStereoMac ?: "") }
     var obdType by remember(initialVehicle) { mutableStateOf(initialVehicle?.obdConnectionType ?: ObdConnectionType.BLUETOOTH_SPP) }
@@ -2024,6 +2025,33 @@ private fun VehicleFormDialog(
                         modifier = Modifier.weight(1f),
                         singleLine = true,
                     )
+                }
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    listOf(6, 8, 10, 12, 16).forEach { preset ->
+                        FilterChip(
+                            selected = ticks.toIntOrNull() == preset,
+                            onClick = { ticks = preset.toString() },
+                            label = { Text("$preset ขีด") },
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("รองรับขีดครึ่ง (0.5 ขีด)", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                        Text(
+                            "ปิดสำหรับเกจดิจิทัลเต็มขีด เช่น 8 ขีด",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(checked = allowHalfTicks, onCheckedChange = { allowHalfTicks = it })
                 }
 
                 Card(
@@ -2151,6 +2179,7 @@ private fun VehicleFormDialog(
                         btMac.trim(),
                         obdType,
                         cleanObdAddr,
+                        allowHalfTicks,
                     )
                 },
             ) { Text("บันทึก") }

@@ -1,4 +1,4 @@
-import { snapTickHalf, ticksToLiters } from '../engines/fuelConsumption';
+import { snapTickStep, ticksToLiters } from '../engines/fuelConsumption';
 
 interface FuelTickGaugeBarProps {
   label: string;
@@ -7,6 +7,7 @@ interface FuelTickGaugeBarProps {
   capacityLiters: number;
   unitLabel?: string;
   interactive?: boolean;
+  allowHalfTicks?: boolean;
   onChange?: (nextTicks: number) => void;
 }
 
@@ -17,12 +18,13 @@ export function FuelTickGaugeBar({
   capacityLiters,
   unitLabel = 'L',
   interactive = false,
+  allowHalfTicks = true,
   onChange,
 }: FuelTickGaugeBarProps) {
   const safeTotal = totalTicks > 0 ? totalTicks : 8;
-  const snapped = snapTickHalf(ticks, safeTotal);
+  const snapped = snapTickStep(ticks, safeTotal, allowHalfTicks);
   const pct = Math.round((snapped / safeTotal) * 100);
-  const estUnits = ticksToLiters(snapped, capacityLiters, safeTotal);
+  const estUnits = ticksToLiters(snapped, capacityLiters, safeTotal, 1, allowHalfTicks);
 
   const segments = Array.from({ length: safeTotal }, (_, i) => i + 1);
 
@@ -54,14 +56,20 @@ export function FuelTickGaugeBar({
               disabled={!interactive}
               onClick={() => {
                 if (!interactive || !onChange) return;
-                // Clicking same full segment toggles to half-step (.5) for intuitive 0.5 granularity
-                if (snapped === seg) {
-                  onChange(seg - 0.5);
+                if (allowHalfTicks) {
+                  // Clicking same full segment toggles to half-step (.5) for intuitive 0.5 granularity
+                  onChange(snapped === seg ? seg - 0.5 : seg);
                 } else {
-                  onChange(seg);
+                  onChange(snapped === seg ? seg - 1 : seg);
                 }
               }}
-              title={interactive ? `คลิกเพื่อตั้งค่า ${seg} หรือ ${seg - 0.5} ขีด` : `${snapped}/${safeTotal}`}
+              title={
+                interactive
+                  ? allowHalfTicks
+                    ? `คลิกเพื่อตั้งค่า ${seg} หรือ ${seg - 0.5} ขีด`
+                    : `คลิกเพื่อตั้งค่า ${seg} ขีด`
+                  : `${snapped}/${safeTotal}`
+              }
               className={`relative h-3.5 rounded-md overflow-hidden border border-white/10 bg-slate-900/80 ${
                 interactive ? 'cursor-pointer hover:border-sky-300/60' : 'cursor-default'
               }`}
@@ -81,12 +89,14 @@ export function FuelTickGaugeBar({
             type="range"
             min={0}
             max={safeTotal}
-            step={0.5}
+            step={allowHalfTicks ? 0.5 : 1}
             value={snapped}
-            onChange={(e) => onChange(Number(e.target.value))}
+            onChange={(e) => onChange(snapTickStep(Number(e.target.value), safeTotal, allowHalfTicks))}
             className="w-full accent-sky-400 h-1.5 bg-slate-800 rounded-lg cursor-pointer"
           />
-          <span className="text-[11px] text-slate-400 shrink-0 tabular-nums">0.5 step</span>
+          <span className="text-[11px] text-slate-400 shrink-0 tabular-nums">
+            {allowHalfTicks ? '0.5 step' : 'เต็มขีด'}
+          </span>
         </div>
       )}
     </div>

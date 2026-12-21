@@ -29,6 +29,7 @@ data class VehicleEntity(
     val lastConfirmedOdoKm: Double,
     val tankCapacityLiters: Double,
     val gaugeTotalTicks: Int = 10,
+    val gaugeAllowHalfTicks: Boolean = true,
     val odoScaleRatio: Double = 1.0,
     val btStereoName: String = "",
     val btStereoMac: String = "",

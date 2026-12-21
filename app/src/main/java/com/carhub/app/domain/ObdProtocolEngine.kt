@@ -368,6 +368,7 @@ object ObdProtocolEngine {
     fun pollSnapshot(
         transport: ObdAdapterTransport,
         gaugeTotalTicks: Int = 10,
+        gaugeAllowHalfTicks: Boolean = true,
     ): ObdLiveSnapshot {
         val supported = linkedSetOf<String>()
         BITMASK_BASES.forEach { (cmd, _) ->
@@ -380,7 +381,7 @@ object ObdProtocolEngine {
             ?: decodeModuleVoltage(transport.sendCommand("ATRV"))
             ?: 0.0
         val fuelPct = decodeFuelLevelPercent(transport.sendCommand("012F"))
-        val ticks = fuelPct?.let { FuelConsumptionEngine.percentToTicks(it, gaugeTotalTicks) }
+        val ticks = fuelPct?.let { FuelConsumptionEngine.percentToTicks(it, gaugeTotalTicks, gaugeAllowHalfTicks) }
         val load = decodeEngineLoadPercent(transport.sendCommand("0104")) ?: 0.0
         val stft = decodeFuelTrimPercent("0106", transport.sendCommand("0106")) ?: 0.0
         val ltft = decodeFuelTrimPercent("0107", transport.sendCommand("0107")) ?: 0.0

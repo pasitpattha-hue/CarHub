@@ -24,26 +24,39 @@ export interface FuelSummaryStats {
   segments: FuelSegmentMetric[];
 }
 
-export function snapTickHalf(ticks: number, maxTicks: number): number {
+export function snapTickStep(
+  ticks: number,
+  maxTicks: number,
+  allowHalfTicks = true
+): number {
   const clamped = Math.max(0, Math.min(maxTicks, Number.isFinite(ticks) ? ticks : 0));
-  return Math.round(clamped * 2) / 2;
+  return allowHalfTicks ? Math.round(clamped * 2) / 2 : Math.round(clamped);
+}
+
+export function snapTickHalf(ticks: number, maxTicks: number): number {
+  return snapTickStep(ticks, maxTicks, true);
 }
 
 export function ticksToLiters(
   ticks: number,
   tankCapacityLiters: number,
   gaugeTotalTicks: number,
-  calibrationFactor = 1
+  calibrationFactor = 1,
+  allowHalfTicks = true
 ): number {
   if (gaugeTotalTicks <= 0 || tankCapacityLiters <= 0) return 0;
-  const snapped = snapTickHalf(ticks, gaugeTotalTicks);
+  const snapped = snapTickStep(ticks, gaugeTotalTicks, allowHalfTicks);
   return round2((snapped / gaugeTotalTicks) * tankCapacityLiters * calibrationFactor);
 }
 
-export function percentToTicks(percent: number, gaugeTotalTicks: number): number {
+export function percentToTicks(
+  percent: number,
+  gaugeTotalTicks: number,
+  allowHalfTicks = true
+): number {
   if (gaugeTotalTicks <= 0) return 0;
   const clampedPct = Math.max(0, Math.min(100, Number.isFinite(percent) ? percent : 0));
-  return snapTickHalf((clampedPct / 100) * gaugeTotalTicks, gaugeTotalTicks);
+  return snapTickStep((clampedPct / 100) * gaugeTotalTicks, gaugeTotalTicks, allowHalfTicks);
 }
 
 export function computeCalibrationRatio(

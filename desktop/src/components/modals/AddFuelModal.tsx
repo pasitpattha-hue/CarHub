@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { AlertTriangle, Fuel, Loader2, X } from 'lucide-react';
+import { snapTickStep } from '../../engines/fuelConsumption';
 import { checkOdoSanity } from '../../engines/odoReconciliation';
 import type { FuelLog, Vehicle } from '../../types/carhub';
 import { round2, roundMoney } from '../../utils/formatters';
@@ -21,13 +22,15 @@ export function AddFuelModal({
   onSubmit,
 }: AddFuelModalProps) {
   const isEv = vehicle.powertrain === 'ev';
+  const allowHalf = vehicle.gaugeAllowHalfTicks !== false;
+  const totalTicks = vehicle.gaugeTotalTicks || 8;
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [odoKm, setOdoKm] = useState(() => String(Math.round(lastOdoKm + 420)));
   const [amountPaid, setAmountPaid] = useState(isEv ? '300' : '500');
   const [pricePerUnit, setPricePerUnit] = useState(isEv ? '7.50' : '36.50');
   const [isFullTank, setIsFullTank] = useState(true);
   const [ticksBefore, setTicksBefore] = useState(2);
-  const [ticksAfter, setTicksAfter] = useState(vehicle.gaugeTotalTicks || 8);
+  const [ticksAfter, setTicksAfter] = useState(totalTicks);
   const [station, setStation] = useState('');
   const [fuelGrade, setFuelGrade] = useState(isEv ? 'DC Fast 120kW' : 'Gasohol 95');
   const [missedPrevious, setMissedPrevious] = useState(false);
@@ -39,6 +42,11 @@ export function AddFuelModal({
       setIsSubmitting(false);
     }
   }, [isOpen, lastOdoKm]);
+
+  useEffect(() => {
+    setTicksBefore((prev) => snapTickStep(prev, totalTicks, allowHalf));
+    setTicksAfter((prev) => (isFullTank ? totalTicks : snapTickStep(prev, totalTicks, allowHalf)));
+  }, [totalTicks, allowHalf, isFullTank]);
 
   if (!isOpen) return null;
 
@@ -105,7 +113,7 @@ export function AddFuelModal({
                 {isEv ? 'บันทึกการชาร์จไฟ EV' : 'บันทึกเติมน้ำมัน'} ({vehicle.name})
               </h2>
               <p className="text-xs text-slate-400">
-                รองรับเกจวัด 0.5 ขีด (Partial Fill-up) + ODO Sanity Guard
+                รองรับเกจวัด {totalTicks} ขีด ({allowHalf ? '0.5 ขีด' : 'เต็มขีด'}) + ODO Sanity Guard
               </p>
             </div>
           </div>
@@ -247,9 +255,10 @@ export function AddFuelModal({
             <FuelTickGaugeBar
               label="เกจก่อนเติม (Ticks Before)"
               ticks={ticksBefore}
-              totalTicks={vehicle.gaugeTotalTicks}
+              totalTicks={totalTicks}
               capacityLiters={isEv ? vehicle.batteryCapacityKwh || 60 : vehicle.tankCapacityLiters}
               unitLabel={isEv ? 'kWh' : 'L'}
+              allowHalfTicks={allowHalf}
               interactive
               onChange={setTicksBefore}
             />
@@ -258,9 +267,10 @@ export function AddFuelModal({
               <FuelTickGaugeBar
                 label="เกจหลังเติม (Ticks After)"
                 ticks={ticksAfter}
-                totalTicks={vehicle.gaugeTotalTicks}
+                totalTicks={totalTicks}
                 capacityLiters={isEv ? vehicle.batteryCapacityKwh || 60 : vehicle.tankCapacityLiters}
                 unitLabel={isEv ? 'kWh' : 'L'}
+                allowHalfTicks={allowHalf}
                 interactive
                 onChange={setTicksAfter}
               />

@@ -36,6 +36,7 @@ export function VehicleFormModal({
   const [currentOdoKm, setCurrentOdoKm] = useState('0');
   const [capacity, setCapacity] = useState('45');
   const [ticks, setTicks] = useState('10');
+  const [allowHalfTicks, setAllowHalfTicks] = useState(true);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -58,6 +59,7 @@ export function VehicleFormModal({
         )
       );
       setTicks(String(initialVehicle.gaugeTotalTicks || 10));
+      setAllowHalfTicks(initialVehicle.gaugeAllowHalfTicks !== false);
     } else {
       setName('');
       setPlateNumber('');
@@ -67,6 +69,7 @@ export function VehicleFormModal({
       setCurrentOdoKm('0');
       setCapacity('45');
       setTicks('10');
+      setAllowHalfTicks(true);
     }
   }, [isOpen, mode, initialVehicle]);
 
@@ -100,6 +103,7 @@ export function VehicleFormModal({
             tankCapacityLiters: isEv ? 0 : parsedCapacity,
             ...(isEv ? { batteryCapacityKwh: parsedCapacity } : {}),
             gaugeTotalTicks: parsedTicks,
+            gaugeAllowHalfTicks: allowHalfTicks,
             initialOdoKm: parsedInitial,
             currentOdoKm: parsedCurrent,
             calibrationFactor: 1,
@@ -121,6 +125,7 @@ export function VehicleFormModal({
       tankCapacityLiters: isEv ? 0 : parsedCapacity,
       ...(isEv ? { batteryCapacityKwh: parsedCapacity } : { batteryCapacityKwh: undefined }),
       gaugeTotalTicks: parsedTicks,
+      gaugeAllowHalfTicks: allowHalfTicks,
       initialOdoKm: parsedInitial,
       currentOdoKm: parsedCurrent,
       updatedAt: nowIso,
@@ -277,6 +282,32 @@ export function VehicleFormModal({
                 className="crystal-input rounded-xl px-3 py-2 text-xs w-full tabular-nums"
               />
             </div>
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {[6, 8, 10, 12, 16].map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => setTicks(String(preset))}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer ${
+                    Number(ticks) === preset ? 'bg-emerald-600 text-white' : 'crystal-btn-ghost'
+                  }`}
+                >
+                  {preset} ขีด
+                </button>
+              ))}
+            </div>
+            <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={allowHalfTicks}
+                onChange={(e) => setAllowHalfTicks(e.target.checked)}
+                className="rounded accent-emerald-400"
+              />
+              <span>รองรับขีดครึ่ง (0.5 ขีด) — ปิดถ้าหน้าปัดเป็นขีดดิจิทัลเต็มขีด</span>
+            </label>
           </div>
 
           <div className="flex justify-end gap-2 pt-2">

@@ -70,7 +70,7 @@ class CarHubConverters {
         GeofenceEntity::class,
         HubOutboxEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = false,
 )
 @TypeConverters(CarHubConverters::class)
@@ -198,6 +198,12 @@ abstract class CarHubDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE vehicles ADD COLUMN gaugeAllowHalfTicks INTEGER NOT NULL DEFAULT 1")
+            }
+        }
+
         fun getInstance(context: Context): CarHubDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -205,7 +211,7 @@ abstract class CarHubDatabase : RoomDatabase() {
                     CarHubDatabase::class.java,
                     "carhub_database.db",
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .build()
                     .also { INSTANCE = it }
             }
