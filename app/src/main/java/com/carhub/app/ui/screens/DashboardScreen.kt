@@ -165,13 +165,9 @@ fun DashboardScreen(
         )
     }
 
-    fun parkAndPromptOdo(stopActiveTripIfRecording: Boolean) {
+    fun parkAndPromptOdo() {
         openOdoDialog(isAfterParking = true)
-        if (stopActiveTripIfRecording && state.activeDrive.isRecording) {
-            onStopDriveTrip()
-        } else {
-            onQuickSaveParking()
-        }
+        onQuickSaveParking()
     }
 
     LaunchedEffect(state.activeDrive.isRecording, state.activeDrive.startedAtEpochMs) {
@@ -217,7 +213,7 @@ fun DashboardScreen(
                     onStartDriveTrip = onStartDriveTrip,
                     onStopDriveTrip = onStopDriveTrip,
                     onOdoCalibrateClick = { openOdoDialog(isAfterParking = false) },
-                    onParkClick = { parkAndPromptOdo(stopActiveTripIfRecording = false) },
+                    onParkClick = { parkAndPromptOdo() },
                     onTollClick = { showQuickTollDialog = true },
                     onWashClick = onQuickWash,
                     onEnableHeadUnitAutoTrip = onEnableHeadUnitAutoTrip,
@@ -248,7 +244,7 @@ fun DashboardScreen(
                             if (state.activeDrive.isRecording) onStopDriveTrip() else onStartDriveTrip()
                         },
                         onOdoEstClick = { openOdoDialog(isAfterParking = false) },
-                        onParkNow = { parkAndPromptOdo(stopActiveTripIfRecording = true) },
+                        onParkNow = { parkAndPromptOdo() },
                         onFuelNow = { onNavigate(CarHubTab.FUEL) },
                         onCaptureWitness1584 = onCaptureWitness1584,
                         onSaveFrequentPlace = onSaveFrequentPlace,
@@ -333,7 +329,7 @@ fun DashboardScreen(
                 if (state.activeDrive.isRecording) onStopDriveTrip() else onStartDriveTrip()
             },
             onOdoEstClick = { openOdoDialog(isAfterParking = false) },
-            onParkNow = { parkAndPromptOdo(stopActiveTripIfRecording = true) },
+            onParkNow = { parkAndPromptOdo() },
             onFuelNow = { onNavigate(CarHubTab.FUEL) },
             onCaptureWitness1584 = onCaptureWitness1584,
             onSaveFrequentPlace = onSaveFrequentPlace,
@@ -424,20 +420,28 @@ fun DashboardScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "เข้าเขต $homeArrivalName — เตรียมจอดก่อนดับเครื่อง",
+                                        text = if (state.activeDrive.isRecording) {
+                                            "เตรียมจอด ($homeArrivalName) — ยังจับ ODO ต่อ"
+                                        } else {
+                                            "เตรียมจอด ($homeArrivalName) — แตะปรับเทียบ ODO"
+                                        },
                                         fontWeight = FontWeight.ExtraBold,
                                         color = Color(0xFF4ADE80),
                                         fontSize = 13.5.sp,
                                     )
                                     Text(
-                                        text = "ODO จบประเมิน ${"%,.0f".format(state.liveEstimatedOdoKm)} กม. • แตะยืนยัน/ปรับให้ตรงหน้าปัด",
+                                        text = if (state.activeDrive.isRecording) {
+                                            "ODO คาดการณ์ ${"%,.0f".format(state.liveEstimatedOdoKm)} กม. • แตะปรับเทียบเพื่อจบทริป"
+                                        } else {
+                                            "ODO จบประเมิน ${"%,.0f".format(state.liveEstimatedOdoKm)} กม. • แตะยืนยัน/ปรับให้ตรงหน้าปัด"
+                                        },
                                         fontSize = 11.5.sp,
                                         color = Color(0xFFD1FAE5),
                                     )
                                 }
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Button(
-                                    onClick = { openOdoDialog(isAfterParking = false) },
+                                    onClick = { openOdoDialog(isAfterParking = true) },
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = Color(0xFF22C55E),
                                         contentColor = Color(0xFF051B0E),
@@ -653,7 +657,7 @@ fun DashboardScreen(
                                 )
                             }
                             FilledTonalButton(
-                                onClick = { parkAndPromptOdo(stopActiveTripIfRecording = false) },
+                                onClick = { parkAndPromptOdo() },
                                 enabled = vehicle != null,
                                 shape = RoundedCornerShape(14.dp),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
@@ -815,7 +819,11 @@ fun DashboardScreen(
                 "เทียบเลขไมล์หน้าปัดรถ (${vehicle.name})"
             },
             subtitle = if (activeOdoRequest.isAfterParking) {
-                "บันทึกจุดจอดแล้ว • ไมล์คาดการณ์ที่จอด ${formatMoney2Dec(activeOdoRequest.initialOdoKm)} km (ยืนยันล่าสุด ${formatMoney2Dec(vehicle.lastConfirmedOdoKm)} km)"
+                if (state.activeDrive.isRecording) {
+                    "บันทึกจุดจอดแล้ว • ยังจับ ODO ต่อจนกว่าจะกดปรับเทียบ (ยืนยันล่าสุด ${formatMoney2Dec(vehicle.lastConfirmedOdoKm)} km)"
+                } else {
+                    "บันทึกจุดจอดแล้ว • ไมล์คาดการณ์ที่จอด ${formatMoney2Dec(activeOdoRequest.initialOdoKm)} km (ยืนยันล่าสุด ${formatMoney2Dec(vehicle.lastConfirmedOdoKm)} km)"
+                }
             } else {
                 null
             },
@@ -837,8 +845,16 @@ fun DashboardScreen(
                     isAfterParking = activeOdoRequest.isAfterParking,
                 )
             },
-            confirmLabel = if (activeOdoRequest.isAfterParking) "บันทึก ODO ที่จอด" else "บันทึก & ปรับ Ratio",
-            dismissLabel = if (activeOdoRequest.isAfterParking) "ข้าม" else "ปิด",
+            confirmLabel = when {
+                activeOdoRequest.isAfterParking && state.activeDrive.isRecording -> "ปรับเทียบ ODO & จบทริป"
+                activeOdoRequest.isAfterParking -> "บันทึก ODO ที่จอด"
+                else -> "บันทึก & ปรับ Ratio"
+            },
+            dismissLabel = when {
+                activeOdoRequest.isAfterParking && state.activeDrive.isRecording -> "ข้าม (จับต่อ)"
+                activeOdoRequest.isAfterParking -> "ข้าม"
+                else -> "ปิด"
+            },
             onDismiss = { odoDialogRequest = null },
             onConfirm = { newOdo ->
                 onReconcileTrips(newOdo)
@@ -1811,7 +1827,11 @@ private fun MinimalFourRowCarCockpit(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = "เข้าเขต $homePromptName — เตรียมจอด (แตะยืนยัน ODO จบ)",
+                            text = if (state.activeDrive.isRecording) {
+                                "เตรียมจอด ($homePromptName) — ยังจับ ODO ต่อ • แตะปรับเทียบเพื่อจบทริป"
+                            } else {
+                                "เตรียมจอด ($homePromptName) — แตะปรับเทียบ ODO"
+                            },
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
                             color = if (isDarkCockpit) Color(0xFF86EFAC) else Color(0xFF14532D),

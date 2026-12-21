@@ -181,7 +181,8 @@ fun CarHubMainScreen(
                         timerMinutes = 120,
                     )
                 } else {
-                    snackbarHostState.showSnackbar("ไม่พบสัญญาณ GPS — ปรับ ODO ที่จอดได้ทันที หรือระบุพิกัดในหน้า ทริป/จอด")
+                    viewModel.markParkingAwaitingOdoCalibration("จุดจอดรถ")
+                    snackbarHostState.showSnackbar("ไม่พบสัญญาณ GPS — ยังจับ ODO ต่อ แตะปรับเทียบเมื่อพร้อม")
                 }
             }
         }

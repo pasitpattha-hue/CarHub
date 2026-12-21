@@ -590,39 +590,51 @@ class CarHubCockpitNavScreen(
             CarToast.makeText(carContext, "กรุณาเพิ่มรถในแอปมือถือก่อน", CarToast.LENGTH_SHORT).show()
             return
         }
-        mapRenderer.markParked()
-        if (LiveDriveBus.activeDrive.value.isRecording) {
-            DriveTriggerLauncher.endTripForTrigger(
+        val live = LiveDriveBus.activeDrive.value
+        val snapshotOdo = liveEstOdoKm
+        // Unify Parking with Home Arrival: save the parking spot and enter awaiting-calibration
+        // state, while keeping GPS ODO tracking running until the user confirms calibration.
+        lifecycleScope.launch(Dispatchers.IO) {
+            val matchedName = if (live.lastLat != null && live.lastLng != null) {
+                val decision = ParkingAutoSaver.saveSpotAndNotify(
+                    context = carContext,
+                    vehicleId = vid,
+                    lat = live.lastLat,
+                    lng = live.lastLng,
+                    triggerSource = TriggerSource.ANDROID_AUTO,
+                )
+                decision.matchedGeofence?.name
+            } else {
+                null
+            }
+            HomeArrivalOdoPrompter.promptForHomeOdo(
                 context = carContext,
                 vehicleId = vid,
-                triggerSource = TriggerSource.MANUAL,
-                saveParking = true,
-                forceEnd = true,
+                homeGeofenceName = matchedName ?: "จุดจอดรถ",
+                additionalActiveRawGpsKm = if (live.isRecording && live.vehicleId == vid) live.rawGpsKm else 0.0,
+                postNotification = false,
+                respectHomePromptPref = false,
             )
-        } else {
-            val live = LiveDriveBus.activeDrive.value
-            if (live.lastLat != null && live.lastLng != null) {
-                lifecycleScope.launch(Dispatchers.IO) {
-                    ParkingAutoSaver.saveSpotAndNotify(
-                        context = carContext,
+            withContext(Dispatchers.Main) {
+                CarToast.makeText(
+                    carContext,
+                    "บันทึกจุดจอดแล้ว — ยังจับ ODO ต่อจนกว่าจะกดยืนยัน",
+                    CarToast.LENGTH_SHORT,
+                ).show()
+                screenManager.push(
+                    CarHubOdoCalibrationScreen(
+                        carContext = carContext,
                         vehicleId = vid,
-                        lat = live.lastLat,
-                        lng = live.lastLng,
-                        triggerSource = TriggerSource.ANDROID_AUTO,
+                        vehicleName = activeVehicleName,
+                        initialOdoKm = snapshotOdo,
+                        onDone = {
+                            mapRenderer.markParked()
+                            refreshCockpitState()
+                        },
                     )
-                }
+                )
             }
         }
-        CarToast.makeText(carContext, "บันทึกจุดจอดแล้ว — ยืนยัน ODO จบได้ทันที", CarToast.LENGTH_SHORT).show()
-        screenManager.push(
-            CarHubOdoCalibrationScreen(
-                carContext = carContext,
-                vehicleId = vid,
-                vehicleName = activeVehicleName,
-                initialOdoKm = liveEstOdoKm,
-                onDone = { refreshCockpitState() },
-            )
-        )
     }
 }
 
@@ -1214,7 +1226,7 @@ class CarHubOdoCalibrationScreen(
         }
 
         return ListTemplate.Builder()
-            .setTitle("บันทึก ODO ถึงบ้าน ($vehicleName)")
+            .setTitle("ปรับเทียบ ODO ที่จอด ($vehicleName)")
             .setHeaderAction(Action.BACK)
             .setSingleList(list.build())
             .build()

@@ -1,10 +1,18 @@
 package com.carhub.app
 
+import com.carhub.app.data.local.TripLogEntity
+import com.carhub.app.data.local.VehicleEntity
+import com.carhub.app.data.model.TriggerSource
+import com.carhub.app.data.model.VehicleFuelMode
+import com.carhub.app.service.ActiveDriveSnapshot
+import com.carhub.app.service.HomeArrivalOdoPrompter
 import com.carhub.app.ui.components.buildOdoCalibrationPreview
 import com.carhub.app.ui.components.formatNumpadInitialValue
 import com.carhub.app.ui.components.resolveNumpadDialogSizing
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -103,5 +111,93 @@ class OdoParkingPromptHelperTest {
         )
         assertTrue(shortWide.useSideBySide)
         assertTrue(shortWide.isUltraCompact)
+    }
+
+    @Test
+    fun `buildActiveTripSegmentIfNeeded folds live segment only when valid and non-duplicate`() {
+        val vehicle = VehicleEntity(
+            id = "v1",
+            year = 2026,
+            name = "Demo Car",
+            plateNumber = "DEMO-001",
+            makeModel = "Demo Sedan",
+            fuelMode = VehicleFuelMode.GASOLINE,
+            currentOdoKm = 10000.0,
+            lastConfirmedOdoKm = 10000.0,
+            tankCapacityLiters = 50.0,
+            odoScaleRatio = 1.05,
+            updatedAt = "2026-12-21T00:00:00Z",
+        )
+        val live = ActiveDriveSnapshot(
+            isRecording = true,
+            vehicleId = "v1",
+            vehicleName = "Demo Car",
+            activeTriggers = setOf(TriggerSource.MANUAL),
+            rawGpsKm = 12.4,
+            estimatedOdoKmDelta = 13.02,
+            odoScaleRatio = 1.05,
+            startedAtIso = "2026-12-21T08:00:00Z",
+            sessionResetId = 2L,
+        )
+
+        val folded = HomeArrivalOdoPrompter.buildActiveTripSegmentIfNeeded(
+            vehicle = vehicle,
+            activeDrive = live,
+            pendingTrips = emptyList(),
+            nowIso = "2026-12-21T08:30:00Z",
+        )
+        assertNotNull(folded)
+        assertEquals(12.4, folded!!.rawGpsKm, 0.001)
+        assertEquals(13.02, folded.adjustedOdoKm, 0.001)
+        assertFalse(folded.isReconciled)
+
+        assertNull(
+            HomeArrivalOdoPrompter.buildActiveTripSegmentIfNeeded(
+                vehicle = vehicle,
+                activeDrive = live.copy(isRecording = false),
+                pendingTrips = emptyList(),
+                nowIso = "2026-12-21T08:30:00Z",
+            )
+        )
+        assertNull(
+            HomeArrivalOdoPrompter.buildActiveTripSegmentIfNeeded(
+                vehicle = vehicle,
+                activeDrive = live.copy(vehicleId = "v2"),
+                pendingTrips = emptyList(),
+                nowIso = "2026-12-21T08:30:00Z",
+            )
+        )
+        assertNull(
+            HomeArrivalOdoPrompter.buildActiveTripSegmentIfNeeded(
+                vehicle = vehicle,
+                activeDrive = live.copy(rawGpsKm = 0.04),
+                pendingTrips = emptyList(),
+                nowIso = "2026-12-21T08:30:00Z",
+            )
+        )
+        val duplicateTrip = TripLogEntity(
+            id = "t_dup",
+            vehicleId = "v1",
+            year = 2026,
+            startTime = "2026-12-21T08:00:00Z",
+            endTime = "2026-12-21T08:25:00Z",
+            rawGpsKm = 12.0,
+            obdDistanceKm = 0.0,
+            adjustedOdoKm = 12.6,
+            scaleFactor = 1.05,
+            checkpointStart = 10000.0,
+            checkpointEnd = 10012.6,
+            triggerSource = TriggerSource.MANUAL,
+            isReconciled = false,
+            updatedAt = "2026-12-21T08:25:00Z",
+        )
+        assertNull(
+            HomeArrivalOdoPrompter.buildActiveTripSegmentIfNeeded(
+                vehicle = vehicle,
+                activeDrive = live,
+                pendingTrips = listOf(duplicateTrip),
+                nowIso = "2026-12-21T08:30:00Z",
+            )
+        )
     }
 }

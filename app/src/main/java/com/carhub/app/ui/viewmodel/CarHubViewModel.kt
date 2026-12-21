@@ -800,17 +800,53 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun reconcilePendingTrips(newConfirmedOdoKm: Double) {
+    fun reconcilePendingTrips(
+        newConfirmedOdoKm: Double,
+        stopActiveTripIfAwaitingCalibration: Boolean = true,
+    ) {
         viewModelScope.launch(Dispatchers.IO) {
             val state = uiState.value
             val vehicle = state.activeVehicle ?: return@launch
             val cleanNewOdo = roundMoney(newConfirmedOdoKm.coerceAtLeast(0.0))
             val pending = dao.getPendingTrips(state.activeYear, vehicle.id)
             val nowIso = Instant.now().toString()
+            val activeDrive = LiveDriveBus.activeDrive.value
+            val hadArrivalOrParkingPrompt =
+                CarHubAutomationPrefs.getPendingHomeOdoPrompt(getApplication()) != null ||
+                    !activeDrive.arrivedHomeGeofenceName.isNullOrBlank()
+            val shouldStopTrip = stopActiveTripIfAwaitingCalibration &&
+                activeDrive.isRecording &&
+                activeDrive.vehicleId == vehicle.id &&
+                hadArrivalOrParkingPrompt
+            val activeSegment = HomeArrivalOdoPrompter.buildActiveTripSegmentIfNeeded(
+                vehicle = vehicle,
+                activeDrive = activeDrive,
+                pendingTrips = pending,
+                nowIso = nowIso,
+            )
+            val tripsForReconcile = if (activeSegment != null) pending + activeSegment else pending
+
+            fun clearPromptAndStopIfNeeded() {
+                CarHubAutomationPrefs.setPendingHomeOdoPrompt(getApplication(), null)
+                runCatching {
+                    val manager = getApplication<Application>().getSystemService(android.content.Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+                    manager.cancel(HomeArrivalOdoPrompter.NOTIFICATION_ID)
+                }
+                if (shouldStopTrip) {
+                    DriveTriggerLauncher.endTripForTrigger(
+                        context = getApplication(),
+                        vehicleId = vehicle.id,
+                        triggerSource = TriggerSource.MANUAL,
+                        saveParking = false,
+                        forceEnd = true,
+                    )
+                }
+            }
+
             if (cleanNewOdo < vehicle.lastConfirmedOdoKm) {
-                if (pending.isNotEmpty()) {
+                if (tripsForReconcile.isNotEmpty()) {
                     dao.upsertTrips(
-                        pending.map { trip ->
+                        tripsForReconcile.map { trip ->
                             trip.copy(
                                 isReconciled = true,
                                 checkpointEnd = cleanNewOdo,
@@ -833,10 +869,11 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
                         updatedAt = nowIso,
                     ),
                 )
-                CarHubAutomationPrefs.setPendingHomeOdoPrompt(getApplication(), null)
+                clearPromptAndStopIfNeeded()
+                val stoppedSuffix = if (shouldStopTrip) " • หยุดจับ ODO แล้ว" else ""
                 transientFlow.value = transientFlow.value.copy(
                     lastSanityIssues = emptyList(),
-                    statusBanner = "แก้ไขเลขไมล์ ODO เป็น ${formatCurrencyComma(cleanNewOdo)} km แล้ว (บันทึกในเครื่องเรียบร้อย)",
+                    statusBanner = "แก้ไขเลขไมล์ ODO เป็น ${formatCurrencyComma(cleanNewOdo)} km แล้ว (บันทึกในเครื่องเรียบร้อย)$stoppedSuffix",
                 )
                 triggerPmAlertCheckForYear(state.activeYear)
                 triggerBackgroundAutoPush(state.activeYear)
@@ -848,7 +885,7 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
                 year = state.activeYear,
                 lastConfirmedOdoKm = vehicle.lastConfirmedOdoKm,
                 newConfirmedOdoKm = cleanNewOdo,
-                pendingTrips = pending,
+                pendingTrips = tripsForReconcile,
                 fuelMode = vehicle.fuelMode,
                 timestampIso = nowIso,
             )
@@ -873,17 +910,41 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
                     updatedAt = nowIso,
                 ),
             )
-            CarHubAutomationPrefs.setPendingHomeOdoPrompt(getApplication(), null)
+            clearPromptAndStopIfNeeded()
+            val stoppedSuffix = if (shouldStopTrip) " • หยุดจับ ODO แล้ว" else ""
             transientFlow.value = transientFlow.value.copy(
                 lastSanityIssues = rec.sanityIssues,
                 statusBanner = if (rec.inferredInitialOdoKm != null && rec.reconciledTrips.isEmpty()) {
-                    "ตั้งเลขไมล์เริ่มต้นรถเป็น ${formatCurrencyComma(cleanNewOdo)} km แล้ว (ไม่นับเป็นระยะทางวิ่งในกราฟ)"
+                    "ตั้งเลขไมล์เริ่มต้นรถเป็น ${formatCurrencyComma(cleanNewOdo)} km แล้ว (ไม่นับเป็นระยะทางวิ่งในกราฟ)$stoppedSuffix"
                 } else {
-                    "เทียบเลขไมล์ ${rec.reconciledTrips.size} ทริป • ปรับ GPS Ratio เป็น ×${"%.4f".format(updatedRatio)}"
+                    "เทียบเลขไมล์ ${rec.reconciledTrips.size} ทริป • ปรับ GPS Ratio เป็น ×${"%.4f".format(updatedRatio)}$stoppedSuffix"
                 },
             )
             triggerPmAlertCheckForYear(state.activeYear)
             triggerBackgroundAutoPush(state.activeYear)
+        }
+    }
+
+    /**
+     * Marks the active vehicle as awaiting ODO calibration after a parking tap even when
+     * GPS coordinates are unavailable (e.g. underground garage), keeping ODO tracking alive.
+     */
+    fun markParkingAwaitingOdoCalibration(placeLabel: String = "จุดจอดรถ") {
+        viewModelScope.launch(Dispatchers.IO) {
+            val vehicle = uiState.value.activeVehicle ?: return@launch
+            val liveDrive = LiveDriveBus.activeDrive.value
+            HomeArrivalOdoPrompter.promptForHomeOdo(
+                context = getApplication(),
+                vehicleId = vehicle.id,
+                homeGeofenceName = placeLabel.ifBlank { "จุดจอดรถ" },
+                additionalActiveRawGpsKm = if (liveDrive.isRecording && liveDrive.vehicleId == vehicle.id) {
+                    liveDrive.rawGpsKm
+                } else {
+                    0.0
+                },
+                postNotification = false,
+                respectHomePromptPref = false,
+            )
         }
     }
 
@@ -1305,6 +1366,22 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
                     localPhotoPath = photoPath,
                     isActive = true,
                 )
+            )
+            // Unify Parking button with Home Arrival: enter awaiting-calibration state while
+            // keeping GPS ODO tracking running until the user confirms calibration.
+            val promptPlaceName = decision.matchedGeofence?.name ?: floorZonePillar.ifBlank { "จุดจอดรถ" }
+            val liveDrive = LiveDriveBus.activeDrive.value
+            HomeArrivalOdoPrompter.promptForHomeOdo(
+                context = getApplication(),
+                vehicleId = vehicle.id,
+                homeGeofenceName = promptPlaceName,
+                additionalActiveRawGpsKm = if (liveDrive.isRecording && liveDrive.vehicleId == vehicle.id) {
+                    liveDrive.rawGpsKm
+                } else {
+                    0.0
+                },
+                postNotification = false,
+                respectHomePromptPref = false,
             )
             transientFlow.value = transientFlow.value.copy(
                 statusBanner = if (decision.matchedGeofence != null) {

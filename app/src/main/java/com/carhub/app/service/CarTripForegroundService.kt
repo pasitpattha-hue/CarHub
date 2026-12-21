@@ -910,6 +910,8 @@ class CarTripForegroundService : Service() {
         tripStartEpochMs = live.startedAtEpochMs.takeIf { it > 0L } ?: System.currentTimeMillis()
         sessionBaselineOdoKm = live.baselineOdoKm
         lastSessionResetId = live.sessionResetId
+        hasPromptedHomeThisTrip = false
+        arrivedHomeFenceName = null
         persistActiveCheckpoint(force = true)
     }
 

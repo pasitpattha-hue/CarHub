@@ -179,12 +179,28 @@ fun TripsParkingScreen(
                     Button(
                         onClick = {
                             openOdoDialog(isAfterParking = true)
-                            onStopDriveTrip()
+                            val dLat = activeDrive.lastLat
+                            val dLng = activeDrive.lastLng
+                            if (dLat != null && dLng != null) {
+                                onSaveParking(dLat, dLng, pillarText.ifBlank { "จุดจอด GPS" }, timerText.toIntOrNull() ?: 120)
+                            } else if (hasLocationPermission && isLocationEnabled) {
+                                scope.launch {
+                                    val loc = resolveCurrentGpsLocation(context)
+                                    if (loc != null) {
+                                        onSaveParking(loc.latitude, loc.longitude, pillarText.ifBlank { "จุดจอด GPS" }, timerText.toIntOrNull() ?: 120)
+                                    }
+                                }
+                            }
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                         modifier = Modifier.fillMaxWidth().heightIn(min = windowSpec.minTouchHeightDp.dp),
                     ) {
-                        Text("จบทริป & บันทึกที่จอด", fontWeight = FontWeight.Bold)
+                        Text("บันทึกจุดจอด & ปรับเทียบ ODO", fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
+                        onClick = onStopDriveTrip,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
+                    ) {
+                        Text("หยุดจับทริปโดยไม่ปรับเทียบ")
                     }
                 } else {
                     Button(
@@ -572,7 +588,11 @@ fun TripsParkingScreen(
                 "ยืนยันเลขไมล์หน้าปัด (ODO Reconciliation)"
             },
             subtitle = if (activeOdoRequest.isAfterParking) {
-                "บันทึกจุดจอดแล้ว • ไมล์คาดการณ์ที่จอด ${formatMoney2Dec(activeOdoRequest.initialOdoKm)} km (ยืนยันล่าสุด ${formatMoney2Dec(activeVehicle.lastConfirmedOdoKm)} km)"
+                if (state.activeDrive.isRecording) {
+                    "บันทึกจุดจอดแล้ว • ยังจับ ODO ต่อจนกว่าจะกดปรับเทียบ (ยืนยันล่าสุด ${formatMoney2Dec(activeVehicle.lastConfirmedOdoKm)} km)"
+                } else {
+                    "บันทึกจุดจอดแล้ว • ไมล์คาดการณ์ที่จอด ${formatMoney2Dec(activeOdoRequest.initialOdoKm)} km (ยืนยันล่าสุด ${formatMoney2Dec(activeVehicle.lastConfirmedOdoKm)} km)"
+                }
             } else {
                 null
             },
@@ -594,8 +614,16 @@ fun TripsParkingScreen(
                     isAfterParking = activeOdoRequest.isAfterParking,
                 )
             },
-            confirmLabel = if (activeOdoRequest.isAfterParking) "บันทึก ODO ที่จอด" else "เทียบไมล์ทริป",
-            dismissLabel = if (activeOdoRequest.isAfterParking) "ข้าม" else "ปิด",
+            confirmLabel = when {
+                activeOdoRequest.isAfterParking && state.activeDrive.isRecording -> "ปรับเทียบ ODO & จบทริป"
+                activeOdoRequest.isAfterParking -> "บันทึก ODO ที่จอด"
+                else -> "เทียบไมล์ทริป"
+            },
+            dismissLabel = when {
+                activeOdoRequest.isAfterParking && state.activeDrive.isRecording -> "ข้าม (จับต่อ)"
+                activeOdoRequest.isAfterParking -> "ข้าม"
+                else -> "ปิด"
+            },
             onDismiss = { odoDialogRequest = null },
             onConfirm = { picked ->
                 odoCheckpointText = formatNumpadInitialValue(picked)
