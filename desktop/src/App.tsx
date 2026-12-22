@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import {
   Activity,
   Car,
@@ -12,11 +13,13 @@ import {
   Plus,
   RefreshCw,
   Route,
+  Settings,
   SlidersHorizontal,
   Sun,
   Wrench,
 } from 'lucide-react';
 import { ToastContainer } from './components/ToastContainer';
+import { AnimatedNumber, BENTO_SPRING } from './components/motion/MotionPrimitives';
 import { AddFuelModal } from './components/modals/AddFuelModal';
 import { FuelioImportModal } from './components/modals/FuelioImportModal';
 import { SettingsModal } from './components/modals/SettingsModal';
@@ -817,13 +820,14 @@ export function App() {
     .filter((st) => st.progressPct >= 71).length;
 
   return (
-    <div className="min-h-screen overflow-x-clip bg-slate-50 dark:bg-[#191c2b] text-slate-900 dark:text-slate-100 flex flex-col md:flex-row transition-colors">
+    <MotionConfig reducedMotion="user">
+    <div className="min-h-screen overflow-x-clip bg-[var(--surface-canvas)] text-slate-900 dark:text-slate-100 flex flex-col md:flex-row transition-colors duration-200">
       <ToastContainer toasts={toasts} />
 
-      {/* Col 1 + Col 2: Figma 1116248614926294639 Dual-Rail Frosted Desktop Dock (64px Suite Rail + 224px Nav Sidebar) */}
-      <aside className="hidden md:flex md:w-72 md:fixed md:inset-y-0 z-30 border-r border-slate-200 dark:border-white/10 bg-white dark:bg-[#202336]">
+      {/* Col 1 + Col 2: Unified Mintday Bento Dual-Rail Desktop Dock */}
+      <aside className="hidden md:flex md:w-72 md:fixed md:inset-y-0 z-30 border-r border-[var(--surface-border)] bg-[var(--surface-card)]">
         {/* Col 1: 4-App Personal Suite Icon Rail (64px) */}
-        <div className="w-16 shrink-0 flex flex-col items-center py-4 justify-between bg-slate-100/90 dark:bg-[#151827] border-r border-slate-200/80 dark:border-white/10">
+        <div className="w-16 shrink-0 flex flex-col items-center py-4 justify-between bg-[var(--surface-elevated)] border-r border-[var(--surface-border)]">
           <div className="flex flex-col items-center gap-3 w-full">
             <div className="flex items-center gap-1.5 mb-1" aria-hidden="true">
               <span className="w-2.5 h-2.5 rounded-full bg-rose-400/80" />
@@ -898,14 +902,14 @@ export function App() {
               </span>
             </div>
 
-            <div className="mt-3 p-3 rounded-xl bg-slate-100 dark:bg-[#171a29] border border-slate-200 dark:border-white/10">
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+            <div className="bento-sky mt-3 p-3 rounded-2xl shadow-2xs">
+              <p className="text-[11px] font-semibold text-[var(--bento-sky-muted)] truncate">
                 {activeVehicle.name} ({activeVehicle.plateNumber})
               </p>
-              <p className="text-base font-bold text-slate-900 dark:text-white mt-0.5 tabular-nums">
-                {Math.round(vLiveOdo).toLocaleString()} km
+              <p className="text-base font-extrabold tracking-tight text-[var(--bento-sky-text)] mt-0.5 tabular-nums">
+                <AnimatedNumber value={Math.round(vLiveOdo)} format={(n) => `${Math.round(n).toLocaleString()} km`} />
               </p>
-              <div className="flex justify-between text-[10px] text-slate-500 dark:text-slate-400 mt-1.5 pt-1.5 border-t border-slate-200 dark:border-white/10 tabular-nums">
+              <div className="flex justify-between text-[10px] text-[var(--bento-sky-muted)] mt-1.5 pt-1.5 border-t border-black/10 dark:border-white/15 tabular-nums">
                 <span>ยืนยัน {activeVehicle.currentOdoKm.toLocaleString()}</span>
                 <span>&times;{(activeVehicle.calibrationFactor || 1).toFixed(3)}</span>
               </div>
@@ -913,14 +917,14 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => setVehicleModalMode('edit')}
-                  className="flex-1 py-1 px-2 rounded-lg text-[10px] font-semibold bg-slate-200/80 dark:bg-white/[0.07] hover:bg-emerald-500/20 text-slate-700 dark:text-slate-200 cursor-pointer"
+                  className="flex-1 py-1 px-2 rounded-lg text-[10px] font-semibold bg-white/75 dark:bg-black/25 hover:bg-white text-[var(--bento-sky-text)] cursor-pointer"
                 >
                   แก้ ODO เริ่มต้น
                 </button>
                 <button
                   type="button"
                   onClick={() => setVehicleModalMode('add')}
-                  className="py-1 px-2 rounded-lg text-[10px] font-semibold bg-emerald-600/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 cursor-pointer"
+                  className="py-1 px-2 rounded-lg text-[10px] font-bold bg-[var(--cta-primary-bg)] text-[var(--cta-primary-text)] cursor-pointer"
                 >
                   + เพิ่มรถ
                 </button>
@@ -937,22 +941,29 @@ export function App() {
                   key={item.id}
                   type="button"
                   onClick={() => setActiveView(item.id)}
-                  className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+                  className={`relative w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-2xl text-xs font-semibold transition-colors cursor-pointer ${
                     isActive
-                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30'
-                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.06]'
+                      ? 'text-emerald-900 dark:text-emerald-200'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100/80 dark:hover:bg-white/[0.06]'
                   }`}
                 >
-                  <span className="flex items-center gap-2.5 truncate">
+                  {isActive && (
+                    <motion.span
+                      layoutId="ch-desktop-nav-pill"
+                      transition={BENTO_SPRING}
+                      className="absolute inset-0 rounded-2xl bg-[var(--bento-mint-from)]/80 dark:bg-emerald-950/80 border border-[var(--bento-mint-border)]"
+                    />
+                  )}
+                  <span className="relative z-10 flex items-center gap-2.5 truncate">
                     <Icon
                       className={`w-4 h-4 shrink-0 ${
-                        isActive ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400'
+                        isActive ? 'text-emerald-800 dark:text-emerald-300' : 'text-slate-400'
                       }`}
                     />
                     <span className="truncate">{item.label}</span>
                   </span>
                   {item.badge !== undefined && item.badge > 0 && (
-                    <span className="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-slate-200/80 dark:bg-white/10 text-slate-700 dark:text-slate-200 tabular-nums">
+                    <span className="relative z-10 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-black/5 dark:bg-white/10 text-slate-700 dark:text-slate-200 tabular-nums">
                       {item.badge}
                     </span>
                   )}
@@ -961,11 +972,11 @@ export function App() {
             })}
           </nav>
 
-          <div className="p-2.5 border-t border-slate-100 dark:border-white/10 space-y-2">
+          <div className="p-2.5 border-t border-[var(--surface-border)] space-y-2">
             <button
               type="button"
               onClick={() => setIsAddFuelOpen(true)}
-              className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-sm transition-colors cursor-pointer"
+              className="w-full min-h-10 flex items-center justify-center gap-1.5 px-3 py-2 rounded-full bg-[var(--cta-primary-bg)] hover:bg-[var(--cta-primary-hover)] text-[var(--cta-primary-text)] text-xs font-bold shadow-sm transition-colors cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>บันทึกเติมน้ำมัน</span>
@@ -1101,15 +1112,26 @@ export function App() {
             <button
               type="button"
               onClick={() => setIsSettingsOpen(true)}
-              className="inline-flex items-center justify-center h-9 w-9 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 border border-transparent dark:border-slate-700 transition-colors cursor-pointer"
-              title="ตั้งค่า Drive / Rollover / Export"
+              className="inline-flex items-center justify-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 transition-colors cursor-pointer"
+              title="ตั้งค่า / อัปเดตแอป OTA / Drive"
+              aria-label="ตั้งค่าและอัปเดตแอป OTA"
             >
-              <SlidersHorizontal className="w-4 h-4" />
+              <Settings className="w-4 h-4" />
+              <span className="hidden sm:inline">ตั้งค่า / OTA</span>
             </button>
           </div>
         </header>
 
-        <main className="flex-1 p-4 md:p-6 pb-24 md:pb-8 max-w-6xl w-full mx-auto space-y-5">
+        <main className="flex-1 p-4 md:p-6 pb-28 md:pb-8 max-w-6xl w-full mx-auto space-y-5">
+        <AnimatePresence mode="wait">
+          <motion.div
+            key={activeView}
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            transition={{ duration: 0.16, ease: 'easeOut' }}
+            className="space-y-5"
+          >
         {activeView === 'overview' && (
           <OverviewView
             yearData={currentYearData}
@@ -1198,29 +1220,31 @@ export function App() {
             onToast={showToast}
           />
         )}
+          </motion.div>
+        </AnimatePresence>
         </main>
       </div>
 
       {/* Col 4: Right Contextual Audit & Money Expense Pending-Review Inspector (xl+ Desktop) */}
       <aside
         aria-label="แผงตรวจสอบยอดเงินรายคันและรายการรอบันทึก"
-        className="hidden xl:flex xl:w-72 xl:fixed xl:inset-y-0 xl:right-0 z-20 flex-col justify-between p-4 border-l border-slate-200 dark:border-white/10 bg-white dark:bg-[#222538] overflow-y-auto"
+        className="hidden xl:flex xl:w-72 xl:fixed xl:inset-y-0 xl:right-0 z-20 flex-col justify-between p-4 border-l border-[var(--surface-border)] bg-[var(--surface-card)] overflow-y-auto"
       >
         <div className="space-y-4">
-          {/* Vehicle Total Invested Card */}
-          <div className="rounded-2xl p-4 bg-slate-100 dark:bg-[#2b2f47] border border-slate-200 dark:border-white/10 space-y-2.5">
+          {/* Vehicle Total Invested Bento Mint Card */}
+          <div className="bento-mint rounded-[24px] p-4 space-y-2.5 shadow-xs">
             <div className="flex items-center justify-between">
-              <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-300">
+              <span className="text-[11px] font-semibold text-[var(--bento-mint-muted)]">
                 เงินที่ลงไปในคันนี้ ({dataset.activeYear})
               </span>
-              <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-500/15 text-emerald-600 dark:text-emerald-300">
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--bento-mint-pill)] text-[var(--bento-mint-text)]">
                 {activeVehicle.plateNumber}
               </span>
             </div>
-            <div className="text-xl font-bold text-slate-900 dark:text-white tabular-nums">
-              {formatThb(vTotalInvested)}
+            <div className="text-xl font-extrabold tracking-tight text-[var(--bento-mint-text)] tabular-nums">
+              <AnimatedNumber value={vTotalInvested} format={formatThb} />
             </div>
-            <div className="space-y-1 text-[11px] text-slate-600 dark:text-slate-300 pt-1.5 border-t border-slate-200 dark:border-white/10 tabular-nums">
+            <div className="space-y-1 text-[11px] text-[var(--bento-mint-muted)] pt-1.5 border-t border-black/10 dark:border-white/15 tabular-nums">
               <div className="flex justify-between">
                 <span>ค่าน้ำมัน / พลังงาน</span>
                 <span className="font-semibold">{formatThb(vFuelSpent)}</span>
@@ -1318,44 +1342,54 @@ export function App() {
         </div>
       </aside>
 
-      {/* Mobile Floating Quick Add Fuel Button */}
-      <button
-        type="button"
-        onClick={() => setIsAddFuelOpen(true)}
-        aria-label="บันทึกเติมน้ำมัน"
-        className="md:hidden fixed right-4 bottom-20 z-30 w-13 h-13 rounded-full bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white shadow-lg flex items-center justify-center transition-all cursor-pointer"
-      >
-        <Plus className="w-6 h-6" />
-      </button>
-
-      {/* Mobile Bottom Navigation */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800">
-        <div className="grid grid-cols-5 h-16">
-          {mobileNavItems.map((item) => {
-            const Icon = item.icon;
-            const isActive = activeView === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setActiveView(item.id)}
-                className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
-                  isActive
-                    ? 'text-emerald-600 dark:text-emerald-400'
-                    : 'text-slate-500 dark:text-slate-400'
-                }`}
-              >
-                <Icon
-                  className={`w-5 h-5 ${
-                    isActive ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400 dark:text-slate-500'
+      {/* Mobile Floating Frosted Pill Dock + Integrated Quick Add Fuel Button */}
+      <div className="md:hidden fixed bottom-3 inset-x-3 z-30 pointer-events-none flex items-center justify-center gap-2">
+        <nav className="pointer-events-auto flex-1 max-w-[340px] rounded-full bg-white/88 dark:bg-slate-900/88 backdrop-blur-xl border border-slate-200/80 dark:border-slate-700/70 shadow-lg shadow-slate-900/10 dark:shadow-black/45 p-1">
+          <div className="grid grid-cols-5 h-13">
+            {mobileNavItems.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeView === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveView(item.id)}
+                  className={`relative flex flex-col items-center justify-center gap-0.5 rounded-full text-[10px] font-semibold transition-colors cursor-pointer ${
+                    isActive
+                      ? 'text-emerald-900 dark:text-emerald-200'
+                      : 'text-slate-500 dark:text-slate-400'
                   }`}
-                />
-                <span className="truncate max-w-full px-0.5">{item.shortLabel}</span>
-              </button>
-            );
-          })}
-        </div>
-      </nav>
+                >
+                  {isActive && (
+                    <motion.span
+                      layoutId="ch-mobile-nav-pill"
+                      transition={BENTO_SPRING}
+                      className="absolute inset-0 rounded-full bg-[var(--bento-mint-from)]/90 dark:bg-emerald-900/70 border border-[var(--bento-mint-border)]"
+                    />
+                  )}
+                  <Icon
+                    className={`relative z-10 w-4.5 h-4.5 ${
+                      isActive ? 'text-emerald-900 dark:text-emerald-200' : 'text-slate-400 dark:text-slate-500'
+                    }`}
+                  />
+                  <span className="relative z-10 truncate max-w-full px-0.5 leading-tight">{item.shortLabel}</span>
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+
+        <motion.button
+          type="button"
+          whileTap={{ scale: 0.92 }}
+          transition={BENTO_SPRING}
+          onClick={() => setIsAddFuelOpen(true)}
+          aria-label="บันทึกเติมน้ำมัน"
+          className="pointer-events-auto shrink-0 w-13 h-13 rounded-full bg-[var(--cta-primary-bg)] hover:bg-[var(--cta-primary-hover)] text-[var(--cta-primary-text)] shadow-lg shadow-slate-900/20 flex items-center justify-center cursor-pointer"
+        >
+          <Plus className="w-6 h-6" />
+        </motion.button>
+      </div>
 
       <AddFuelModal
         isOpen={isAddFuelOpen}
@@ -1418,6 +1452,7 @@ export function App() {
         onToast={showToast}
       />
     </div>
+    </MotionConfig>
   );
 }
 

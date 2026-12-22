@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { motion } from 'motion/react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -47,6 +48,7 @@ import type {
 import { formatKm, formatNumber, formatThb, roundMoney } from '../../utils/formatters';
 import { DesktopAnatomyXrayCard, resolveDesktopWearTier } from '../DesktopAnatomyXrayCard';
 import { CRYSTAL_AXIS_TICK, CRYSTAL_GRID_STROKE, CRYSTAL_TOOLTIP_STYLE } from '../chartTheme';
+import { AnimatedNumber, BENTO_SPRING } from '../motion/MotionPrimitives';
 
 const POWERTRAIN_LABELS: Record<Vehicle['powertrain'], string> = {
   gasoline: 'เบนซิน / แก๊สโซฮอล์',
@@ -588,42 +590,62 @@ export function OverviewView({
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div className="crystal-well rounded-2xl p-4 space-y-1.5">
-            <div className="flex items-center justify-between text-xs text-slate-400">
+          <motion.div
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={BENTO_SPRING}
+            className="bento-sky rounded-[24px] p-4 space-y-1.5 shadow-2xs"
+          >
+            <div className="flex items-center justify-between text-xs font-semibold text-[var(--bento-sky-muted)]">
               <span>เลขไมล์ประเมินล่าสุด</span>
-              <Gauge className="w-4 h-4 text-sky-300" />
+              <Gauge className="w-4 h-4" />
             </div>
-            <div className="text-2xl font-bold text-white tabular-nums">{formatKm(liveOdoKm)}</div>
-            <div className="text-[11px] text-slate-400 tabular-nums">
+            <div className="text-2xl font-extrabold tracking-tight text-[var(--bento-sky-text)] tabular-nums">
+              <AnimatedNumber value={liveOdoKm} format={formatKm} />
+            </div>
+            <div className="text-[11px] text-[var(--bento-sky-muted)] tabular-nums">
               ยืนยันแล้ว {formatKm(vehicle.currentOdoKm)} + รอเทียบ GPS {formatNumber(pendingTripsKm, 1)} km
             </div>
-          </div>
+          </motion.div>
 
-          <div className="crystal-well rounded-2xl p-4 space-y-1.5 border border-emerald-500/25">
-            <div className="flex items-center justify-between text-xs text-slate-400">
+          <motion.div
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ ...BENTO_SPRING, delay: 0.04 }}
+            className="bento-mint rounded-[24px] p-4 space-y-1.5 shadow-2xs"
+          >
+            <div className="flex items-center justify-between text-xs font-semibold text-[var(--bento-mint-muted)]">
               <span>อัตราสิ้นเปลืองเฉลี่ย</span>
-              <Fuel className="w-4 h-4 text-emerald-300" />
+              <Fuel className="w-4 h-4" />
             </div>
-            <div className="text-2xl font-bold text-emerald-300 tabular-nums">
-              {formatNumber(fuelStats.avgKmPerUnit, 2)} {isEv ? 'กม./kWh' : 'กม./ลิตร'}
+            <div className="text-2xl font-extrabold tracking-tight text-[var(--bento-mint-text)] tabular-nums">
+              <AnimatedNumber
+                value={fuelStats.avgKmPerUnit}
+                format={(n) => `${formatNumber(n, 2)} ${isEv ? 'กม./kWh' : 'กม./ลิตร'}`}
+              />
             </div>
-            <div className="text-[11px] text-slate-400 tabular-nums">
+            <div className="text-[11px] text-[var(--bento-mint-muted)] tabular-nums">
               {isEv ? 'ค่าไฟ' : 'ค่าน้ำมัน'} ฿{formatNumber(fuelStats.avgBahtPerKm, 2)}/กม. ({fuelStats.segments.length} รายการ)
             </div>
-          </div>
+          </motion.div>
 
-          <div className="crystal-well rounded-2xl p-4 space-y-1.5 border border-violet-500/25">
-            <div className="flex items-center justify-between text-xs text-slate-400">
+          <motion.div
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ ...BENTO_SPRING, delay: 0.08 }}
+            className="bento-peach rounded-[24px] p-4 space-y-1.5 shadow-2xs"
+          >
+            <div className="flex items-center justify-between text-xs font-semibold text-[var(--bento-peach-muted)]">
               <span>ต้นทุนรวมต่อกม. (TCO)</span>
-              <Wallet className="w-4 h-4 text-violet-300" />
+              <Wallet className="w-4 h-4" />
             </div>
-            <div className="text-2xl font-bold text-violet-200 tabular-nums">
-              ฿{formatNumber(tcoBahtPerKm, 2)}/กม.
+            <div className="text-2xl font-extrabold tracking-tight text-[var(--bento-peach-text)] tabular-nums">
+              <AnimatedNumber value={tcoBahtPerKm} format={(n) => `฿${formatNumber(n, 2)}/กม.`} />
             </div>
-            <div className="text-[11px] text-slate-400 tabular-nums">
+            <div className="text-[11px] text-[var(--bento-peach-muted)] tabular-nums">
               ยอดรวมปี {yearData.year}: {formatThb(grandTotalCost)} (Outbox {hubOutboxCount} รายการ)
             </div>
-          </div>
+          </motion.div>
         </div>
 
         {/* 1-Tap Everyday Driver Quick Action Strip (README Manual Tasks) */}

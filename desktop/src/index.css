@@ -2,27 +2,110 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @layer base {
+  :root {
+    --surface-canvas: #f5f8f6;
+    --surface-card: #ffffff;
+    --surface-elevated: #edf3ef;
+    --surface-border: rgba(16, 35, 28, 0.08);
+
+    --bento-mint-from: #cbf0d2;
+    --bento-mint-to: #b4e6c2;
+    --bento-mint-text: #10231c;
+    --bento-mint-muted: #2a5343;
+    --bento-mint-border: rgba(16, 35, 28, 0.08);
+    --bento-mint-pill: rgba(255, 255, 255, 0.65);
+
+    --bento-sky-bg: #dceeff;
+    --bento-sky-to: #cfe6ff;
+    --bento-sky-text: #0f2540;
+    --bento-sky-muted: #355a85;
+    --bento-sky-border: rgba(15, 37, 64, 0.08);
+
+    --bento-peach-bg: #ffe7d1;
+    --bento-peach-to: #ffdcc0;
+    --bento-peach-text: #2e1d12;
+    --bento-peach-muted: #6c4730;
+    --bento-peach-border: rgba(46, 29, 18, 0.08);
+    --bento-peach-pill: rgba(255, 255, 255, 0.68);
+
+    --cta-primary-bg: #10231c;
+    --cta-primary-hover: #1b3a2e;
+    --cta-primary-text: #ffffff;
+  }
+
   html {
     font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans Thai', 'Sarabun', sans-serif;
     -webkit-tap-highlight-color: transparent;
+    background-color: var(--surface-canvas);
   }
 
   html.dark {
     color-scheme: dark;
+    --surface-canvas: #09100e;
+    --surface-card: #121c19;
+    --surface-elevated: #172420;
+    --surface-border: rgba(148, 210, 184, 0.12);
+
+    --bento-mint-from: #13362a;
+    --bento-mint-to: #0f2a22;
+    --bento-mint-text: #ecfdf5;
+    --bento-mint-muted: #a7f3d0;
+    --bento-mint-border: rgba(52, 211, 153, 0.24);
+    --bento-mint-pill: rgba(6, 78, 59, 0.55);
+
+    --bento-sky-bg: #102438;
+    --bento-sky-to: #0d1d2e;
+    --bento-sky-text: #e0f2fe;
+    --bento-sky-muted: #93c5fd;
+    --bento-sky-border: rgba(56, 189, 248, 0.22);
+
+    --bento-peach-bg: #2a1d17;
+    --bento-peach-to: #221712;
+    --bento-peach-text: #ffedd5;
+    --bento-peach-muted: #fdba74;
+    --bento-peach-border: rgba(251, 146, 60, 0.22);
+    --bento-peach-pill: rgba(67, 20, 7, 0.5);
+
+    --cta-primary-bg: #34d399;
+    --cta-primary-hover: #6ee7b7;
+    --cta-primary-text: #06251b;
   }
+}
+
+.bento-mint {
+  background: linear-gradient(135deg, var(--bento-mint-from) 0%, var(--bento-mint-to) 100%);
+  color: var(--bento-mint-text);
+  border: 1px solid var(--bento-mint-border);
+}
+
+.bento-sky {
+  background: linear-gradient(155deg, var(--bento-sky-bg) 0%, var(--bento-sky-to) 100%);
+  color: var(--bento-sky-text);
+  border: 1px solid var(--bento-sky-border);
+}
+
+.bento-peach {
+  background: linear-gradient(155deg, var(--bento-peach-bg) 0%, var(--bento-peach-to) 100%);
+  color: var(--bento-peach-text);
+  border: 1px solid var(--bento-peach-border);
+}
+
+.bento-card-surface {
+  background-color: var(--surface-card);
+  border: 1px solid var(--surface-border);
 }
 
 body {
   font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans Thai', 'Sarabun', sans-serif;
-  background-color: #f8fafc;
-  color: #0f172a;
+  background-color: var(--surface-canvas);
+  color: #10231c;
   overflow-x: hidden;
   -webkit-font-smoothing: antialiased;
 }
 
 html.dark body {
-  background-color: #191c2b;
-  color: #f3f5f9;
+  background-color: var(--surface-canvas);
+  color: #ecfdf5;
 }
 
 .obsidian-canvas,
@@ -30,19 +113,19 @@ html.dark body {
   display: none;
 }
 
-/* Figma 1116248614926294639 Dark Glassmorphic + Crisp Light Desktop Tokens */
+/* Unified Mintday Pastel Bento Surface Tokens (Light + Dark) */
 .crystal-card {
   position: relative;
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
-  box-shadow: 0 1px 3px 0 rgba(15, 23, 42, 0.05);
+  background: var(--surface-card);
+  border: 1px solid var(--surface-border);
+  box-shadow: 0 1px 3px 0 rgba(16, 35, 28, 0.05);
   transition: border-color 0.18s ease, box-shadow 0.18s ease;
 }
 
 html.dark .crystal-card {
-  background: #23273d;
-  border: 1px solid rgba(255, 255, 255, 0.10);
-  box-shadow: 0 10px 26px -8px rgba(7, 8, 20, 0.55);
+  background: var(--surface-card);
+  border: 1px solid var(--surface-border);
+  box-shadow: 0 8px 24px -8px rgba(0, 0, 0, 0.5);
 }
 
 .crystal-card:hover {
