@@ -35,8 +35,10 @@ export function escapeCsvCell(value: CellValue): string {
 export function buildCarHubExportTabs(
   yearData: CarHubYearData,
   asOfDate: string = new Date().toISOString().slice(0, 10),
-  options?: { includeUpcomingObligations?: boolean }
+  options?: { includeUpcomingObligations?: boolean; deletedIds?: Iterable<string> }
 ): ExportSheetTab[] {
+  const nowIso = new Date().toISOString();
+  const tombstoneIds = [...new Set([...(options?.deletedIds ?? [])].map((id) => id.trim()).filter(Boolean))];
   const hubOutbox = buildHubOutbox({
     year: yearData.year,
     vehicles: yearData.vehicles,
@@ -261,6 +263,7 @@ export function buildCarHubExportTabs(
         'rearPsiRecorded',
         'active',
         'notes',
+        'updatedAt',
       ],
       rows: yearData.maintenanceSchedules.map((s) => [
         s.scheduleId,
@@ -277,6 +280,7 @@ export function buildCarHubExportTabs(
         s.rearPsiRecorded ?? '',
         s.active ? 'TRUE' : 'FALSE',
         s.notes ?? '',
+        s.updatedAt ?? '',
       ]),
     },
     {
@@ -301,6 +305,7 @@ export function buildCarHubExportTabs(
         'taxDeductible',
         'taxCategory',
         'notes',
+        'updatedAt',
       ],
       rows: yearData.maintenanceLogs.map((m) => [
         m.maintenanceId,
@@ -322,6 +327,7 @@ export function buildCarHubExportTabs(
         m.taxDeductible ? 'TRUE' : 'FALSE',
         m.taxCategory ?? 'other',
         m.notes ?? '',
+        m.updatedAt ?? '',
       ]),
     },
     {
@@ -481,6 +487,24 @@ export function buildCarHubExportTabs(
           ob.obligationId,
           'pending_review',
           ob.updatedAt,
+        ]),
+        ...tombstoneIds.map((id) => [
+          'TOMBSTONE',
+          `tombstone_${id}`,
+          'car_hub',
+          yearData.year,
+          'deleted',
+          '',
+          '0.00',
+          '',
+          '',
+          '',
+          '',
+          'FALSE',
+          '',
+          id,
+          'deleted',
+          nowIso,
         ]),
       ],
     },

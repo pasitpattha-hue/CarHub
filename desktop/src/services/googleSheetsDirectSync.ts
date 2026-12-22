@@ -348,7 +348,8 @@ export async function pushTwelveTabsViaSheetsApi(
   accessToken: string,
   spreadsheetId: string,
   existingTitles: Set<string>,
-  sheetsPayload: Record<string, string[][]>
+  sheetsPayload: Record<string, string[][]>,
+  previousRowCounts: Record<string, number> = {}
 ): Promise<void> {
   const tabNames = Object.keys(sheetsPayload);
   const missingTabs = tabNames.filter((t) => !existingTitles.has(t));
@@ -373,26 +374,8 @@ export async function pushTwelveTabsViaSheetsApi(
     }
   }
 
-  const clearRes = await fetch(
-    `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
-      spreadsheetId
-    )}/values:batchClear`,
-    {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        'Content-Type': 'application/json; charset=utf-8',
-      },
-      body: JSON.stringify({
-        ranges: tabNames.map((t) => `'${t}'`),
-      }),
-    }
-  );
-  checkAuthStatus(clearRes, 'Sheets batchClear');
-  if (!clearRes.ok) {
-    throw new Error(`ล้างข้อมูลเดิมก่อนซิงค์ไม่สำเร็จ (HTTP ${clearRes.status})`);
-  }
-
+  // Write-first: update values starting at A1 BEFORE clearing any trailing rows so
+  // another device pulling mid-sync (or a dropped connection) never sees a blank sheet.
   const data = tabNames
     .filter((tab) => (sheetsPayload[tab]?.length ?? 0) > 0)
     .map((tab) => ({
@@ -420,5 +403,36 @@ export async function pushTwelveTabsViaSheetsApi(
   checkAuthStatus(updateRes, 'Sheets batchUpdate');
   if (!updateRes.ok) {
     throw new Error(`อัปเดตข้อมูลขึ้น Google Sheet ไม่สำเร็จ (HTTP ${updateRes.status})`);
+  }
+
+  const trailingClearRanges = tabNames.reduce<string[]>((acc, tab) => {
+    const prevCount = previousRowCounts[tab] ?? 0;
+    const newCount = Math.max(1, sheetsPayload[tab]?.length ?? 0);
+    if (prevCount > newCount) {
+      acc.push(`'${tab}'!A${newCount + 1}:Z${prevCount}`);
+    }
+    return acc;
+  }, []);
+
+  if (trailingClearRanges.length > 0) {
+    const clearRes = await fetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+        spreadsheetId
+      )}/values:batchClear`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json; charset=utf-8',
+        },
+        body: JSON.stringify({
+          ranges: trailingClearRanges,
+        }),
+      }
+    );
+    checkAuthStatus(clearRes, 'Sheets batchClear');
+    if (!clearRes.ok) {
+      throw new Error(`ล้างแถวส่วนเกินบน Google Sheet ไม่สำเร็จ (HTTP ${clearRes.status})`);
+    }
   }
 }

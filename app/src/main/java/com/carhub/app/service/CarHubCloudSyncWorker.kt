@@ -27,7 +27,8 @@ class CarHubCloudSyncWorker(
             return Result.success()
         }
         val year = inputData.getInt(KEY_SYNC_YEAR, LocalDate.now().year)
-        val dao = CarHubDatabase.getInstance(applicationContext).carHubDao()
+        val db = CarHubDatabase.getInstance(applicationContext)
+        val dao = db.carHubDao()
         val outcome = runCatching {
             CarHubCloudSyncClient.syncBidirectional(
                 context = applicationContext,
@@ -37,6 +38,7 @@ class CarHubCloudSyncWorker(
         }.getOrNull()
 
         return if (outcome?.ok == true) {
+            db.flushWalCheckpoint()
             Result.success()
         } else if (runAttemptCount < 5) {
             Result.retry()

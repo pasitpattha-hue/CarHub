@@ -131,6 +131,7 @@ export interface MaintenanceSchedule {
   rearPsiRecorded?: number;
   active: boolean;
   notes?: string;
+  updatedAt?: string;
 }
 
 export interface MaintenanceLog {
@@ -154,6 +155,7 @@ export interface MaintenanceLog {
   taxDeductible?: boolean;
   taxCategory?: TaxDeductionCategory;
   notes?: string;
+  updatedAt?: string;
 }
 
 export interface ParkingLog {

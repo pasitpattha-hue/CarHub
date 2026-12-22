@@ -174,7 +174,8 @@ function doPost(e) {
       var rows = sheets[name];
       if (!Array.isArray(rows)) return;
       var sheet = getOrCreateSheet(ss, name);
-      sheet.clearContents();
+      var prevLastRow = sheet.getLastRow();
+      var prevLastCol = sheet.getLastColumn();
       if (rows.length > 0 && Array.isArray(rows[0]) && rows[0].length > 0) {
         var colCount = rows[0].length;
         var normalized = rows.map(function (r) {
@@ -182,7 +183,13 @@ function doPost(e) {
           while (copy.length < colCount) copy.push('');
           return copy;
         });
+        // Write-first: overwrite from A1 BEFORE clearing trailing rows so concurrent pulls never see a blank tab.
         sheet.getRange(1, 1, normalized.length, colCount).setValues(normalized);
+        if (prevLastRow > normalized.length) {
+          sheet.getRange(normalized.length + 1, 1, prevLastRow - normalized.length, Math.max(prevLastCol, colCount)).clearContent();
+        }
+      } else if (prevLastRow > 0 && prevLastCol > 0) {
+        sheet.getRange(1, 1, prevLastRow, prevLastCol).clearContent();
       }
     });
 
@@ -208,11 +215,15 @@ export function isValidSpreadsheetId(id: string): boolean {
   return Boolean(clean) && clean !== DEFAULT_SPREADSHEET_ID && !clean.startsWith('YOUR_');
 }
 
-export function buildTwelveTabPayload(yearData: CarHubYearData): Record<string, string[][]> {
+export function buildTwelveTabPayload(
+  yearData: CarHubYearData,
+  deletedIds?: Iterable<string>
+): Record<string, string[][]> {
   // Future maintenance alerts stay as local Shadow Forecasts inside CarHub and must not
   // push UPCOMING_OBLIGATIONS rows into Money Expense's Upcoming Budgets via Cloud Sync.
   const exportTabs = buildCarHubExportTabs(yearData, new Date().toISOString().slice(0, 10), {
     includeUpcomingObligations: false,
+    deletedIds,
   });
   const sheets: Record<string, string[][]> = {};
   for (const tab of exportTabs) {
@@ -625,7 +636,19 @@ export function mergeRemoteSheetsIntoYearData(
   syncMeta?: { deletedIds?: Set<string>; lastSyncedIds?: Set<string> }
 ): CarHubYearData {
   const deletedIds = syncMeta?.deletedIds ?? new Set<string>();
-  const lastSyncedIds = syncMeta?.lastSyncedIds ?? new Set<string>();
+  const remoteTombstoneIds = new Set<string>();
+  for (const m of rowsToMaps(sheets.ANALYTICS_HUB_OUTBOX)) {
+    const kind = (m.recordkind || '').toUpperCase();
+    if (kind !== 'TOMBSTONE') continue;
+    const rawLinked = (m.linkedentityid || '').trim();
+    const rawRef = (m.reforobligationid || '').trim();
+    const entityId = rawLinked || (rawRef.startsWith('tombstone_') ? rawRef.slice('tombstone_'.length) : '');
+    if (entityId) remoteTombstoneIds.add(entityId);
+  }
+  if (remoteTombstoneIds.size > 0 && !syncMeta?.deletedIds) {
+    addDeletedSyncIds([...remoteTombstoneIds]);
+  }
+  const effectiveDeletedIds = new Set<string>([...deletedIds, ...remoteTombstoneIds]);
   const remoteVehicles: Vehicle[] = rowsToMaps(sheets.VEHICLES)
     .map((m): Vehicle | null => {
       const vehicleId = m.vehicleid || m.id;
@@ -698,7 +721,7 @@ export function mergeRemoteSheetsIntoYearData(
   const remoteTrips: TripLog[] = rowsToMaps(sheets.TRIP_LOGS)
     .map((m): TripLog | null => {
       const tripId = m.tripid || m.id;
-      if (!tripId || deletedIds.has(tripId)) return null;
+      if (!tripId || effectiveDeletedIds.has(tripId)) return null;
       const start = m.startedat || m.starttime || '';
       const trigRaw = (m.triggersource || 'manual').toLowerCase();
       const triggerSource: TripLog['triggerSource'] =
@@ -734,16 +757,22 @@ export function mergeRemoteSheetsIntoYearData(
     })
     .filter((t): t is TripLog => t !== null);
 
+  const fallbackVehicleId =
+    remoteVehicles.find((v) => v.vehicleId && !['veh-demo-sedan', 'veh-demo-ev'].includes(v.vehicleId))?.vehicleId ||
+    remoteVehicles[0]?.vehicleId ||
+    current.vehicles[0]?.vehicleId ||
+    '';
+
   const remoteSchedules: MaintenanceSchedule[] = rowsToMaps(sheets.MAINTENANCE_SCHEDULES)
     .map((m): MaintenanceSchedule | null => {
       const scheduleId = m.scheduleid || m.id;
-      if (!scheduleId || deletedIds.has(scheduleId)) return null;
+      if (!scheduleId || effectiveDeletedIds.has(scheduleId)) return null;
       const category: MaintenanceCategory =
         mapMaintenanceCategory(m.category || '') || inferMaintenanceCategoryFromText(m.title || '');
       const months = toNum(m.intervalmonths, 0);
       return {
         scheduleId,
-        vehicleId: m.vehicleid || '',
+        vehicleId: m.vehicleid || fallbackVehicleId,
         title: m.title || scheduleId,
         category,
         intervalKm: toNum(m.intervalkm, 0),
@@ -751,9 +780,11 @@ export function mergeRemoteSheetsIntoYearData(
         lastDoneOdo: roundMoney(toNum(m.lastdoneodo, 0)),
         lastDoneDate: m.lastdonedate || `${current.year}-01-01`,
         baselineCost: roundMoney(toNum(m.estimatedcost || m.baselinecost, 0)),
-        active: toBool(m.isactive, true),
+        active: toBool(m.isactive || m.active, true),
         ...(m.frontpsirecorded ? { frontPsiRecorded: toNum(m.frontpsirecorded, 33) } : {}),
         ...(m.rearpsirecorded ? { rearPsiRecorded: toNum(m.rearpsirecorded, 32) } : {}),
+        ...(m.notes ? { notes: m.notes } : {}),
+        ...(m.updatedat ? { updatedAt: m.updatedat } : {}),
       };
     })
     .filter((s): s is MaintenanceSchedule => s !== null);
@@ -761,7 +792,7 @@ export function mergeRemoteSheetsIntoYearData(
   const remoteMaintLogs: MaintenanceLog[] = rowsToMaps(sheets.MAINTENANCE_LOGS)
     .map((m): MaintenanceLog | null => {
       const maintenanceId = m.maintlogid || m.maintenanceid || m.id;
-      if (!maintenanceId || deletedIds.has(maintenanceId)) return null;
+      if (!maintenanceId || effectiveDeletedIds.has(maintenanceId)) return null;
       const existing = current.maintenanceLogs.find((l) => l.maintenanceId === maintenanceId);
       const scheduleId = m.scheduleid || undefined;
       const schedule = scheduleId
@@ -775,7 +806,7 @@ export function mergeRemoteSheetsIntoYearData(
         : inferMaintenanceLogCategory(m.category || '', schedule, m.title || '');
       return {
         maintenanceId,
-        vehicleId: m.vehicleid || '',
+        vehicleId: m.vehicleid || fallbackVehicleId,
         ...(scheduleId ? { scheduleId } : {}),
         date: (m.date || '').slice(0, 10),
         odoKm: roundMoney(toNum(m.odokm, 0)),
@@ -789,6 +820,7 @@ export function mergeRemoteSheetsIntoYearData(
         ...(m.linkedlabortxrefid ? { linkedLaborTxRefId: m.linkedlabortxrefid } : {}),
         workshop: m.vendor || m.workshop || '',
         ...(m.notes ? { notes: m.notes } : {}),
+        ...(m.updatedat ? { updatedAt: m.updatedat } : {}),
       };
     })
     .filter((l): l is MaintenanceLog => l !== null);
@@ -796,7 +828,7 @@ export function mergeRemoteSheetsIntoYearData(
   const remoteParking: ParkingLog[] = rowsToMaps(sheets.PARKING_LOGS)
     .map((m): ParkingLog | null => {
       const parkingId = m.parkingid || m.id;
-      if (!parkingId || deletedIds.has(parkingId)) return null;
+      if (!parkingId || effectiveDeletedIds.has(parkingId)) return null;
       return {
         parkingId,
         vehicleId: m.vehicleid || '',
@@ -847,7 +879,7 @@ export function mergeRemoteSheetsIntoYearData(
   const remoteDocs: EmergencyDoc[] = rowsToMaps(sheets.EMERGENCY_DOCS)
     .map((m): EmergencyDoc | null => {
       const docId = m.docid || m.id;
-      if (!docId || deletedIds.has(docId)) return null;
+      if (!docId || effectiveDeletedIds.has(docId)) return null;
       const dt = (m.doctype || 'insurance').toLowerCase();
       const docType: EmergencyDoc['docType'] =
         dt.includes('prb')
@@ -960,35 +992,37 @@ export function mergeRemoteSheetsIntoYearData(
     ? current.dtcLogs.filter((d) => !DEMO_VEHICLE_IDS.has(d.vehicleId))
     : current.dtcLogs;
 
-  const hasRemoteSchedulesTab = sheets.MAINTENANCE_SCHEDULES !== undefined;
+  const hasValidSchedHeader = Boolean(
+    sheets.MAINTENANCE_SCHEDULES?.[0]?.some((h) => {
+      const key = h.trim().toLowerCase();
+      return key === 'scheduleid' || key === 'id';
+    })
+  );
   const remoteScheduleIds = new Set(remoteSchedules.map((s) => s.scheduleId));
   const baseSchedules = (
     hasRealRemoteVehicle
       ? current.maintenanceSchedules.filter((s) => !DEMO_VEHICLE_IDS.has(s.vehicleId))
       : current.maintenanceSchedules
   ).filter((s) => {
-    if (deletedIds.has(s.scheduleId)) return false;
-    if (hasRemoteSchedulesTab && !remoteScheduleIds.has(s.scheduleId)) {
-      if (lastSyncedIds.has(s.scheduleId) || (syncMeta !== undefined && isLegacyAutoPresetScheduleId(s.scheduleId))) {
-        return false;
-      }
-    }
-    return true;
-  });
-
-  const hasRemoteMaintTab = sheets.MAINTENANCE_LOGS !== undefined;
-  const remoteMaintIds = new Set(remoteMaintLogs.map((m) => m.maintenanceId));
-  const baseMaintLogs = (
-    hasRealRemoteVehicle
-      ? current.maintenanceLogs.filter((m) => !DEMO_VEHICLE_IDS.has(m.vehicleId))
-      : current.maintenanceLogs
-  ).filter((m) => {
-    if (deletedIds.has(m.maintenanceId)) return false;
-    if (hasRemoteMaintTab && !remoteMaintIds.has(m.maintenanceId) && lastSyncedIds.has(m.maintenanceId)) {
+    if (effectiveDeletedIds.has(s.scheduleId)) return false;
+    // Never delete user-created schedules merely because they were absent from a remote tab.
+    // Only explicit tombstones delete user records; legacy auto-preset IDs can still prune on valid headers.
+    if (
+      hasValidSchedHeader &&
+      !remoteScheduleIds.has(s.scheduleId) &&
+      syncMeta !== undefined &&
+      isLegacyAutoPresetScheduleId(s.scheduleId)
+    ) {
       return false;
     }
     return true;
   });
+
+  const baseMaintLogs = (
+    hasRealRemoteVehicle
+      ? current.maintenanceLogs.filter((m) => !DEMO_VEHICLE_IDS.has(m.vehicleId))
+      : current.maintenanceLogs
+  ).filter((m) => !effectiveDeletedIds.has(m.maintenanceId));
 
   const baseParking = hasRealRemoteVehicle
     ? current.parkingLogs.filter((p) => !DEMO_VEHICLE_IDS.has(p.vehicleId))
@@ -997,39 +1031,23 @@ export function mergeRemoteSheetsIntoYearData(
     ? current.tollsOther.filter((t) => !DEMO_VEHICLE_IDS.has(t.vehicleId))
     : current.tollsOther;
 
-  const hasRemoteDocsTab = sheets.EMERGENCY_DOCS !== undefined;
-  const remoteDocIds = new Set(remoteDocs.map((d) => d.docId));
   const baseDocs = (
     hasRealRemoteVehicle
       ? current.emergencyDocs.filter(
           (e) => !DEMO_DOC_IDS.has(e.docId) && (!e.vehicleId || !DEMO_VEHICLE_IDS.has(e.vehicleId))
         )
       : current.emergencyDocs
-  ).filter((d) => {
-    if (deletedIds.has(d.docId)) return false;
-    if (hasRemoteDocsTab && !remoteDocIds.has(d.docId) && lastSyncedIds.has(d.docId)) {
-      return false;
-    }
-    return true;
-  });
+  ).filter((d) => !effectiveDeletedIds.has(d.docId));
 
-  const filteredRemoteGeofences = remoteGeofences.filter((g) => !deletedIds.has(g.geofenceId));
-  const hasRemoteGeoTab = sheets.GEOFENCES !== undefined;
-  const remoteGeoIds = new Set(filteredRemoteGeofences.map((g) => g.geofenceId));
+  const filteredRemoteGeofences = remoteGeofences.filter((g) => !effectiveDeletedIds.has(g.geofenceId));
   const baseGeofences = (
     hasRealRemoteVehicle && filteredRemoteGeofences.length > 0
       ? current.geofences.filter((g) => !DEMO_GEO_IDS.has(g.geofenceId))
       : current.geofences
-  ).filter((g) => {
-    if (deletedIds.has(g.geofenceId)) return false;
-    if (hasRemoteGeoTab && !remoteGeoIds.has(g.geofenceId) && lastSyncedIds.has(g.geofenceId)) {
-      return false;
-    }
-    return true;
-  });
+  ).filter((g) => !effectiveDeletedIds.has(g.geofenceId));
 
   const mergedTripsRaw = mergeById(
-    baseTripLogs.filter((t) => !deletedIds.has(t.tripId)),
+    baseTripLogs.filter((t) => !effectiveDeletedIds.has(t.tripId)),
     remoteTrips,
     (t) => t.tripId,
     (loc, rem) => {
@@ -1046,7 +1064,7 @@ export function mergeRemoteSheetsIntoYearData(
   const { kept: dedupedTrips } = deduplicateOverlappingTrips(mergedTripsRaw);
 
   const mergedParkingRaw = mergeById(
-    baseParking.filter((p) => !deletedIds.has(p.parkingId)),
+    baseParking.filter((p) => !effectiveDeletedIds.has(p.parkingId)),
     remoteParking,
     (p) => p.parkingId,
     (loc, rem) => {
@@ -1101,8 +1119,30 @@ export function mergeRemoteSheetsIntoYearData(
     tripLogs: dedupedTrips,
     obdTelemetry: mergeById(baseObd, remoteObd, (o) => o.telemetryId),
     dtcLogs: mergeById(baseDtcs, remoteDtcs, (d) => d.dtcId),
-    maintenanceSchedules: mergeById(baseSchedules, remoteSchedules, (s) => s.scheduleId),
-    maintenanceLogs: mergeById(baseMaintLogs, remoteMaintLogs, (m) => m.maintenanceId),
+    maintenanceSchedules: mergeById(
+      baseSchedules,
+      remoteSchedules,
+      (s) => s.scheduleId,
+      (loc, rem) => {
+        const locMs = parseIsoEpochMs(loc.updatedAt);
+        const remMs = parseIsoEpochMs(rem.updatedAt);
+        if (locMs > 0 && remMs > 0 && locMs !== remMs) return remMs > locMs ? rem : loc;
+        if (locMs > 0 && remMs === 0) return loc;
+        return rem;
+      }
+    ),
+    maintenanceLogs: mergeById(
+      baseMaintLogs,
+      remoteMaintLogs,
+      (m) => m.maintenanceId,
+      (loc, rem) => {
+        const locMs = parseIsoEpochMs(loc.updatedAt);
+        const remMs = parseIsoEpochMs(rem.updatedAt);
+        if (locMs > 0 && remMs > 0 && locMs !== remMs) return remMs > locMs ? rem : loc;
+        if (locMs > 0 && remMs === 0) return loc;
+        return rem;
+      }
+    ),
     parkingLogs: consolidatedParking,
     tollsOther: mergeById(baseTolls, remoteTolls, (t) => t.tollId),
     emergencyDocs: mergeById(baseDocs, remoteDocs, (e) => e.docId),
@@ -1255,8 +1295,18 @@ export async function syncCarHubCloud(params: {
         workingYearData = mergeRemoteSheetsIntoYearData(workingYearData, pulled.sheets, syncMeta);
       }
 
-      const sheetsPayload = buildTwelveTabPayload(workingYearData);
-      await pushTwelveTabsViaSheetsApi(cleanToken, resolvedSheetId, pulled.existingTitles, sheetsPayload);
+      const sheetsPayload = buildTwelveTabPayload(workingYearData, getDeletedSyncIds());
+      const previousRowCounts: Record<string, number> = {};
+      for (const [tab, rows] of Object.entries(pulled.sheets)) {
+        previousRowCounts[tab] = rows.length;
+      }
+      await pushTwelveTabsViaSheetsApi(
+        cleanToken,
+        resolvedSheetId,
+        pulled.existingTitles,
+        sheetsPayload,
+        previousRowCounts
+      );
 
       setLastSyncedIds([
         ...workingYearData.maintenanceSchedules.map((s) => s.scheduleId),
@@ -1377,7 +1427,7 @@ export async function syncCarHubCloud(params: {
 
   // Step 2: Push merged 12-tab state to GAS Web App (skip push if GAS already threw a script error on GET)
   if (validGas && !gasWarning) {
-    const sheetsPayload = buildTwelveTabPayload(workingYearData);
+    const sheetsPayload = buildTwelveTabPayload(workingYearData, getDeletedSyncIds());
     const postRes = await fetch(validGas, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },

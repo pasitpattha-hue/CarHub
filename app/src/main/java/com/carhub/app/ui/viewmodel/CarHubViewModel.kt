@@ -317,6 +317,7 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
                     CarHubAutomationPrefs.getSpreadsheetId(appCtx).isNotBlank())
             ) {
                 val res = CarHubCloudSyncClient.syncBidirectional(appCtx, dao, activeYearFlow.value)
+                if (res.ok) db.flushWalCheckpoint()
                 val syncedWitness = runCatching { CarHubWitnessSyncClient.syncViaGoogleDrive(appCtx) }.getOrNull()
                 if (res.ok || syncedWitness != null) {
                     val vehicles = dao.getVehiclesByYear(activeYearFlow.value)
@@ -1003,8 +1004,7 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
             transientFlow.value = transientFlow.value.copy(
                 statusBanner = "Saved '$title' (Outbox events: ${submission.outboxEvents.size})",
             )
-            triggerPmAlertCheckForYear(state.activeYear)
-            triggerBackgroundAutoPush(state.activeYear)
+            persistAndSyncMaintenance(state.activeYear)
         }
     }
 
@@ -1086,8 +1086,7 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
                     else -> "บันทึกประวัติ \"$cleanTitle\" แล้ว"
                 }
             )
-            triggerPmAlertCheckForYear(state.activeYear)
-            triggerBackgroundAutoPush(state.activeYear)
+            persistAndSyncMaintenance(state.activeYear)
         }
     }
 
@@ -1169,8 +1168,7 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
             transientFlow.value = transientFlow.value.copy(
                 statusBanner = "บันทึก $savedCount รายการจากใบเสร็จ AI (ส่งเข้า Money Expense Hub: $outboxCount รายการ)"
             )
-            triggerPmAlertCheckForYear(state.activeYear)
-            triggerBackgroundAutoPush(state.activeYear)
+            persistAndSyncMaintenance(state.activeYear)
         }
     }
 
@@ -1251,8 +1249,7 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
             transientFlow.value = transientFlow.value.copy(
                 statusBanner = "บันทึกกรมธรรม์ \"${policy.title}\" พร้อมเงื่อนไขความคุ้มครองลงเครื่องแล้ว"
             )
-            triggerPmAlertCheckForYear(state.activeYear)
-            triggerBackgroundAutoPush(state.activeYear)
+            persistAndSyncMaintenance(state.activeYear)
         }
     }
 
@@ -1265,7 +1262,7 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
             transientFlow.value = transientFlow.value.copy(
                 statusBanner = "ล้างรายการซ่อมบำรุงเดิมทั้งหมดแล้ว (เริ่มเพิ่มเองได้เลย)"
             )
-            triggerBackgroundAutoPush(state.activeYear)
+            persistAndSyncMaintenance(state.activeYear)
         }
     }
 
@@ -1908,6 +1905,7 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
                 dao = dao,
                 year = activeYearFlow.value,
             )
+            if (outcome.ok) db.flushWalCheckpoint()
             val witnessBundle = runCatching { CarHubWitnessSyncClient.syncViaGoogleDrive(appCtx) }.getOrNull()
             val vehicles = dao.getVehiclesByYear(activeYearFlow.value)
             val preferredId = vehicles.firstOrNull { it.isPrimary }?.id ?: vehicles.firstOrNull()?.id.orEmpty()
@@ -1968,6 +1966,7 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
                 year = activeYearFlow.value,
                 accessToken = cleanToken,
             )
+            if (outcome.ok) db.flushWalCheckpoint()
             val witnessBundle = runCatching {
                 CarHubWitnessSyncClient.syncViaGoogleDrive(appCtx, explicitToken = cleanToken)
             }.getOrNull()
@@ -2154,6 +2153,13 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
             vehicleId = matchedVehicle.id,
             triggerSource = trigger,
         )
+    }
+
+    private suspend fun persistAndSyncMaintenance(year: Int) {
+        db.flushWalCheckpoint()
+        CarHubCloudSyncWorker.enqueueOnNetwork(getApplication(), year)
+        triggerPmAlertCheckForYear(year)
+        triggerBackgroundAutoPush(year)
     }
 
     private fun triggerBackgroundAutoPush(year: Int) {
@@ -2347,7 +2353,7 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
             dao.deleteScheduleById(scheduleId)
             val label = title.ifBlank { "รายการ" }
             transientFlow.value = transientFlow.value.copy(statusBanner = "ลบ \"$label\" ออกจากการแจ้งเตือนแล้ว")
-            triggerBackgroundAutoPush(activeYearFlow.value)
+            persistAndSyncMaintenance(activeYearFlow.value)
         }
     }
 
@@ -2358,7 +2364,7 @@ class CarHubViewModel(application: Application) : AndroidViewModel(application) 
             dao.deleteMaintenanceLogById(logId)
             val label = title.ifBlank { "รายการ" }
             transientFlow.value = transientFlow.value.copy(statusBanner = "ลบประวัติ \"$label\" แล้ว")
-            triggerBackgroundAutoPush(activeYearFlow.value)
+            persistAndSyncMaintenance(activeYearFlow.value)
         }
     }
 

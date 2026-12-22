@@ -433,49 +433,58 @@ export function App() {
   };
 
   const handleAddMaintenanceLog = (log: MaintenanceLog) => {
-    mutateActiveYear((yr) => ({
+    const nowIso = new Date().toISOString();
+    const stampedLog: MaintenanceLog = { ...log, updatedAt: log.updatedAt || nowIso };
+    const apply = (yr: CarHubYearData): CarHubYearData => ({
       ...yr,
-      maintenanceLogs: [...yr.maintenanceLogs, log],
+      maintenanceLogs: [...yr.maintenanceLogs, stampedLog],
       maintenanceSchedules: yr.maintenanceSchedules.map((s) =>
-        s.scheduleId === log.scheduleId
+        s.scheduleId === stampedLog.scheduleId
           ? {
               ...s,
-              lastDoneOdo: Math.max(s.lastDoneOdo, log.odoKm),
-              lastDoneDate: log.date,
-              frontPsiRecorded: log.frontPsiAfter ?? s.frontPsiRecorded,
-              rearPsiRecorded: log.rearPsiAfter ?? s.rearPsiRecorded,
+              lastDoneOdo: Math.max(s.lastDoneOdo, stampedLog.odoKm),
+              lastDoneDate: stampedLog.date,
+              frontPsiRecorded: stampedLog.frontPsiAfter ?? s.frontPsiRecorded,
+              rearPsiRecorded: stampedLog.rearPsiAfter ?? s.rearPsiRecorded,
+              updatedAt: nowIso,
             }
           : s
       ),
       vehicles: yr.vehicles.map((v) =>
-        v.vehicleId === log.vehicleId && log.odoKm > v.currentOdoKm
-          ? { ...v, currentOdoKm: log.odoKm }
+        v.vehicleId === stampedLog.vehicleId && stampedLog.odoKm > v.currentOdoKm
+          ? { ...v, currentOdoKm: stampedLog.odoKm, updatedAt: nowIso }
           : v
       ),
-    }));
-  };
-
-  const handleAddMaintenanceSchedule = (sched: MaintenanceSchedule) => {
-    mutateActiveYear((yr) => ({
-      ...yr,
-      maintenanceSchedules: [...yr.maintenanceSchedules, sched],
-    }));
+    });
+    const nextYear = apply(currentYearData);
+    mutateActiveYear(apply);
+    if (isCloudConfigured) {
+      void handleSync(undefined, undefined, false, nextYear);
+    }
   };
 
   const handleBatchAddMaintenance = (newLogs: MaintenanceLog[], newSchedules: MaintenanceSchedule[]) => {
-    mutateActiveYear((yr) => {
-      const highestOdo = newLogs.reduce((m, l) => Math.max(m, l.odoKm), 0);
+    const nowIso = new Date().toISOString();
+    const stampedLogs = newLogs.map((l) => ({ ...l, updatedAt: l.updatedAt || nowIso }));
+    const stampedSchedules = newSchedules.map((s) => ({ ...s, updatedAt: s.updatedAt || nowIso }));
+    const apply = (yr: CarHubYearData): CarHubYearData => {
+      const highestOdo = stampedLogs.reduce((m, l) => Math.max(m, l.odoKm), 0);
       return {
         ...yr,
-        maintenanceLogs: [...yr.maintenanceLogs, ...newLogs],
-        maintenanceSchedules: [...yr.maintenanceSchedules, ...newSchedules],
+        maintenanceLogs: [...yr.maintenanceLogs, ...stampedLogs],
+        maintenanceSchedules: [...yr.maintenanceSchedules, ...stampedSchedules],
         vehicles: yr.vehicles.map((v) =>
           v.vehicleId === activeVehicle.vehicleId && highestOdo > v.currentOdoKm
-            ? { ...v, currentOdoKm: highestOdo }
+            ? { ...v, currentOdoKm: highestOdo, updatedAt: nowIso }
             : v
         ),
       };
-    });
+    };
+    const nextYear = apply(currentYearData);
+    mutateActiveYear(apply);
+    if (isCloudConfigured) {
+      void handleSync(undefined, undefined, false, nextYear);
+    }
   };
 
   const handleDeleteMaintenanceSchedule = (scheduleId: string) => {
@@ -601,13 +610,21 @@ export function App() {
   };
 
   const handleAddTaxInsuranceReminder = (sched: MaintenanceSchedule, log?: MaintenanceLog) => {
-    mutateActiveYear((yr) => ({
+    const nowIso = new Date().toISOString();
+    const stampedSched: MaintenanceSchedule = { ...sched, updatedAt: sched.updatedAt || nowIso };
+    const stampedLog: MaintenanceLog | undefined = log ? { ...log, updatedAt: log.updatedAt || nowIso } : undefined;
+    const apply = (yr: CarHubYearData): CarHubYearData => ({
       ...yr,
-      maintenanceSchedules: sched.active
-        ? [...yr.maintenanceSchedules, sched]
+      maintenanceSchedules: stampedSched.active
+        ? [...yr.maintenanceSchedules, stampedSched]
         : yr.maintenanceSchedules,
-      maintenanceLogs: log ? [...yr.maintenanceLogs, log] : yr.maintenanceLogs,
-    }));
+      maintenanceLogs: stampedLog ? [...yr.maintenanceLogs, stampedLog] : yr.maintenanceLogs,
+    });
+    const nextYear = apply(currentYearData);
+    mutateActiveYear(apply);
+    if (isCloudConfigured) {
+      void handleSync(undefined, undefined, false, nextYear);
+    }
   };
 
   const handleAppendObdTelemetry = (sample: ObdTelemetry) => {
@@ -1147,7 +1164,6 @@ export function App() {
             logs={currentYearData.maintenanceLogs}
             trips={currentYearData.tripLogs}
             onAddMaintenanceLog={handleAddMaintenanceLog}
-            onAddSchedule={handleAddMaintenanceSchedule}
             onBatchAddMaintenance={handleBatchAddMaintenance}
             onDeleteSchedule={handleDeleteMaintenanceSchedule}
             onClearAllSchedules={handleClearAllMaintenanceSchedules}

@@ -5,7 +5,10 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.carhub.app.data.local.CarHubDatabase
+import com.carhub.app.data.local.MaintenanceLogEntity
+import com.carhub.app.data.local.MaintenanceScheduleEntity
 import com.carhub.app.data.local.VehicleEntity
+import com.carhub.app.data.model.MaintenanceCategory
 import com.carhub.app.data.model.VehicleFuelMode
 import com.carhub.app.data.remote.CarHubCloudSyncClient
 import com.carhub.app.data.remote.CarHubDriveAppConfig
@@ -299,6 +302,284 @@ class CarHubGoogleDriveClientTest {
             assertEquals(240450.0, afterDesktop.lastConfirmedOdoKm, 0.01)
         } finally {
             CarHubAutomationPrefs.clearPendingManualOdo(context, "veh_sync_guard")
+            db.close()
+        }
+    }
+
+    @Test
+    fun `empty or partial maintenance tabs never wipe saved user maintenance records even when in lastSyncedIds`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, CarHubDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val dao = db.carHubDao()
+            val vId = "veh_maint_safe"
+            dao.upsertVehicle(
+                VehicleEntity(
+                    id = vId,
+                    year = 2026,
+                    name = "Test Car",
+                    plateNumber = "กข 1111",
+                    makeModel = "Demo Sedan",
+                    fuelMode = VehicleFuelMode.GASOLINE,
+                    initialOdoKm = 50000.0,
+                    currentOdoKm = 50000.0,
+                    lastConfirmedOdoKm = 50000.0,
+                    tankCapacityLiters = 45.0,
+                    updatedAt = "2026-12-20T10:00:00Z",
+                )
+            )
+            dao.upsertSchedule(
+                MaintenanceScheduleEntity(
+                    id = "sched_user_coolant",
+                    vehicleId = vId,
+                    year = 2026,
+                    category = MaintenanceCategory.PM_SCHEDULED,
+                    itemKey = "coolant_custom",
+                    title = "Engine Coolant",
+                    titleTh = "น้ำยาหล่อเย็น",
+                    intervalKm = 40000.0,
+                    intervalDays = 720,
+                    lastDoneOdoKm = 50000.0,
+                    lastDoneDate = "2026-12-01",
+                    baselineCost = 900.0,
+                    isActive = true,
+                    notes = "OEM Premix",
+                    updatedAt = "2026-12-20T10:00:00Z",
+                )
+            )
+            dao.upsertMaintenanceLog(
+                MaintenanceLogEntity(
+                    id = "maint_user_coolant_1",
+                    vehicleId = vId,
+                    scheduleId = "sched_user_coolant",
+                    year = 2026,
+                    category = MaintenanceCategory.PM_SCHEDULED,
+                    itemKey = "coolant_custom",
+                    title = "เปลี่ยนน้ำยาหล่อเย็น",
+                    date = "2026-12-01",
+                    odometerKm = 50000.0,
+                    partsCost = 600.0,
+                    laborCost = 300.0,
+                    totalCost = 900.0,
+                    updatedAt = "2026-12-20T10:00:00Z",
+                )
+            )
+            CarHubAutomationPrefs.setLastSyncedEntityIds(
+                context,
+                setOf("sched_user_coolant", "maint_user_coolant_1"),
+            )
+
+            // Simulate blank-sheet / partial pull where MAINTENANCE tabs are empty (no rows / header only)
+            CarHubCloudSyncClient.mergeRemoteTabsIntoRoom(
+                context = context,
+                dao = dao,
+                year = 2026,
+                tabs = mapOf(
+                    "MAINTENANCE_SCHEDULES" to emptyList(),
+                    "MAINTENANCE_LOGS" to listOf(listOf("maintLogId", "vehicleId", "title")),
+                ),
+            )
+
+            assertEquals(listOf("sched_user_coolant"), dao.getSchedulesByYear(2026).map { it.id })
+            assertEquals(listOf("maint_user_coolant_1"), dao.getMaintenanceLogsByYear(2026).map { it.id })
+        } finally {
+            CarHubAutomationPrefs.setLastSyncedEntityIds(context, emptySet())
+            db.close()
+        }
+    }
+
+    @Test
+    fun `explicit TOMBSTONE rows delete targets across devices, legacy presets prune on valid header, and notes round-trip`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, CarHubDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val dao = db.carHubDao()
+            val vId = "veh_tomb_test"
+            dao.upsertVehicle(
+                VehicleEntity(
+                    id = vId,
+                    year = 2026,
+                    name = "Test Car",
+                    plateNumber = "ขค 2222",
+                    makeModel = "Demo Sedan",
+                    fuelMode = VehicleFuelMode.GASOLINE,
+                    initialOdoKm = 10000.0,
+                    currentOdoKm = 10000.0,
+                    lastConfirmedOdoKm = 10000.0,
+                    tankCapacityLiters = 45.0,
+                    updatedAt = "2026-12-20T10:00:00Z",
+                )
+            )
+            dao.upsertSchedules(
+                listOf(
+                    MaintenanceScheduleEntity(
+                        id = "sched_keep_notes",
+                        vehicleId = vId,
+                        year = 2026,
+                        category = MaintenanceCategory.PM_SCHEDULED,
+                        itemKey = "custom_belt",
+                        title = "Drive Belt",
+                        titleTh = "สายพานหน้าเครื่อง",
+                        intervalKm = 60000.0,
+                        intervalDays = 1080,
+                        lastDoneOdoKm = 10000.0,
+                        lastDoneDate = "2026-12-01",
+                        baselineCost = 1500.0,
+                        notes = "Check tension",
+                        updatedAt = "2026-12-20T10:00:00Z",
+                    ),
+                    MaintenanceScheduleEntity(
+                        id = "sched_delete_me",
+                        vehicleId = vId,
+                        year = 2026,
+                        category = MaintenanceCategory.PARTS_REPAIR,
+                        itemKey = "custom_old",
+                        title = "Old Schedule",
+                        titleTh = "Old Schedule",
+                        intervalKm = 10000.0,
+                        intervalDays = null,
+                        lastDoneOdoKm = 10000.0,
+                        lastDoneDate = "2026-12-01",
+                        baselineCost = 500.0,
+                        updatedAt = "2026-12-20T10:00:00Z",
+                    ),
+                    MaintenanceScheduleEntity(
+                        id = "${vId}_engine_oil",
+                        vehicleId = vId,
+                        year = 2026,
+                        category = MaintenanceCategory.PM_SCHEDULED,
+                        itemKey = "engine_oil",
+                        title = "Legacy Preset",
+                        titleTh = "Legacy Preset",
+                        intervalKm = 10000.0,
+                        intervalDays = 180,
+                        lastDoneOdoKm = 10000.0,
+                        lastDoneDate = "2026-12-01",
+                        baselineCost = 1000.0,
+                        updatedAt = "2026-12-20T10:00:00Z",
+                    ),
+                )
+            )
+            dao.upsertMaintenanceLog(
+                MaintenanceLogEntity(
+                    id = "maint_delete_me",
+                    vehicleId = vId,
+                    scheduleId = "sched_delete_me",
+                    year = 2026,
+                    category = MaintenanceCategory.PARTS_REPAIR,
+                    itemKey = "custom_old",
+                    title = "Deleted Log",
+                    date = "2026-12-01",
+                    odometerKm = 10000.0,
+                    partsCost = 500.0,
+                    laborCost = 0.0,
+                    totalCost = 500.0,
+                    updatedAt = "2026-12-20T10:00:00Z",
+                )
+            )
+
+            // Build tabs with explicit tombstones (verifies notes header + TOMBSTONE rows)
+            val exported = CarHubCloudSyncClient.buildTwelveTabRows(
+                dao = dao,
+                year = 2026,
+                deletedIds = listOf("sched_delete_me", "maint_delete_me"),
+            )
+            assertTrue(exported["MAINTENANCE_SCHEDULES"]!![0].contains("notes"))
+            assertTrue(
+                exported["ANALYTICS_HUB_OUTBOX"]!!.drop(1).any {
+                    it[0] == "TOMBSTONE" && it[13] == "sched_delete_me"
+                }
+            )
+
+            // Merge on a second view where legacy preset is absent from valid header & tombstones arrive
+            CarHubCloudSyncClient.mergeRemoteTabsIntoRoom(
+                context = context,
+                dao = dao,
+                year = 2026,
+                tabs = mapOf(
+                    "MAINTENANCE_SCHEDULES" to listOf(exported["MAINTENANCE_SCHEDULES"]!![0]),
+                    "ANALYTICS_HUB_OUTBOX" to exported["ANALYTICS_HUB_OUTBOX"]!!,
+                ),
+            )
+            val remainingScheds = dao.getSchedulesByYear(2026)
+            assertEquals(listOf("sched_keep_notes"), remainingScheds.map { it.id })
+            assertEquals("Check tension", remainingScheds.first().notes)
+            assertTrue(dao.getMaintenanceLogsByYear(2026).isEmpty())
+            assertTrue(CarHubAutomationPrefs.getDeletedEntityIds(context).contains("sched_delete_me"))
+            assertTrue(CarHubAutomationPrefs.getDeletedEntityIds(context).contains("maint_delete_me"))
+        } finally {
+            CarHubAutomationPrefs.removeDeletedEntityId(context, "sched_delete_me")
+            CarHubAutomationPrefs.removeDeletedEntityId(context, "maint_delete_me")
+            db.close()
+        }
+    }
+
+    @Test
+    fun `clearDemoDataIfRemoteHasRealVehicles rescues user maintenance records linked to demo vehicle`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, CarHubDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val dao = db.carHubDao()
+            com.carhub.app.data.local.SeedFixtures.seedIfEmpty(dao)
+            dao.upsertSchedule(
+                MaintenanceScheduleEntity(
+                    id = "sched_user_on_demo",
+                    vehicleId = com.carhub.app.data.local.SeedFixtures.DEMO_VEHICLE_ID,
+                    year = 2026,
+                    category = MaintenanceCategory.PM_SCHEDULED,
+                    itemKey = "user_coolant",
+                    title = "User Coolant",
+                    titleTh = "User Coolant",
+                    intervalKm = 40000.0,
+                    intervalDays = 720,
+                    lastDoneOdoKm = 24000.0,
+                    lastDoneDate = "2026-12-01",
+                    baselineCost = 800.0,
+                    updatedAt = "2026-12-20T10:00:00Z",
+                )
+            )
+            dao.upsertMaintenanceLog(
+                MaintenanceLogEntity(
+                    id = "maint_user_on_demo",
+                    vehicleId = com.carhub.app.data.local.SeedFixtures.DEMO_VEHICLE_ID,
+                    scheduleId = "sched_user_on_demo",
+                    year = 2026,
+                    category = MaintenanceCategory.PM_SCHEDULED,
+                    itemKey = "user_coolant",
+                    title = "User Coolant Change",
+                    date = "2026-12-01",
+                    odometerKm = 24000.0,
+                    partsCost = 500.0,
+                    laborCost = 300.0,
+                    totalCost = 800.0,
+                    updatedAt = "2026-12-20T10:00:00Z",
+                )
+            )
+
+            val headers = listOf("vehicleId", "name", "year")
+            CarHubCloudSyncClient.clearDemoDataIfRemoteHasRealVehicles(
+                context = context,
+                dao = dao,
+                year = 2026,
+                remoteTabs = mapOf(
+                    "VEHICLES" to listOf(headers, listOf("veh_real_01", "Real Car", "2026")),
+                ),
+            )
+
+            assertFalse(dao.getVehiclesByYear(2026).any { it.id == com.carhub.app.data.local.SeedFixtures.DEMO_VEHICLE_ID })
+            val rescuedSched = dao.getSchedulesByYear(2026).firstOrNull { it.id == "sched_user_on_demo" }
+            val rescuedLog = dao.getMaintenanceLogsByYear(2026).firstOrNull { it.id == "maint_user_on_demo" }
+            assertNotNull(rescuedSched)
+            assertNotNull(rescuedLog)
+            assertEquals("veh_real_01", rescuedSched?.vehicleId)
+            assertEquals("veh_real_01", rescuedLog?.vehicleId)
+        } finally {
             db.close()
         }
     }

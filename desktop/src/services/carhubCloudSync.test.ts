@@ -398,4 +398,164 @@ describe('carhubCloudSync 12-tab bidirectional engine', () => {
     expect(synced?.gaugeTotalTicks).toBe(8);
     expect(synced?.gaugeAllowHalfTicks).toBe(false);
   });
+
+  it('never deletes user maintenance records on empty/headerless remote tabs even if in lastSyncedIds', () => {
+    const seed = createDummyDataset();
+    const baseYear = seed.yearArchives[seed.activeYear];
+    const vId = baseYear.vehicles[0].vehicleId;
+    const yearWithUserMaint = {
+      ...baseYear,
+      maintenanceSchedules: [
+        {
+          scheduleId: 'sched_user_custom_1',
+          vehicleId: vId,
+          title: 'Engine Coolant',
+          category: 'pm_scheduled' as const,
+          intervalKm: 40000,
+          intervalDays: 720,
+          lastDoneOdo: 50000,
+          lastDoneDate: '2026-12-01',
+          baselineCost: 900,
+          active: true,
+          updatedAt: '2026-12-20T10:00:00Z',
+        },
+      ],
+      maintenanceLogs: [
+        {
+          maintenanceId: 'maint_user_custom_1',
+          vehicleId: vId,
+          scheduleId: 'sched_user_custom_1',
+          date: '2026-12-01',
+          odoKm: 50000,
+          title: 'เปลี่ยนน้ำยาหล่อเย็น',
+          category: 'pm_scheduled' as const,
+          partsCost: 600,
+          laborCost: 300,
+          totalCost: 900,
+          workshop: 'อู่ตัวอย่าง',
+          updatedAt: '2026-12-20T10:00:00Z',
+        },
+      ],
+    };
+
+    const merged = mergeRemoteSheetsIntoYearData(
+      yearWithUserMaint,
+      {
+        MAINTENANCE_SCHEDULES: [],
+        MAINTENANCE_LOGS: [['maintenanceId', 'title']],
+      },
+      {
+        deletedIds: new Set<string>(),
+        lastSyncedIds: new Set(['sched_user_custom_1', 'maint_user_custom_1']),
+      }
+    );
+
+    expect(merged.maintenanceSchedules.map((s) => s.scheduleId)).toEqual(['sched_user_custom_1']);
+    expect(merged.maintenanceLogs.map((m) => m.maintenanceId)).toEqual(['maint_user_custom_1']);
+  });
+
+  it('propagates explicit TOMBSTONE deletions and applies updatedAt LWW for maintenance records', () => {
+    const seed = createDummyDataset();
+    const baseYear = seed.yearArchives[seed.activeYear];
+    const vId = baseYear.vehicles[0].vehicleId;
+    const localYear = {
+      ...baseYear,
+      maintenanceSchedules: [
+        {
+          scheduleId: 'sched_lww_keep',
+          vehicleId: vId,
+          title: 'Local Newer Title',
+          category: 'pm_scheduled' as const,
+          intervalKm: 10000,
+          intervalDays: 180,
+          lastDoneOdo: 51000,
+          lastDoneDate: '2026-12-20',
+          baselineCost: 1200,
+          active: false,
+          updatedAt: '2026-12-20T12:00:00Z',
+        },
+        {
+          scheduleId: 'sched_tomb_drop',
+          vehicleId: vId,
+          title: 'To Be Deleted',
+          category: 'parts_repair' as const,
+          intervalKm: 0,
+          intervalDays: 365,
+          lastDoneOdo: 50000,
+          lastDoneDate: '2026-12-01',
+          baselineCost: 500,
+          active: true,
+          updatedAt: '2026-12-19T10:00:00Z',
+        },
+      ],
+      maintenanceLogs: [
+        {
+          maintenanceId: 'maint_lww_keep',
+          vehicleId: vId,
+          date: '2026-12-20',
+          odoKm: 51000,
+          title: 'Local Newer Log',
+          category: 'pm_scheduled' as const,
+          partsCost: 1000,
+          laborCost: 200,
+          totalCost: 1200,
+          workshop: 'Shop A',
+          updatedAt: '2026-12-20T12:00:00Z',
+        },
+        {
+          maintenanceId: 'maint_tomb_drop',
+          vehicleId: vId,
+          date: '2026-12-01',
+          odoKm: 50000,
+          title: 'Old Deleted Log',
+          category: 'parts_repair' as const,
+          partsCost: 500,
+          laborCost: 0,
+          totalCost: 500,
+          workshop: 'Shop B',
+          updatedAt: '2026-12-19T10:00:00Z',
+        },
+      ],
+    };
+
+    const olderRemoteSheets = buildTwelveTabPayload(
+      {
+        ...localYear,
+        maintenanceSchedules: [
+          {
+            ...localYear.maintenanceSchedules[0],
+            title: 'Older Remote Title',
+            active: true,
+            updatedAt: '2026-12-20T08:00:00Z',
+          },
+        ],
+        maintenanceLogs: [
+          {
+            ...localYear.maintenanceLogs[0],
+            title: 'Older Remote Log',
+            updatedAt: '2026-12-20T08:00:00Z',
+          },
+        ],
+      },
+      ['sched_tomb_drop', 'maint_tomb_drop']
+    );
+
+    expect(olderRemoteSheets.MAINTENANCE_SCHEDULES[0]).toContain('updatedAt');
+    expect(olderRemoteSheets.MAINTENANCE_LOGS[0]).toContain('updatedAt');
+    expect(
+      olderRemoteSheets.ANALYTICS_HUB_OUTBOX.some(
+        (r) => r[0] === 'TOMBSTONE' && r[13] === 'sched_tomb_drop'
+      )
+    ).toBe(true);
+
+    const merged = mergeRemoteSheetsIntoYearData(localYear, olderRemoteSheets, {
+      deletedIds: new Set<string>(),
+    });
+
+    expect(merged.maintenanceSchedules).toHaveLength(1);
+    expect(merged.maintenanceSchedules[0].title).toBe('Local Newer Title');
+    expect(merged.maintenanceSchedules[0].active).toBe(false);
+    expect(merged.maintenanceLogs).toHaveLength(1);
+    expect(merged.maintenanceLogs[0].title).toBe('Local Newer Log');
+  });
 });

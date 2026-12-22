@@ -35,7 +35,6 @@ interface MaintenanceViewProps {
   logs: MaintenanceLog[];
   trips: TripLog[];
   onAddMaintenanceLog: (log: MaintenanceLog) => void;
-  onAddSchedule: (schedule: MaintenanceSchedule) => void;
   onBatchAddMaintenance: (logs: MaintenanceLog[], newSchedules: MaintenanceSchedule[]) => void;
   onDeleteSchedule: (scheduleId: string) => void;
   onClearAllSchedules: () => void;
@@ -66,7 +65,6 @@ export function MaintenanceView({
   logs,
   trips,
   onAddMaintenanceLog,
-  onAddSchedule,
   onBatchAddMaintenance,
   onDeleteSchedule,
   onClearAllSchedules,
@@ -153,6 +151,7 @@ export function MaintenanceView({
     const rPsi = rearPsi ? Number(rearPsi) : undefined;
 
     let scheduleIdToLink = selectedScheduleId || undefined;
+    let newSchedule: MaintenanceSchedule | undefined;
     if (!selectedScheduleId && enableRecurrence) {
       const kmVal = Math.max(0, Math.round(Number(intervalKm) || 0));
       const monthsVal = Math.max(0, Math.round(Number(intervalMonths) || 0));
@@ -162,7 +161,7 @@ export function MaintenanceView({
       }
       const newSchedId = `sched_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       scheduleIdToLink = newSchedId;
-      onAddSchedule({
+      newSchedule = {
         scheduleId: newSchedId,
         vehicleId: vehicle.vehicleId,
         title: cleanTitle,
@@ -177,11 +176,11 @@ export function MaintenanceView({
         rearPsiRecorded: rPsi,
         active: true,
         notes: note.trim() || undefined,
-      });
+      };
     }
 
     const logId = `maint_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-    onAddMaintenanceLog({
+    const newLog: MaintenanceLog = {
       maintenanceId: logId,
       vehicleId: vehicle.vehicleId,
       scheduleId: scheduleIdToLink,
@@ -201,7 +200,13 @@ export function MaintenanceView({
       rearPsiAfter: rPsi,
       taxDeductible: false,
       notes: note.trim() || undefined,
-    });
+    };
+
+    if (newSchedule) {
+      onBatchAddMaintenance([newLog], [newSchedule]);
+    } else {
+      onAddMaintenanceLog(newLog);
+    }
 
     onToast(
       sendToMoneyHub

@@ -469,7 +469,7 @@ fun MaintenanceScreen(
                         fontWeight = FontWeight.Bold,
                     )
                 }
-                items(filteredLogs.take(20), key = { it.id }) { log ->
+                items(filteredLogs, key = { it.id }) { log ->
                     MaintenanceHistoryCard(log = log, onDeleteClick = { deletingLog = log })
                 }
             }
@@ -504,7 +504,7 @@ fun MaintenanceScreen(
                     fontWeight = FontWeight.Bold,
                 )
             }
-            items(filteredLogs.take(20), key = { it.id }) { log ->
+            items(filteredLogs, key = { it.id }) { log ->
                 MaintenanceHistoryCard(log = log, onDeleteClick = { deletingLog = log })
             }
         }

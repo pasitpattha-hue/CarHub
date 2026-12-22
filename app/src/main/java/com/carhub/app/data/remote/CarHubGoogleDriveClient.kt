@@ -381,6 +381,7 @@ object CarHubGoogleDriveClient {
         spreadsheetId: String,
         existingSheetTitles: Set<String>,
         tabs: Map<String, List<List<String>>>,
+        previousRowCounts: Map<String, Int> = emptyMap(),
     ) {
         val missingTabs = tabs.keys.filter { it !in existingSheetTitles }
         if (missingTabs.isNotEmpty()) {
@@ -402,21 +403,8 @@ object CarHubGoogleDriveClient {
             }
         }
 
-        val clearRanges = JSONArray().apply {
-            tabs.keys.forEach { tab -> put("'$tab'") }
-        }
-        val clearReq = Request.Builder()
-            .url("https://sheets.googleapis.com/v4/spreadsheets/${URLEncoder.encode(spreadsheetId, "UTF-8")}/values:batchClear")
-            .header("Authorization", "Bearer $accessToken")
-            .post(JSONObject().put("ranges", clearRanges).toString().toRequestBody(jsonMediaType))
-            .build()
-        httpClient.newCall(clearReq).execute().use { res ->
-            checkAuthOrThrow(res.code, "Sheets batchClear")
-            if (!res.isSuccessful) {
-                throw IllegalStateException("ล้างข้อมูลเดิมก่อนอัปเดต Google Sheet ไม่สำเร็จ (HTTP ${res.code})")
-            }
-        }
-
+        // Write-first: update values starting at A1 BEFORE clearing any trailing rows so
+        // another device pulling mid-sync (or a dropped connection) never sees a blank sheet.
         val dataArr = JSONArray().apply {
             tabs.forEach { (tabName, rows) ->
                 if (rows.isEmpty()) return@forEach
@@ -449,6 +437,30 @@ object CarHubGoogleDriveClient {
             checkAuthOrThrow(res.code, "Sheets batchUpdate")
             if (!res.isSuccessful) {
                 throw IllegalStateException("บันทึกข้อมูลขึ้น Google Sheet ไม่สำเร็จ (HTTP ${res.code})")
+            }
+        }
+
+        // Trim only trailing rows beyond the newly written content.
+        val trailingClearRanges = JSONArray().apply {
+            tabs.forEach { (tabName, rows) ->
+                val prevCount = previousRowCounts[tabName] ?: 0
+                val newCount = rows.size.coerceAtLeast(1)
+                if (prevCount > newCount) {
+                    put("'$tabName'!A${newCount + 1}:Z$prevCount")
+                }
+            }
+        }
+        if (trailingClearRanges.length() > 0) {
+            val clearReq = Request.Builder()
+                .url("https://sheets.googleapis.com/v4/spreadsheets/${URLEncoder.encode(spreadsheetId, "UTF-8")}/values:batchClear")
+                .header("Authorization", "Bearer $accessToken")
+                .post(JSONObject().put("ranges", trailingClearRanges).toString().toRequestBody(jsonMediaType))
+                .build()
+            httpClient.newCall(clearReq).execute().use { res ->
+                checkAuthOrThrow(res.code, "Sheets batchClear")
+                if (!res.isSuccessful) {
+                    throw IllegalStateException("ล้างแถวส่วนเกินบน Google Sheet ไม่สำเร็จ (HTTP ${res.code})")
+                }
             }
         }
     }
