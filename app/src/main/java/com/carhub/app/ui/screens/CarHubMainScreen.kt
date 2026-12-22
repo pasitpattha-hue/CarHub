@@ -692,6 +692,16 @@ fun CarHubMainScreen(
                                 )
                             }
                         }
+                        IconButton(
+                            onClick = { currentTab = CarHubTab.SETTINGS },
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Settings,
+                                contentDescription = "ตั้งค่า & อัปเดตแอป OTA",
+                                tint = if (currentTab == CarHubTab.SETTINGS) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                            )
+                        }
                         Box {
                             TextButton(
                                 onClick = { showVehicleMenu = true },

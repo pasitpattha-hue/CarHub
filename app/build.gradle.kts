@@ -36,8 +36,8 @@ android {
     applicationId = "com.carhub.app"
     minSdk = 26
     targetSdk = 36
-    versionCode = ciVersionCode ?: 10502
-    versionName = ciVersionName ?: "1.5.2"
+    versionCode = ciVersionCode ?: 10503
+    versionName = ciVersionName ?: "1.5.3"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     buildConfigField("String", "GEMINI_API_KEY", "\"$escapedGeminiKey\"")

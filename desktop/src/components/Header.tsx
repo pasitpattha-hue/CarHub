@@ -9,7 +9,7 @@ import {
   Plus,
   RefreshCw,
   Route,
-  SlidersHorizontal,
+  Settings,
   Wrench,
 } from 'lucide-react';
 import type { Vehicle, WorkspaceView } from '../types/carhub';
@@ -168,10 +168,12 @@ export function Header({
             <button
               type="button"
               onClick={onOpenSettings}
-              className="crystal-btn-ghost rounded-xl px-2.5 py-1.5 text-xs font-medium flex items-center gap-1.5 cursor-pointer"
-              title="ตั้งค่า Drive / Rollover / Export"
+              className="crystal-btn-ghost rounded-xl px-2.5 py-1.5 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+              title="ตั้งค่า & อัปเดตแอป OTA"
+              aria-label="ตั้งค่าและอัปเดตแอป OTA"
             >
-              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <Settings className="w-3.5 h-3.5" />
+              <span>ตั้งค่า / OTA</span>
             </button>
           </div>
         </div>

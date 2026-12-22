@@ -1,4 +1,4 @@
-export const CARHUB_DESKTOP_VERSION = '1.5.2';
+export const CARHUB_DESKTOP_VERSION = '1.5.3';
 export const CARHUB_GITHUB_RELEASES_API =
   'https://api.github.com/repos/pasitpattha-hue/CarHub/releases/latest';
 export const CARHUB_GITHUB_RELEASES_URL =
