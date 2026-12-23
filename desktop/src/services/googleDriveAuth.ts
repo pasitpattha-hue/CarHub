@@ -52,6 +52,11 @@ interface GoogleAccountsOAuth2 {
   revoke: (token: string, done?: () => void) => void;
 }
 
+export interface DesktopGoogleAuthStatus {
+  hasRefreshToken: boolean;
+  hasClientSecret: boolean;
+}
+
 declare global {
   interface Window {
     CarHubDesktop?: {
@@ -60,7 +65,43 @@ declare global {
       signInWithGoogle?: (params: {
         clientId: string;
         scopes: string;
-      }) => Promise<{ accessToken: string; expiresIn?: number }>;
+        loginHint?: string;
+        clientSecret?: string;
+      }) => Promise<{ accessToken: string; expiresIn?: number; hasRefreshToken?: boolean }>;
+      refreshGoogleToken?: (params?: {
+        clientId?: string;
+      }) => Promise<{
+        ok: boolean;
+        accessToken?: string;
+        expiresIn?: number;
+        hasRefreshToken?: boolean;
+        error?: string;
+      }>;
+      getGoogleAuthStatus?: () => Promise<DesktopGoogleAuthStatus>;
+      saveGoogleClientSecret?: (secret: string) => Promise<DesktopGoogleAuthStatus>;
+      clearGoogleTokens?: () => Promise<boolean>;
+      getOAuthRedirectUri?: () => Promise<string>;
+      launchPersonalOsApp?: (appId: string) => Promise<{
+        ok: boolean;
+        method: 'self' | 'exe' | 'url' | 'unavailable' | 'invalid';
+        path?: string;
+        url?: string;
+        releaseUrl?: string;
+        message?: string;
+      }>;
+      getPersonalOsAppsStatus?: () => Promise<
+        Record<
+          string,
+          {
+            appId: string;
+            label: string;
+            isCurrent: boolean;
+            installed: boolean;
+            localReachable: boolean;
+            releaseUrl: string;
+          }
+        >
+      >;
     };
     google?: {
       accounts?: {
@@ -71,6 +112,66 @@ declare global {
 }
 
 let gisLoadPromise: Promise<void> | null = null;
+let refreshInFlight: Promise<string | null> | null = null;
+
+export async function getDesktopGoogleAuthStatus(): Promise<DesktopGoogleAuthStatus> {
+  if (typeof window === 'undefined' || !window.CarHubDesktop?.getGoogleAuthStatus) {
+    return { hasRefreshToken: false, hasClientSecret: false };
+  }
+  try {
+    return await window.CarHubDesktop.getGoogleAuthStatus();
+  } catch {
+    return { hasRefreshToken: false, hasClientSecret: false };
+  }
+}
+
+export async function saveDesktopGoogleClientSecret(
+  secret: string
+): Promise<DesktopGoogleAuthStatus> {
+  if (typeof window === 'undefined' || !window.CarHubDesktop?.saveGoogleClientSecret) {
+    return { hasRefreshToken: false, hasClientSecret: false };
+  }
+  return window.CarHubDesktop.saveGoogleClientSecret(secret.trim());
+}
+
+export async function ensureFreshGoogleAccessToken(minTtlMs = 5 * 60_000): Promise<string | null> {
+  const stored = readStoredAuth();
+  if (stored?.accessToken && stored.expiresAt > Date.now() + minTtlMs) {
+    return stored.accessToken;
+  }
+  if (typeof window === 'undefined' || !window.CarHubDesktop?.refreshGoogleToken) {
+    return stored?.accessToken && stored.expiresAt > Date.now() + 60_000 ? stored.accessToken : null;
+  }
+  const clientId = getEffectiveGoogleClientId();
+  if (!clientId) {
+    return stored?.accessToken && stored.expiresAt > Date.now() + 60_000 ? stored.accessToken : null;
+  }
+  if (refreshInFlight) return refreshInFlight;
+
+  refreshInFlight = (async () => {
+    try {
+      const res = await window.CarHubDesktop!.refreshGoogleToken!({ clientId });
+      if (!res?.ok || !res.accessToken) {
+        return null;
+      }
+      const expiresInSec =
+        typeof res.expiresIn === 'number' && res.expiresIn > 0 ? res.expiresIn : 3600;
+      const profile = (await fetchGoogleUserProfile(res.accessToken)) ?? stored?.user ?? null;
+      writeStoredAuth({
+        accessToken: res.accessToken,
+        expiresAt: Date.now() + expiresInSec * 1000,
+        user: profile,
+      });
+      return res.accessToken;
+    } catch {
+      return null;
+    } finally {
+      refreshInFlight = null;
+    }
+  })();
+
+  return refreshInFlight;
+}
 
 function isBrowser(): boolean {
   return typeof window !== 'undefined' && typeof localStorage !== 'undefined';
@@ -292,6 +393,13 @@ export async function signOutGoogleDrive(): Promise<GoogleDriveAuthState> {
       });
     } catch {
       // ignore network revoke errors
+    }
+  }
+  if (typeof window !== 'undefined' && window.CarHubDesktop?.clearGoogleTokens) {
+    try {
+      await window.CarHubDesktop.clearGoogleTokens();
+    } catch {
+      // ignore IPC clear errors
     }
   }
   clearStoredGoogleAuth();

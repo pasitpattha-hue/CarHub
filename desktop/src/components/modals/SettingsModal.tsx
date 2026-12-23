@@ -47,6 +47,7 @@ import {
 import {
   CARHUB_ELECTRON_REDIRECT_URI,
   setStoredGoogleClientId,
+  type DesktopGoogleAuthStatus,
   type GoogleDriveAuthState,
 } from '../../services/googleDriveAuth';
 import type { CarHubDataset, CarHubYearData, ToastType } from '../../types/carhub';
@@ -75,6 +76,7 @@ interface SettingsModalProps {
   yearData: CarHubYearData;
   availableYears: number[];
   googleAuth: GoogleDriveAuthState;
+  desktopAuthStatus?: DesktopGoogleAuthStatus;
   isGoogleAuthBusy: boolean;
   isSyncing: boolean;
   onClose: () => void;
@@ -82,6 +84,7 @@ interface SettingsModalProps {
   onGoogleSignIn: (clientIdInput: string) => void;
   onGoogleSyncNow: () => void;
   onGoogleSignOut: () => void;
+  onSaveGoogleClientSecret?: (secret: string) => Promise<void> | void;
   onSwitchYear: (year: number) => void;
   onTriggerRollover: (targetYear: number) => void;
   onOpenFuelioImport?: () => void;
@@ -97,6 +100,7 @@ export function SettingsModal({
   yearData,
   availableYears,
   googleAuth,
+  desktopAuthStatus = { hasRefreshToken: false, hasClientSecret: false },
   isGoogleAuthBusy,
   isSyncing,
   onClose,
@@ -104,6 +108,7 @@ export function SettingsModal({
   onGoogleSignIn,
   onGoogleSyncNow,
   onGoogleSignOut,
+  onSaveGoogleClientSecret,
   onSwitchYear,
   onTriggerRollover,
   onOpenFuelioImport,
@@ -114,6 +119,7 @@ export function SettingsModal({
   const [sheetInput, setSheetInput] = useState(spreadsheetId);
   const [gasInput, setGasInput] = useState(gasUrl);
   const [googleClientIdInput, setGoogleClientIdInput] = useState(googleAuth.clientId);
+  const [googleClientSecretInput, setGoogleClientSecretInput] = useState('');
   const [rolloverTargetYear, setRolloverTargetYear] = useState(dataset.activeYear + 1);
   const [showAdvancedFallback, setShowAdvancedFallback] = useState(
     () => !shouldCollapseDesktopSyncFallback(googleAuth.isSignedIn, spreadsheetId)
@@ -382,6 +388,48 @@ export function SettingsModal({
                         : 'เข้าสู่ระบบด้วย Gmail & กู้คืนจาก Drive'}
                     </span>
                   </button>
+                </div>
+              )}
+
+              {typeof window !== 'undefined' && window.CarHubDesktop?.saveGoogleClientSecret && (
+                <div className="pt-2.5 border-t border-white/10 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="text-[11px] font-semibold text-slate-200">
+                      ต่ออายุอัตโนมัติ (PKCE Refresh Token)
+                    </span>
+                    <span
+                      className={`text-[10px] px-2 py-0.5 rounded-full font-semibold ${
+                        desktopAuthStatus.hasRefreshToken
+                          ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/30'
+                          : 'bg-white/5 text-slate-300 border border-white/10'
+                      }`}
+                    >
+                      {desktopAuthStatus.hasRefreshToken
+                        ? 'เปิดใช้งานแล้ว'
+                        : desktopAuthStatus.hasClientSecret
+                          ? 'มี Secret แล้ว (ล็อกอินใหม่เพื่อรับ Token)'
+                          : 'ยังไม่ตั้งค่า Client Secret'}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="password"
+                      value={googleClientSecretInput}
+                      onChange={(e) => setGoogleClientSecretInput(e.target.value)}
+                      placeholder="Google Client Secret (เข้ารหัสด้วย DPAPI ในเครื่อง)"
+                      className="crystal-input rounded-xl px-3 py-1.5 text-xs flex-1 font-mono"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void onSaveGoogleClientSecret?.(googleClientSecretInput);
+                        setGoogleClientSecretInput('');
+                      }}
+                      className="crystal-btn-ghost rounded-xl px-3 py-1.5 text-xs font-semibold shrink-0 cursor-pointer"
+                    >
+                      บันทึก
+                    </button>
+                  </div>
                 </div>
               )}
             </div>

@@ -54,14 +54,18 @@ import {
 } from './services/carhubCloudSync';
 import { setCarHubGeminiApiKey } from './services/carhubGeminiService';
 import {
-  getActiveGoogleAccessToken,
+  ensureFreshGoogleAccessToken,
+  getDesktopGoogleAuthStatus,
   getStoredGoogleAuthState,
   getStoredGoogleClientId,
+  saveDesktopGoogleClientSecret,
   setStoredGoogleClientId,
   signInWithGoogleDrive,
   signOutGoogleDrive,
+  type DesktopGoogleAuthStatus,
   type GoogleDriveAuthState,
 } from './services/googleDriveAuth';
+import { PersonalOsSwitcher } from './components/PersonalOsSwitcher';
 import type {
   CarHubDataset,
   CarHubYearData,
@@ -109,6 +113,14 @@ export function App() {
     () => localStorage.getItem(STORAGE_KEYS.lastSync) || 'พร้อมซิงค์ข้อมูล'
   );
   const [googleAuth, setGoogleAuth] = useState<GoogleDriveAuthState>(() => getStoredGoogleAuthState());
+  const [desktopAuthStatus, setDesktopAuthStatus] = useState<DesktopGoogleAuthStatus>({
+    hasRefreshToken: false,
+    hasClientSecret: false,
+  });
+
+  useEffect(() => {
+    void getDesktopGoogleAuthStatus().then(setDesktopAuthStatus);
+  }, []);
   const [isGoogleAuthBusy, setIsGoogleAuthBusy] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
@@ -184,7 +196,10 @@ export function App() {
           setGasUrl(localGas);
           localStorage.setItem(STORAGE_KEYS.gasUrl, localGas);
         }
-        const activeToken = getActiveGoogleAccessToken();
+        const activeToken = await ensureFreshGoogleAccessToken();
+        if (activeToken) {
+          setGoogleAuth(getStoredGoogleAuthState());
+        }
         if (activeToken || (localId && localId !== DEFAULT_SPREADSHEET_ID) || isValidGasUrl(localGas)) {
           void handleSync(localId || undefined, localGas || undefined, false, undefined, activeToken || undefined);
         }
@@ -253,7 +268,11 @@ export function App() {
     ) => {
       const targetSheet = overrideSheetId ?? spreadsheetId;
       const targetGas = overrideGasUrl ?? gasUrl;
-      const targetToken = overrideAccessToken ?? getActiveGoogleAccessToken() ?? undefined;
+      const targetToken =
+        overrideAccessToken ?? (await ensureFreshGoogleAccessToken()) ?? undefined;
+      if (!overrideAccessToken && targetToken) {
+        setGoogleAuth(getStoredGoogleAuthState());
+      }
       if (!targetToken && !isValidSpreadsheetId(targetSheet) && !isValidGasUrl(targetGas)) {
         if (!pushOnly) {
           showToast('กรุณาเข้าสู่ระบบ Gmail หรือวาง Apps Script URL / Spreadsheet ID ในตั้งค่าเพื่อซิงค์กับมือถือ', 'info');
@@ -319,6 +338,7 @@ export function App() {
       try {
         const nextAuth = await signInWithGoogleDrive(clientIdInput);
         setGoogleAuth(nextAuth);
+        void getDesktopGoogleAuthStatus().then(setDesktopAuthStatus);
         if (nextAuth.accessToken) {
           await handleSync(undefined, undefined, false, undefined, nextAuth.accessToken);
         }
@@ -337,6 +357,7 @@ export function App() {
     try {
       const nextAuth = await signOutGoogleDrive();
       setGoogleAuth(nextAuth);
+      void getDesktopGoogleAuthStatus().then(setDesktopAuthStatus);
       showToast('ออกจากระบบบัญชี Gmail แล้ว (ยังใช้ Apps Script URL แบบเดิมได้)', 'info');
     } finally {
       setIsGoogleAuthBusy(false);
@@ -874,6 +895,8 @@ export function App() {
             >
               <RefreshCw className={`w-4 h-4 ${isSyncing ? 'animate-spin' : ''}`} />
             </button>
+            <PersonalOsSwitcher currentApp="car_hub" />
+
             <button
               type="button"
               onClick={() => setIsSettingsOpen(true)}
@@ -1108,6 +1131,8 @@ export function App() {
                 </>
               )}
             </button>
+
+            <PersonalOsSwitcher currentApp="car_hub" />
 
             <button
               type="button"
@@ -1428,6 +1453,7 @@ export function App() {
         yearData={currentYearData}
         availableYears={availableYears}
         googleAuth={googleAuth}
+        desktopAuthStatus={desktopAuthStatus}
         isGoogleAuthBusy={isGoogleAuthBusy}
         isSyncing={isSyncing}
         onClose={() => setIsSettingsOpen(false)}
@@ -1442,6 +1468,16 @@ export function App() {
         onGoogleSignIn={(clientIdInput) => void handleGoogleSignIn(clientIdInput)}
         onGoogleSyncNow={() => void handleSync()}
         onGoogleSignOut={() => void handleGoogleSignOut()}
+        onSaveGoogleClientSecret={async (secret) => {
+          const next = await saveDesktopGoogleClientSecret(secret);
+          setDesktopAuthStatus(next);
+          showToast(
+            secret.trim()
+              ? 'บันทึก Google Client Secret แบบเข้ารหัสแล้ว — เข้าสู่ระบบ Gmail เพื่อรับ Refresh Token อัตโนมัติ'
+              : 'ล้าง Google Client Secret เรียบร้อยแล้ว',
+            'info'
+          );
+        }}
         onSwitchYear={(yr) => setDataset((prev) => switchActiveYear(prev, yr))}
         onTriggerRollover={handleRollover}
         onOpenFuelioImport={() => setIsFuelioOpen(true)}
