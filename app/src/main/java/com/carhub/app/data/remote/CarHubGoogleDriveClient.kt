@@ -360,7 +360,7 @@ object CarHubGoogleDriveClient {
         val rangesQuery = targetTabs.joinToString("&") { tab ->
             "ranges=${URLEncoder.encode("'$tab'", "UTF-8")}"
         }
-        val batchUrl = "https://sheets.googleapis.com/v4/spreadsheets/${URLEncoder.encode(spreadsheetId, "UTF-8")}/values:batchGet?$rangesQuery&valueRenderOption=FORMATTED_VALUE"
+        val batchUrl = "https://sheets.googleapis.com/v4/spreadsheets/${URLEncoder.encode(spreadsheetId, "UTF-8")}/values:batchGet?$rangesQuery&valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=FORMATTED_STRING"
         val batchReq = Request.Builder()
             .url(batchUrl)
             .header("Authorization", "Bearer $accessToken")

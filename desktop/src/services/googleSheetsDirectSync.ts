@@ -327,7 +327,7 @@ export async function pullTwelveTabsViaSheetsApi(
   const batchRes = await fetch(
     `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
       spreadsheetId
-    )}/values:batchGet?${rangesQuery}&valueRenderOption=FORMATTED_VALUE`,
+    )}/values:batchGet?${rangesQuery}&valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=FORMATTED_STRING`,
     { headers: { Authorization: `Bearer ${accessToken}` } }
   );
   checkAuthStatus(batchRes, 'Sheets batchGet');
