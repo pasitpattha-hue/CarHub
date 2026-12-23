@@ -37,6 +37,11 @@ import {
   reconcileTripsWithOdo,
   resolveVehicleInitialOdoKm,
 } from '../../engines/odoReconciliation';
+import {
+  calculateEvBreakeven,
+  calculateTcoResaleSignal,
+  evaluateTireAndBatteryAge,
+} from '../../engines/vehicleEconomics';
 import type {
   CarHubYearData,
   ParkingLog,
@@ -99,6 +104,9 @@ export function OverviewView({
 }: OverviewViewProps) {
   const isEv = vehicle.powertrain === 'ev';
   const asOfDate = new Date().toISOString().slice(0, 10);
+  const [evPriceGapInput, setEvPriceGapInput] = useState<number>(250_000);
+  const [annualKmInput, setAnnualKmInput] = useState<number>(18_000);
+  const [marketValueInput, setMarketValueInput] = useState<number>(450_000);
 
   const vFuel = yearData.fuelLogs.filter((f) => f.vehicleId === vehicle.vehicleId);
   const vTrips = yearData.tripLogs
@@ -999,6 +1007,109 @@ export function OverviewView({
           </ResponsiveContainer>
         </div>
       </div>
+
+      {/* Scientist Mastery: EV Breakeven, Tire/Battery Age & TCO Resale Timing */}
+      {(() => {
+        const trailing12mMaint = vMaint.reduce((sum, m) => sum + (Number(m.totalCost) || 0), 0);
+        const currentBahtPerKm = fuelStats.avgBahtPerKm > 0 ? fuelStats.avgBahtPerKm : 2.6;
+        const evBe = calculateEvBreakeven({
+          currentFuelBahtPerKm: currentBahtPerKm,
+          annualKm: annualKmInput,
+          currentAnnualMaintenance: trailing12mMaint > 0 ? trailing12mMaint : 12_000,
+          evPriceGapThb: evPriceGapInput,
+        });
+        const ageAlerts = evaluateTireAndBatteryAge(vMaint, new Date());
+        const tcoSignal = calculateTcoResaleSignal(trailing12mMaint, marketValueInput);
+
+        return (
+          <div className="crystal-card rounded-3xl p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  เศรษฐศาสตร์รถยนต์ (EV Breakeven • อายุยาง/แบต • TCO Resale)
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  ใช้ต้นทุนจริง {formatNumber(currentBahtPerKm, 2)} บาท/กม. และค่าซ่อมปีล่าสุด {formatThb(trailing12mMaint)}
+                </p>
+              </div>
+              <span
+                className={`text-[11px] font-bold px-2.5 py-1 rounded-full border ${
+                  tcoSignal.signal === 'keep'
+                    ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+                    : tcoSignal.signal === 'watch'
+                      ? 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800'
+                      : 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800'
+                }`}
+              >
+                {tcoSignal.labelTh} ({tcoSignal.maintenanceToValuePct}%)
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <label className="block space-y-1 text-[11px] text-slate-500 dark:text-slate-400">
+                <span>ส่วนต่างราคารถ EV (บาท)</span>
+                <input
+                  type="number"
+                  value={evPriceGapInput}
+                  onChange={(e) => setEvPriceGapInput(Math.max(0, Number(e.target.value)))}
+                  className="crystal-input rounded-xl px-3 py-1.5 text-xs w-full"
+                />
+              </label>
+              <label className="block space-y-1 text-[11px] text-slate-500 dark:text-slate-400">
+                <span>ระยะขับต่อปี (กม.)</span>
+                <input
+                  type="number"
+                  value={annualKmInput}
+                  onChange={(e) => setAnnualKmInput(Math.max(0, Number(e.target.value)))}
+                  className="crystal-input rounded-xl px-3 py-1.5 text-xs w-full"
+                />
+              </label>
+              <label className="block space-y-1 text-[11px] text-slate-500 dark:text-slate-400">
+                <span>ราคาประเมินรถปัจจุบัน (บาท)</span>
+                <input
+                  type="number"
+                  value={marketValueInput}
+                  onChange={(e) => setMarketValueInput(Math.max(1, Number(e.target.value)))}
+                  className="crystal-input rounded-xl px-3 py-1.5 text-xs w-full"
+                />
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+              <div className="crystal-well rounded-2xl p-3 space-y-1">
+                <div className="text-[11px] font-semibold text-sky-600 dark:text-sky-400">EV Switching Breakeven</div>
+                <div className="font-bold text-slate-900 dark:text-white">{evBe.verdictTh}</div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                  ประหยัดพลังงาน + ซ่อม ~{formatThb(evBe.totalAnnualSaving)}/ปี (EV ~{formatNumber(evBe.evBahtPerKm, 2)} บ./กม.)
+                </div>
+              </div>
+              {ageAlerts.map((alert) => (
+                <div key={alert.component} className="crystal-well rounded-2xl p-3 space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                      {alert.labelTh}
+                    </span>
+                    <span
+                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                        alert.status === 'critical'
+                          ? 'bg-rose-500/20 text-rose-500'
+                          : alert.status === 'warning'
+                            ? 'bg-amber-500/20 text-amber-500'
+                            : alert.status === 'ok'
+                              ? 'bg-emerald-500/20 text-emerald-500'
+                              : 'bg-slate-500/15 text-slate-400'
+                      }`}
+                    >
+                      {alert.ageMonths !== null ? `${alert.ageMonths} ด.` : 'N/A'}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">{alert.noteTh}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }
