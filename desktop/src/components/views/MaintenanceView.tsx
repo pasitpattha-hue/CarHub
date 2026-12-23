@@ -352,14 +352,14 @@ export function MaintenanceView({
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div className="flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-sky-300" />
-              <h3 className="text-sm font-semibold text-white">
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
                 ตรวจสอบรายการจากใบเสร็จ AI ({scannedReceipt.items.length} รายการ)
               </h3>
             </div>
             <button
               type="button"
               onClick={() => setScannedReceipt(null)}
-              className="text-xs text-slate-400 hover:text-white cursor-pointer"
+              className="text-xs text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
             >
               ปิดหน้าต่างนี้
             </button>
@@ -399,7 +399,7 @@ export function MaintenanceView({
             {scannedReceipt.items.map((item, idx) => (
               <div
                 key={idx}
-                className="p-3 rounded-xl bg-white/[0.04] border border-white/10 space-y-2"
+                className="p-3 rounded-xl bg-slate-50 dark:bg-white/[0.04] border border-slate-200 dark:border-white/10 space-y-2"
               >
                 <div className="flex items-center gap-2">
                   <input
@@ -454,7 +454,7 @@ export function MaintenanceView({
                     placeholder="ค่าแรง"
                     className="crystal-input rounded-lg px-2 py-1 text-xs tabular-nums"
                   />
-                  <label className="flex items-center gap-1.5 text-[11px] text-slate-300 col-span-2 cursor-pointer">
+                  <label className="flex items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-300 col-span-2 cursor-pointer">
                     <input
                       type="checkbox"
                       checked={receiptRecurFlags[idx] ?? false}
@@ -499,7 +499,7 @@ export function MaintenanceView({
                 + เพิ่มรายการอะไหล่ในบิลนี้
               </button>
 
-              <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+              <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={sendReceiptToMoneyHub}
@@ -538,7 +538,7 @@ export function MaintenanceView({
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div className="flex items-center gap-2">
               <Wrench className="w-4 h-4 text-sky-300" />
-              <h2 className="text-sm font-semibold text-white">
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
                 รายการซ่อมบำรุง &amp; เงาแจ้งเตือนตามรอบ (Whichever-Comes-First)
               </h2>
             </div>
@@ -620,7 +620,7 @@ export function MaintenanceView({
               className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border cursor-pointer ${
                 categoryFilter === 'all'
                   ? 'bg-sky-500/20 text-sky-200 border-sky-400/50'
-                  : 'bg-white/[0.03] text-slate-300 border-white/10'
+                  : 'bg-slate-50 dark:bg-white/[0.03] text-slate-600 dark:text-slate-300 border-slate-200 dark:border-white/10'
               }`}
             >
               ทั้งหมด ({vSchedules.length})
@@ -633,7 +633,7 @@ export function MaintenanceView({
                 className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border cursor-pointer ${
                   categoryFilter === cat
                     ? 'bg-sky-500/20 text-sky-200 border-sky-400/50'
-                    : 'bg-white/[0.03] text-slate-300 border-white/10'
+                    : 'bg-slate-50 dark:bg-white/[0.03] text-slate-600 dark:text-slate-300 border-slate-200 dark:border-white/10'
                 }`}
               >
                 {CATEGORY_LABELS[cat]}
@@ -643,8 +643,8 @@ export function MaintenanceView({
 
           <div className="space-y-2.5 max-h-[540px] overflow-y-auto pr-1">
             {forecasts.length === 0 && (
-              <div className="text-xs text-slate-400 py-10 text-center border border-dashed border-white/10 rounded-xl space-y-1">
-                <p className="text-slate-300 font-medium">ยังไม่มีรอบซ่อมบำรุงที่ตั้งไว้</p>
+              <div className="text-xs text-slate-400 py-10 text-center border border-dashed border-slate-200 dark:border-white/10 rounded-xl space-y-1">
+                <p className="text-slate-600 dark:text-slate-300 font-medium">ยังไม่มีรอบซ่อมบำรุงที่ตั้งไว้</p>
                 <p>กรอกแบบฟอร์ม 5 ขั้นตอนทางขวา หรือกด &quot;สแกนใบเสร็จ AI&quot; เพื่อเพิ่มรายการของคุณเอง</p>
               </div>
             )}
@@ -659,12 +659,12 @@ export function MaintenanceView({
                 <div
                   key={item.schedule.scheduleId}
                   onClick={() => handleSelectSchedule(item.schedule.scheduleId)}
-                  className="p-3 rounded-xl bg-white/[0.04] hover:bg-white/[0.07] border border-white/10 transition-colors cursor-pointer space-y-2"
+                  className="p-3 rounded-xl bg-slate-50 dark:bg-white/[0.04] hover:bg-slate-100 dark:hover:bg-white/[0.07] border border-slate-200 dark:border-white/10 transition-colors cursor-pointer space-y-2"
                 >
                   <div className="flex items-center justify-between gap-2 text-xs">
                     <div className="flex items-center gap-2 min-w-0">
-                      <span className="font-semibold text-white truncate">{item.schedule.title}</span>
-                      <span className="px-2 py-0.5 rounded-full text-[10px] bg-white/10 text-slate-300 shrink-0">
+                      <span className="font-semibold text-slate-900 dark:text-white truncate">{item.schedule.title}</span>
+                      <span className="px-2 py-0.5 rounded-full text-[10px] bg-slate-200/70 dark:bg-white/10 text-slate-600 dark:text-slate-300 shrink-0">
                         {CATEGORY_LABELS[item.schedule.category] ?? item.schedule.category}
                       </span>
                     </div>
@@ -715,7 +715,7 @@ export function MaintenanceView({
         <form onSubmit={handleSubmit} className="crystal-card rounded-2xl p-5 lg:col-span-2 space-y-3">
           <div className="flex items-center gap-2">
             <Droplets className="w-4 h-4 text-emerald-300" />
-            <h2 className="text-sm font-semibold text-white">เพิ่ม / บันทึกซ่อมบำรุง (5 ขั้นตอน)</h2>
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-white">เพิ่ม / บันทึกซ่อมบำรุง (5 ขั้นตอน)</h2>
           </div>
 
           {vSchedules.length > 0 && (
@@ -764,7 +764,7 @@ export function MaintenanceView({
                   className={`px-2.5 py-1.5 rounded-xl text-[11px] font-medium border text-left cursor-pointer transition-colors ${
                     category === cat
                       ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/50'
-                      : 'bg-white/[0.03] text-slate-300 border-white/10 hover:bg-white/[0.07]'
+                      : 'bg-slate-50 dark:bg-white/[0.03] text-slate-600 dark:text-slate-300 border-slate-200 dark:border-white/10 hover:bg-slate-100 dark:hover:bg-white/[0.07]'
                   }`}
                 >
                   {CATEGORY_LABELS[cat]}
@@ -797,8 +797,8 @@ export function MaintenanceView({
 
           {/* Step 5: Recurrence */}
           {!selectedScheduleId && (
-            <div className="p-3 rounded-xl bg-white/[0.03] border border-white/10 space-y-2">
-              <label className="flex items-center justify-between text-xs text-slate-200 cursor-pointer">
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-white/[0.03] border border-slate-200 dark:border-white/10 space-y-2">
+              <label className="flex items-center justify-between text-xs text-slate-700 dark:text-slate-200 cursor-pointer">
                 <span className="font-medium">5) แจ้งเตือนซ้ำรอบหน้า (ODO หรือ เวลา อย่างใดถึงก่อน)</span>
                 <input
                   type="checkbox"
@@ -879,7 +879,7 @@ export function MaintenanceView({
             />
           </div>
 
-          <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+          <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer">
             <input
               type="checkbox"
               checked={sendToMoneyHub}
@@ -889,7 +889,7 @@ export function MaintenanceView({
             <span>ส่งไป &ldquo;รอบันทึก&rdquo; ใน Money Expense (ติ๊กออกหากลงประวัติซ่อมย้อนหลังก่อนเริ่มใช้แอป)</span>
           </label>
 
-          <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+          <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer">
             <input
               type="checkbox"
               checked={partsPreBought}
@@ -899,7 +899,7 @@ export function MaintenanceView({
             <span>ซื้ออะไหล่มาเองแล้ว (ไม่ส่งค่าอะไหล่เข้า Money Expense Inbox)</span>
           </label>
 
-          <div className="grid grid-cols-2 gap-2 pt-1 border-t border-white/10">
+          <div className="grid grid-cols-2 gap-2 pt-1 border-t border-slate-200 dark:border-white/10">
             <div>
               <label className="text-[11px] text-slate-400 mb-1 flex items-center gap-1">
                 <Gauge className="w-3 h-3 text-sky-300" /> ลมยางหน้า (PSI)
@@ -936,13 +936,13 @@ export function MaintenanceView({
 
       {/* Maintenance History */}
       <div className="crystal-card rounded-2xl p-5 space-y-3">
-        <h2 className="text-sm font-semibold text-white">
+        <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
           ประวัติการซ่อมบำรุง &amp; ดูแลรถ ({vLogs.length} รายการ)
         </h2>
         <div className="overflow-x-auto">
           <table className="w-full text-xs crystal-table">
             <thead>
-              <tr className="text-left text-slate-400 border-b border-white/10">
+              <tr className="text-left text-slate-400 border-b border-slate-200 dark:border-white/10">
                 <th className="py-2 pr-3">วันที่</th>
                 <th className="py-2 pr-3">ODO</th>
                 <th className="py-2 pr-3">รายการ</th>
@@ -957,21 +957,21 @@ export function MaintenanceView({
             <tbody className="divide-y divide-white/[0.06]">
               {[...vLogs].reverse().map((m) => (
                 <tr key={m.maintenanceId} className="hover:bg-white/[0.02]">
-                  <td className="py-2.5 pr-3 tabular-nums text-slate-300">{m.date}</td>
-                  <td className="py-2.5 pr-3 tabular-nums text-white">{formatKm(m.odoKm)}</td>
+                  <td className="py-2.5 pr-3 tabular-nums text-slate-600 dark:text-slate-300">{m.date}</td>
+                  <td className="py-2.5 pr-3 tabular-nums text-slate-900 dark:text-white">{formatKm(m.odoKm)}</td>
                   <td className="py-2.5 pr-3">
                     <div className="text-slate-100 font-medium">{m.title}</div>
                     <div className="text-[11px] text-slate-400">
                       {CATEGORY_LABELS[m.category] ?? m.category} • {m.workshop}
                     </div>
                   </td>
-                  <td className="py-2.5 pr-3 tabular-nums text-slate-300">
+                  <td className="py-2.5 pr-3 tabular-nums text-slate-600 dark:text-slate-300">
                     {formatThb(m.partsCost)}
                     {m.partsPreBought && (
                       <span className="ml-1 text-[10px] text-amber-300">(Pre-bought)</span>
                     )}
                   </td>
-                  <td className="py-2.5 pr-3 tabular-nums text-slate-300">{formatThb(m.laborCost)}</td>
+                  <td className="py-2.5 pr-3 tabular-nums text-slate-600 dark:text-slate-300">{formatThb(m.laborCost)}</td>
                   <td className="py-2.5 pr-3 tabular-nums text-emerald-300 font-semibold">
                     {formatThb(m.totalCost)}
                   </td>

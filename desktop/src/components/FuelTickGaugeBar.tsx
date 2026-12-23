@@ -31,8 +31,8 @@ export function FuelTickGaugeBar({
   return (
     <div className="space-y-1.5">
       <div className="flex items-center justify-between text-xs">
-        <span className="text-slate-300 font-medium">{label}</span>
-        <span className="tabular-nums text-sky-300 font-semibold">
+        <span className="text-slate-700 dark:text-slate-300 font-medium">{label}</span>
+        <span className="tabular-nums text-sky-700 dark:text-sky-300 font-semibold">
           {snapped} / {safeTotal} ขีด ({pct}%)
           {capacityLiters > 0 ? ` • ~${estUnits} ${unitLabel}` : ''}
         </span>

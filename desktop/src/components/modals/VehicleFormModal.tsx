@@ -149,7 +149,7 @@ export function VehicleFormModal({
               <Car className="w-5 h-5" />
             </span>
             <div>
-              <h2 className="text-base font-bold text-white">
+              <h2 className="text-base font-bold text-slate-900 dark:text-white">
                 {mode === 'add' ? 'เพิ่มรถยนต์ใหม่' : `แก้ไขข้อมูลรถ (${initialVehicle?.name || ''})`}
               </h2>
               <p className="text-xs text-slate-400">
@@ -161,7 +161,7 @@ export function VehicleFormModal({
             type="button"
             onClick={onClose}
             aria-label="ปิดหน้าต่าง"
-            className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+            className="p-2 rounded-xl text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-white/10 cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -299,7 +299,7 @@ export function VehicleFormModal({
                 </button>
               ))}
             </div>
-            <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+            <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer">
               <input
                 type="checkbox"
                 checked={allowHalfTicks}

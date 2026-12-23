@@ -315,7 +315,7 @@ export function ParkingEmergencyView({
         <div className="flex items-center justify-between flex-wrap gap-2">
           <div className="flex items-center gap-2">
             <ShieldCheck className="w-4 h-4 text-emerald-300" />
-            <h2 className="text-sm font-semibold text-white">
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
               กระเป๋าเอกสารฉุกเฉิน &amp; เงื่อนไขกรมธรรม์ AI (Offline-first)
             </h2>
           </div>
@@ -426,12 +426,12 @@ export function ParkingEmergencyView({
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Sparkles className="w-4 h-4 text-sky-300" />
-                <h3 className="text-sm font-semibold text-white">ตรวจสอบข้อมูลกรมธรรม์ที่สแกนด้วย AI</h3>
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-white">ตรวจสอบข้อมูลกรมธรรม์ที่สแกนด้วย AI</h3>
               </div>
               <button
                 type="button"
                 onClick={() => setScannedPolicy(null)}
-                className="text-xs text-slate-400 hover:text-white cursor-pointer"
+                className="text-xs text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
               >
                 ปิด
               </button>
@@ -488,7 +488,7 @@ export function ParkingEmergencyView({
               placeholder="สรุปเงื่อนไขความคุ้มครอง"
               className="crystal-input rounded-xl px-3 py-2 text-xs w-full"
             />
-            <div className="flex flex-wrap gap-4 text-xs text-slate-300">
+            <div className="flex flex-wrap gap-4 text-xs text-slate-600 dark:text-slate-300">
               <label className="flex items-center gap-1.5 cursor-pointer">
                 <input
                   type="checkbox"
@@ -557,17 +557,17 @@ export function ParkingEmergencyView({
                 </div>
               </div>
               <div>
-                <h3 className="text-sm font-semibold text-white flex items-center gap-1.5">
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
                   {doc.docType === 'drivers_license' && (
                     <UserCheck className="w-4 h-4 text-emerald-300 shrink-0" />
                   )}
                   <span>{doc.title}</span>
                 </h3>
-                <p className="text-xs text-slate-300 tabular-nums mt-0.5">{doc.policyOrLicenseNo}</p>
+                <p className="text-xs text-slate-600 dark:text-slate-300 tabular-nums mt-0.5">{doc.policyOrLicenseNo}</p>
                 <p className="text-[11px] text-slate-400">{doc.providerName}</p>
               </div>
               {doc.notes && (
-                <div className="p-2.5 rounded-xl bg-white/[0.03] border border-white/10 text-[11px] text-slate-200 leading-relaxed whitespace-pre-wrap">
+                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-white/[0.03] border border-slate-200 dark:border-white/10 text-[11px] text-slate-700 dark:text-slate-200 leading-relaxed whitespace-pre-wrap">
                   {doc.notes}
                 </div>
               )}
@@ -588,7 +588,7 @@ export function ParkingEmergencyView({
         <div className="crystal-card rounded-2xl p-5 space-y-3 border border-indigo-400/30">
           <div className="flex items-center gap-2">
             <Sparkles className="w-4 h-4 text-indigo-300" />
-            <h2 className="text-sm font-semibold text-white">
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
               ปรึกษา AI กรณีเกิดเหตุ / เคลมประกัน (อ้างอิงจากกรมธรรม์ที่คุณสแกนเก็บไว้)
             </h2>
           </div>
@@ -634,23 +634,23 @@ export function ParkingEmergencyView({
         <div className="crystal-card rounded-2xl p-5 lg:col-span-2 space-y-3">
           <div className="flex items-center gap-2">
             <MapPin className="w-4 h-4 text-sky-300" />
-            <h2 className="text-sm font-semibold text-white">บันทึกจุดจอดรถ GPS &amp; รูปเสาจอด (Parking Memory)</h2>
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-white">บันทึกจุดจอดรถ GPS &amp; รูปเสาจอด (Parking Memory)</h2>
           </div>
           <div className="space-y-2.5">
             {vParking.map((p) => (
               <div
                 key={p.parkingId}
-                className="p-3.5 rounded-xl bg-white/[0.04] border border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                className="p-3.5 rounded-xl bg-slate-50 dark:bg-white/[0.04] border border-slate-200 dark:border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
               >
                 <div className="space-y-1">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <span className="font-semibold text-white text-sm">{p.locationName}</span>
+                    <span className="font-semibold text-slate-900 dark:text-white text-sm">{p.locationName}</span>
                     {p.isActive && (
                       <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/20 text-emerald-200 border border-emerald-400/30">
                         กำลังจอดอยู่
                       </span>
                     )}
-                    <span className="px-2 py-0.5 rounded-full text-[10px] bg-white/10 text-slate-200">
+                    <span className="px-2 py-0.5 rounded-full text-[10px] bg-slate-200/70 dark:bg-white/10 text-slate-700 dark:text-slate-200">
                       {p.floorZonePillar}
                     </span>
                   </div>
@@ -679,16 +679,16 @@ export function ParkingEmergencyView({
         </div>
 
         <div className="crystal-card rounded-2xl p-5 space-y-3">
-          <h2 className="text-sm font-semibold text-white">Geofencing Safe Zones ({safeZones.length})</h2>
+          <h2 className="text-sm font-semibold text-slate-900 dark:text-white">Geofencing Safe Zones ({safeZones.length})</h2>
           <div className="space-y-2">
             {safeZones.map((g) => (
               <div
                 key={g.geofenceId}
-                className="p-3 rounded-xl bg-white/[0.04] border border-white/10 space-y-1 text-xs"
+                className="p-3 rounded-xl bg-slate-50 dark:bg-white/[0.04] border border-slate-200 dark:border-white/10 space-y-1 text-xs"
               >
                 <div className="flex items-center justify-between">
-                  <span className="font-semibold text-white">{g.name}</span>
-                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/10 text-slate-300">
+                  <span className="font-semibold text-slate-900 dark:text-white">{g.name}</span>
+                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-200/70 dark:bg-white/10 text-slate-600 dark:text-slate-300">
                     {g.radiusMeters} m
                   </span>
                 </div>
@@ -706,7 +706,7 @@ export function ParkingEmergencyView({
       {/* Synced Frequent Places & OpenStreetMap Contribution */}
       <div className="crystal-card rounded-2xl p-5 space-y-3">
         <div className="flex items-center justify-between gap-2 flex-wrap">
-          <h2 className="text-sm font-semibold text-white">สถานที่ไปบ่อย ({frequentPlaces.length})</h2>
+          <h2 className="text-sm font-semibold text-slate-900 dark:text-white">สถานที่ไปบ่อย ({frequentPlaces.length})</h2>
           <span className="text-[11px] text-slate-400">
             ซิงค์จากมือถือ/จอรถ • แก้ไขชื่อ ประเภท รายละเอียด และเปิดแก้ไขบน OpenStreetMap ได้
           </span>
@@ -722,7 +722,7 @@ export function ParkingEmergencyView({
               return (
                 <div
                   key={g.geofenceId}
-                  className="p-3.5 rounded-xl bg-white/[0.04] border border-white/10 space-y-2 text-xs"
+                  className="p-3.5 rounded-xl bg-slate-50 dark:bg-white/[0.04] border border-slate-200 dark:border-white/10 space-y-2 text-xs"
                 >
                   {isEditing ? (
                     <div className="space-y-2">
@@ -776,7 +776,7 @@ export function ParkingEmergencyView({
                     <>
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
-                          <div className="font-semibold text-white truncate">⭐ {g.name}</div>
+                          <div className="font-semibold text-slate-900 dark:text-white truncate">⭐ {g.name}</div>
                           <div className="text-[11px] text-slate-400 tabular-nums">
                             {placeCategoryLabel(g.category)} • {g.lat.toFixed(5)}, {g.lng.toFixed(5)}
                             {g.osmSubmittedAt ? ` • ส่ง OSM แล้ว (${g.osmSubmittedAt.slice(0, 10)})` : ''}
@@ -793,7 +793,7 @@ export function ParkingEmergencyView({
                           </button>
                         )}
                       </div>
-                      {g.note && <div className="text-[11px] text-slate-300">{g.note}</div>}
+                      {g.note && <div className="text-[11px] text-slate-600 dark:text-slate-300">{g.note}</div>}
                       <div className="flex items-center gap-2 flex-wrap pt-1">
                         {onSaveGeofence && (
                           <button

@@ -150,7 +150,7 @@ export function PersonalOsSwitcher({ currentApp }: PersonalOsSwitcherProps) {
           className="absolute right-0 mt-2 w-64 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-xl p-2 z-50 space-y-1"
         >
           <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-            Personal OS Plugins
+            สลับแอปในชุดของฉัน
           </div>
           {APPS.map((appMeta) => {
             const isCurrent = appMeta.id === currentApp;

@@ -180,12 +180,12 @@ export function TripsView({
         <div className="crystal-card rounded-2xl p-5 space-y-3">
           <div className="flex items-center gap-2">
             <Scale className="w-4 h-4 text-sky-300" />
-            <h2 className="text-sm font-semibold text-white">
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
               100% Proportional ODO Reconciliation (dᵢ = gᵢ × ΔODO / ΣGPS)
             </h2>
           </div>
           <p className="text-xs text-slate-400">
-            เลขไมล์ยืนยันล่าสุด: <strong className="text-white">{formatKm(vehicle.currentOdoKm)}</strong> • ทริปรอปรับเทียบ{' '}
+            เลขไมล์ยืนยันล่าสุด: <strong className="text-slate-900 dark:text-white">{formatKm(vehicle.currentOdoKm)}</strong> • ทริปรอปรับเทียบ{' '}
             <strong className="text-sky-300">{pendingTrips.length} ทริป</strong> (ΣGPS ={' '}
             <strong className="text-sky-300">{formatNumber(pendingRawGps, 2)} km</strong>)
           </p>
@@ -215,7 +215,7 @@ export function TripsView({
         <form onSubmit={handleAddTrip} className="crystal-card rounded-2xl p-5 space-y-3">
           <div className="flex items-center gap-2">
             <Compass className="w-4 h-4 text-emerald-300" />
-            <h2 className="text-sm font-semibold text-white">บันทึกทริป GPS เพิ่มเติม</h2>
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-white">บันทึกทริป GPS เพิ่มเติม</h2>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
             <input
@@ -257,7 +257,7 @@ export function TripsView({
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Ticket className="w-4 h-4 text-amber-300" />
-              <h2 className="text-sm font-semibold text-white">บันทึกค่าเดินทาง &amp; ค่าทางด่วน</h2>
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-white">บันทึกค่าเดินทาง &amp; ค่าทางด่วน</h2>
             </div>
             <span className="text-xs font-semibold text-amber-300 tabular-nums">
               รวม {formatThb(travelTotal)}
@@ -276,7 +276,7 @@ export function TripsView({
                 className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border cursor-pointer transition-colors ${
                   travelCat === cat
                     ? 'bg-amber-500/20 text-amber-200 border-amber-400/50'
-                    : 'bg-white/[0.03] text-slate-300 border-white/10 hover:bg-white/[0.08]'
+                    : 'bg-slate-50 dark:bg-white/[0.03] text-slate-600 dark:text-slate-300 border-slate-200 dark:border-white/10 hover:bg-slate-100 dark:hover:bg-white/[0.08]'
                 }`}
               >
                 {TRAVEL_CATEGORY_LABELS[cat]}
@@ -295,7 +295,7 @@ export function TripsView({
                 className={`flex-1 py-1.5 rounded-lg text-[11px] font-medium border cursor-pointer ${
                   !isMpassTopUp
                     ? 'bg-sky-500/20 text-sky-200 border-sky-400/50'
-                    : 'bg-white/[0.03] text-slate-400 border-white/10'
+                    : 'bg-slate-50 dark:bg-white/[0.03] text-slate-400 border-slate-200 dark:border-white/10'
                 }`}
               >
                 หักผ่านด่าน
@@ -310,7 +310,7 @@ export function TripsView({
                 className={`flex-1 py-1.5 rounded-lg text-[11px] font-medium border cursor-pointer ${
                   isMpassTopUp
                     ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/50'
-                    : 'bg-white/[0.03] text-slate-400 border-white/10'
+                    : 'bg-slate-50 dark:bg-white/[0.03] text-slate-400 border-slate-200 dark:border-white/10'
                 }`}
               >
                 เติมเงินเข้าบัตร
@@ -324,7 +324,7 @@ export function TripsView({
                 key={amt}
                 type="button"
                 onClick={() => setTravelAmount(amt)}
-                className="px-2 py-1 rounded-md text-[11px] bg-white/[0.05] hover:bg-white/10 text-slate-200 border border-white/10 cursor-pointer tabular-nums"
+                className="px-2 py-1 rounded-md text-[11px] bg-slate-100/70 dark:bg-white/[0.05] hover:bg-slate-200/70 dark:hover:bg-white/10 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-white/10 cursor-pointer tabular-nums"
               >
                 ฿{amt}
               </button>
@@ -375,7 +375,7 @@ export function TripsView({
 
         <div className="crystal-card rounded-2xl p-5 lg:col-span-3 space-y-3">
           <div className="flex items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold text-white">
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
               รายการค่าเดินทาง &amp; ทางด่วน ({vTravelLogs.length} รายการ)
             </h2>
             <span className="text-[11px] text-slate-400">แยกออกจากค่าซ่อมบำรุง</span>
@@ -388,7 +388,7 @@ export function TripsView({
             <div className="overflow-x-auto max-h-72 overflow-y-auto">
               <table className="w-full text-xs crystal-table">
                 <thead>
-                  <tr className="text-left text-slate-400 border-b border-white/10">
+                  <tr className="text-left text-slate-400 border-b border-slate-200 dark:border-white/10">
                     <th className="py-2 pr-3">วันที่</th>
                     <th className="py-2 pr-3">ประเภท</th>
                     <th className="py-2 pr-3">รายละเอียด</th>
@@ -398,7 +398,7 @@ export function TripsView({
                 <tbody className="divide-y divide-white/[0.06]">
                   {[...vTravelLogs].reverse().map((t) => (
                     <tr key={t.tollId} className="hover:bg-white/[0.02]">
-                      <td className="py-2 pr-3 tabular-nums text-slate-300">{t.date}</td>
+                      <td className="py-2 pr-3 tabular-nums text-slate-600 dark:text-slate-300">{t.date}</td>
                       <td className="py-2 pr-3">
                         <span className="px-2 py-0.5 rounded-full text-[10px] bg-amber-500/15 text-amber-200 border border-amber-400/20">
                           {TRAVEL_CATEGORY_LABELS[t.category] ?? t.category}
@@ -422,13 +422,13 @@ export function TripsView({
 
       {/* Trip Table */}
       <div className="crystal-card rounded-2xl p-5 space-y-3">
-        <h2 className="text-sm font-semibold text-white">
+        <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
           ตารางทริป: Raw GPS vs Adjusted ODO &amp; scaleFactor ({vTrips.length} ทริป)
         </h2>
         <div className="overflow-x-auto">
           <table className="w-full text-xs crystal-table">
             <thead>
-              <tr className="text-left text-slate-400 border-b border-white/10">
+              <tr className="text-left text-slate-400 border-b border-slate-200 dark:border-white/10">
                 <th className="py-2 pr-3">วันที่ / เวลา</th>
                 <th className="py-2 pr-3">เส้นทาง</th>
                 <th className="py-2 pr-3">Raw GPS (km)</th>
@@ -441,21 +441,21 @@ export function TripsView({
             <tbody className="divide-y divide-white/[0.06]">
               {[...vTrips].reverse().map((t) => (
                 <tr key={t.tripId} className="hover:bg-white/[0.02]">
-                  <td className="py-2.5 pr-3 tabular-nums text-slate-300">
+                  <td className="py-2.5 pr-3 tabular-nums text-slate-600 dark:text-slate-300">
                     {t.date} <span className="text-slate-500">{t.startTime}–{t.endTime}</span>
                   </td>
                   <td className="py-2.5 pr-3 text-slate-100">
                     {t.originLabel} → {t.destinationLabel}
                   </td>
-                  <td className="py-2.5 pr-3 tabular-nums text-slate-300">
+                  <td className="py-2.5 pr-3 tabular-nums text-slate-600 dark:text-slate-300">
                     {formatNumber(t.rawGpsKm, 2)} km
                   </td>
                   <td className="py-2.5 pr-3 tabular-nums text-sky-300 font-semibold">
                     {formatNumber(t.adjustedOdoKm, 2)} km
                   </td>
-                  <td className="py-2.5 pr-3 tabular-nums text-slate-200">{t.scaleFactor.toFixed(4)}</td>
+                  <td className="py-2.5 pr-3 tabular-nums text-slate-700 dark:text-slate-200">{t.scaleFactor.toFixed(4)}</td>
                   <td className="py-2.5 pr-3">
-                    <span className="px-2 py-0.5 rounded-full text-[10px] bg-white/10 text-slate-300">
+                    <span className="px-2 py-0.5 rounded-full text-[10px] bg-slate-200/70 dark:bg-white/10 text-slate-600 dark:text-slate-300">
                       {t.triggerSource}
                     </span>
                   </td>
@@ -472,7 +472,7 @@ export function TripsView({
               ))}
               <tr className="bg-emerald-500/10">
                 <td className="py-2.5 pr-3 font-semibold text-emerald-300">🏁 จุดเริ่มต้นรถ</td>
-                <td className="py-2.5 pr-3 text-slate-200">
+                <td className="py-2.5 pr-3 text-slate-700 dark:text-slate-200">
                   เลขไมล์เริ่มต้นรถ (Starting ODO — ไม่นับเป็นระยะทางวิ่งในกราฟ)
                 </td>
                 <td className="py-2.5 pr-3 tabular-nums text-slate-400">0.00 km</td>

@@ -326,7 +326,7 @@ export function OverviewView({
               <h3 className="text-sm font-semibold text-amber-200">
                 พร้อมขึ้นปีใหม่ {targetRolloverYear}_CarHub แล้ว!
               </h3>
-              <p className="text-xs text-slate-300 mt-0.5">
+              <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
                 ยกยอดรถยนต์, เลขไมล์ล่าสุด, ตารางซ่อมบำรุง, พื้นที่ Geofences และเอกสารฉุกเฉินไปยังสมุดงานปี{' '}
                 {targetRolloverYear} โดยเก็บข้อมูลปี {yearData.year} ไว้เป็น Archive
               </p>
@@ -359,7 +359,7 @@ export function OverviewView({
         >
           <div className="flex items-start justify-between gap-2">
             <div>
-              <h3 className="text-sm font-bold text-white">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                 1) ตรวจข้อมูลตรงกัน (มือถือ &harr; จอรถ)
               </h3>
               <p className="text-xs text-slate-400">
@@ -406,7 +406,7 @@ export function OverviewView({
             </div>
             <div className="py-2.5 flex items-center justify-between gap-2">
               <span className="text-slate-400">เลขไมล์ยืนยันล่าสุด (หน้าปัด / มือถือ)</span>
-              <span className="font-bold text-white tabular-nums">{formatKm(vehicle.currentOdoKm)}</span>
+              <span className="font-bold text-slate-900 dark:text-white tabular-nums">{formatKm(vehicle.currentOdoKm)}</span>
             </div>
             <div className="py-2.5 flex items-center justify-between gap-2">
               <span className="text-slate-400">เลขไมล์ประเมินรวมทริปจอรถ (ODO Est)</span>
@@ -414,14 +414,14 @@ export function OverviewView({
             </div>
             <div className="py-2.5 flex items-center justify-between gap-2">
               <span className="text-slate-400">ทริป GPS รอปรับเทียบ / ค่าชดเชย</span>
-              <span className="font-semibold text-slate-200 tabular-nums">
+              <span className="font-semibold text-slate-700 dark:text-slate-200 tabular-nums">
                 {pendingTrips.length} ทริป ({formatNumber(pendingTripsKm, 1)} km) &bull; &times;
                 {(vehicle.calibrationFactor || 1).toFixed(3)}
               </span>
             </div>
             <div className="py-2.5 flex items-center justify-between gap-2">
               <span className="text-slate-400">ข้อมูลบันทึกปี {yearData.year}</span>
-              <span className="text-slate-300 tabular-nums">
+              <span className="text-slate-600 dark:text-slate-300 tabular-nums">
                 น้ำมัน {vFuel.length} &bull; ซ่อมบำรุง {vMaint.length} &bull; ทริป {vTrips.length}
               </span>
             </div>
@@ -461,7 +461,7 @@ export function OverviewView({
           <div className="space-y-3.5">
             <div className="flex items-start justify-between gap-2">
               <div>
-                <h3 className="text-sm font-bold text-white">
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                   2) เงาแจ้งเตือนอะไหล่ตามรอบ (Shadow Forecast)
                 </h3>
                 <p className="text-xs text-slate-400">
@@ -502,7 +502,7 @@ export function OverviewView({
                     className="rounded-xl px-3.5 py-2.5 bg-slate-100/80 dark:bg-black/20 border border-dashed border-slate-300 dark:border-white/15 flex items-center justify-between gap-3 text-xs"
                   >
                     <div className="min-w-0">
-                      <div className="font-semibold text-white truncate flex items-center gap-2">
+                      <div className="font-semibold text-slate-900 dark:text-white truncate flex items-center gap-2">
                         <span
                           className="inline-block w-2 h-2 rounded-full shrink-0"
                           style={{ backgroundColor: tier.hex }}
@@ -514,7 +514,7 @@ export function OverviewView({
                       </div>
                     </div>
                     <div className="text-right shrink-0 tabular-nums">
-                      <div className="text-xs font-bold text-slate-200">
+                      <div className="text-xs font-bold text-slate-700 dark:text-slate-200">
                         {item.estimatedCost > 0 ? `เงา ~${formatThb(item.estimatedCost)}` : 'แจ้งเตือนรอบ'}
                       </div>
                       <div className="text-[10px]" style={{ color: tier.hex }}>
@@ -561,11 +561,11 @@ export function OverviewView({
             </div>
             <div>
               <div className="flex items-center gap-2 flex-wrap">
-                <h2 className="text-base font-bold text-white">{vehicle.name}</h2>
+                <h2 className="text-base font-bold text-slate-900 dark:text-white">{vehicle.name}</h2>
                 <span className="px-2.5 py-0.5 rounded-lg text-xs font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/25">
                   {vehicle.plateNumber}
                 </span>
-                <span className="px-2 py-0.5 rounded-lg text-[11px] bg-white/5 text-slate-300 border border-white/10">
+                <span className="px-2 py-0.5 rounded-lg text-[11px] bg-slate-100/80 dark:bg-white/5 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-white/10">
                   {POWERTRAIN_LABELS[vehicle.powertrain]}
                 </span>
               </div>
@@ -585,7 +585,7 @@ export function OverviewView({
             >
               <MapPin className="w-4 h-4 text-sky-300 shrink-0" />
               <div className="min-w-0">
-                <div className="font-semibold text-white truncate">
+                <div className="font-semibold text-slate-900 dark:text-white truncate">
                   จอดอยู่ที่: {activeParking.locationName} ({activeParking.floorZonePillar})
                 </div>
                 <div className="text-[11px] text-sky-300 inline-flex items-center gap-1">
@@ -732,7 +732,7 @@ export function OverviewView({
               className="crystal-well rounded-2xl p-4 border border-sky-400/30 space-y-3"
             >
               <div className="flex items-center justify-between gap-2 flex-wrap">
-                <div className="text-xs font-semibold text-white">
+                <div className="text-xs font-semibold text-slate-900 dark:text-white">
                   อัปเดตเลขไมล์หน้าปัดจริง (ODO Checkpoint &amp; ปรับเทียบทริปอัตโนมัติ)
                 </div>
                 <span className="text-[11px] text-slate-400 tabular-nums">
@@ -791,7 +791,7 @@ export function OverviewView({
               onSubmit={handleQuickParkingSubmit}
               className="crystal-well rounded-2xl p-4 border border-sky-400/30 space-y-3"
             >
-              <div className="text-xs font-semibold text-white">
+              <div className="text-xs font-semibold text-slate-900 dark:text-white">
                 บันทึกจุดจอดรถด่วน (ชั้น / โซน / เสาจอด &amp; ตัวตั้งเวลา)
               </div>
               <div className="flex items-center gap-1.5 flex-wrap">
@@ -912,7 +912,7 @@ export function OverviewView({
               ) : (
                 <Wrench className="w-4 h-4 text-amber-300 shrink-0" />
               )}
-              <h3 className="text-sm font-semibold text-white">
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
                 {hasOverdueMaint
                   ? `เลยกำหนด / ใกล้ถึงรอบซ่อมบำรุง (${urgentMaintItems.length} รายการ)`
                   : `ใกล้ถึงรอบซ่อมบำรุงและต่ออายุ (${urgentMaintItems.length} รายการ)`}
@@ -948,7 +948,7 @@ export function OverviewView({
                   className="crystal-well rounded-xl p-3 text-xs flex items-center justify-between gap-2"
                 >
                   <div className="min-w-0">
-                    <div className="font-semibold text-white truncate">{item.schedule.title}</div>
+                    <div className="font-semibold text-slate-900 dark:text-white truncate">{item.schedule.title}</div>
                     <div
                       className={`text-[11px] tabular-nums ${
                         item.urgency === 'overdue' ? 'text-rose-300 font-semibold' : 'text-amber-300'
@@ -958,7 +958,7 @@ export function OverviewView({
                     </div>
                   </div>
                   {item.estimatedCost > 0 && (
-                    <span className="text-xs font-semibold text-slate-300 tabular-nums shrink-0">
+                    <span className="text-xs font-semibold text-slate-600 dark:text-slate-300 tabular-nums shrink-0">
                       ~{formatThb(item.estimatedCost)}
                     </span>
                   )}
@@ -973,13 +973,13 @@ export function OverviewView({
       <div className="crystal-card rounded-2xl p-5 space-y-4">
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div>
-            <h2 className="text-sm font-semibold text-white">โครงสร้างต้นทุน TCO (บาท &amp; บาท/กม.)</h2>
-            <p className="text-xs text-slate-400">แยกเชื้อเพลิง/EV, ซ่อมบำรุง และค่าเดินทาง/ทางด่วน</p>
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-white">ค่าใช้จ่ายรถแยกตามหมวด (บาท และ บาท/กม.)</h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">แยกเชื้อเพลิง/EV, ซ่อมบำรุง และค่าเดินทาง/ทางด่วน</p>
           </div>
           <button
             type="button"
             onClick={() => onSwitchWorkspace('fuel')}
-            className="text-xs text-sky-300 hover:text-sky-200 min-h-9 px-2 rounded-lg flex items-center gap-1 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+            className="text-xs text-sky-600 dark:text-sky-300 hover:text-sky-500 dark:hover:text-sky-200 min-h-9 px-2 rounded-lg flex items-center gap-1 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
           >
             <span>ดูบันทึกเชื้อเพลิง</span>
             <ArrowRight className="w-3.5 h-3.5" />
@@ -1026,10 +1026,10 @@ export function OverviewView({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                  เศรษฐศาสตร์รถยนต์ (EV Breakeven • อายุยาง/แบต • TCO Resale)
+                  สุขภาพแบตเตอรี่ &amp; ยางรถ (เตือนตามอายุจริง)
                 </h3>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  ใช้ต้นทุนจริง {formatNumber(currentBahtPerKm, 2)} บาท/กม. และค่าซ่อมปีล่าสุด {formatThb(trailing12mMaint)}
+                  ต้นทุนจริง {formatNumber(currentBahtPerKm, 2)} บาท/กม. • ค่าซ่อมปีล่าสุด {formatThb(trailing12mMaint)}
                 </p>
               </div>
               <span
@@ -1045,44 +1045,7 @@ export function OverviewView({
               </span>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <label className="block space-y-1 text-[11px] text-slate-500 dark:text-slate-400">
-                <span>ส่วนต่างราคารถ EV (บาท)</span>
-                <input
-                  type="number"
-                  value={evPriceGapInput}
-                  onChange={(e) => setEvPriceGapInput(Math.max(0, Number(e.target.value)))}
-                  className="crystal-input rounded-xl px-3 py-1.5 text-xs w-full"
-                />
-              </label>
-              <label className="block space-y-1 text-[11px] text-slate-500 dark:text-slate-400">
-                <span>ระยะขับต่อปี (กม.)</span>
-                <input
-                  type="number"
-                  value={annualKmInput}
-                  onChange={(e) => setAnnualKmInput(Math.max(0, Number(e.target.value)))}
-                  className="crystal-input rounded-xl px-3 py-1.5 text-xs w-full"
-                />
-              </label>
-              <label className="block space-y-1 text-[11px] text-slate-500 dark:text-slate-400">
-                <span>ราคาประเมินรถปัจจุบัน (บาท)</span>
-                <input
-                  type="number"
-                  value={marketValueInput}
-                  onChange={(e) => setMarketValueInput(Math.max(1, Number(e.target.value)))}
-                  className="crystal-input rounded-xl px-3 py-1.5 text-xs w-full"
-                />
-              </label>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-              <div className="crystal-well rounded-2xl p-3 space-y-1">
-                <div className="text-[11px] font-semibold text-sky-600 dark:text-sky-400">EV Switching Breakeven</div>
-                <div className="font-bold text-slate-900 dark:text-white">{evBe.verdictTh}</div>
-                <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                  ประหยัดพลังงาน + ซ่อม ~{formatThb(evBe.totalAnnualSaving)}/ปี (EV ~{formatNumber(evBe.evBahtPerKm, 2)} บ./กม.)
-                </div>
-              </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
               {ageAlerts.map((alert) => (
                 <div key={alert.component} className="crystal-well rounded-2xl p-3 space-y-1">
                   <div className="flex items-center justify-between gap-2">
@@ -1092,21 +1055,64 @@ export function OverviewView({
                     <span
                       className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
                         alert.status === 'critical'
-                          ? 'bg-rose-500/20 text-rose-500'
+                          ? 'bg-rose-500/20 text-rose-600 dark:text-rose-400'
                           : alert.status === 'warning'
-                            ? 'bg-amber-500/20 text-amber-500'
+                            ? 'bg-amber-500/20 text-amber-600 dark:text-amber-400'
                             : alert.status === 'ok'
-                              ? 'bg-emerald-500/20 text-emerald-500'
-                              : 'bg-slate-500/15 text-slate-400'
+                              ? 'bg-emerald-500/20 text-emerald-600 dark:text-emerald-400'
+                              : 'bg-slate-200 dark:bg-slate-500/15 text-slate-600 dark:text-slate-400'
                       }`}
                     >
-                      {alert.ageMonths !== null ? `${alert.ageMonths} ด.` : 'N/A'}
+                      {alert.ageMonths !== null ? `${alert.ageMonths} ด.` : 'ยังไม่มีข้อมูล'}
                     </span>
                   </div>
                   <div className="text-[11px] text-slate-500 dark:text-slate-400">{alert.noteTh}</div>
                 </div>
               ))}
             </div>
+
+            <details className="crystal-well rounded-2xl p-3.5 text-xs">
+              <summary className="cursor-pointer font-semibold text-slate-800 dark:text-slate-100 flex flex-wrap items-center justify-between gap-2 list-none">
+                <span>ลองคำนวณเทียบเปลี่ยนรถ EV / ความคุ้มค่าใช้ต่อ</span>
+                <span className="text-[11px] font-semibold text-sky-600 dark:text-sky-400">
+                  {evBe.verdictTh}
+                </span>
+              </summary>
+              <div className="mt-3 space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <label className="block space-y-1 text-[11px] text-slate-500 dark:text-slate-400">
+                    <span>ส่วนต่างราคารถ EV (บาท)</span>
+                    <input
+                      type="number"
+                      value={evPriceGapInput}
+                      onChange={(e) => setEvPriceGapInput(Math.max(0, Number(e.target.value)))}
+                      className="crystal-input rounded-xl px-3 py-1.5 text-xs w-full"
+                    />
+                  </label>
+                  <label className="block space-y-1 text-[11px] text-slate-500 dark:text-slate-400">
+                    <span>ระยะขับต่อปี (กม.)</span>
+                    <input
+                      type="number"
+                      value={annualKmInput}
+                      onChange={(e) => setAnnualKmInput(Math.max(0, Number(e.target.value)))}
+                      className="crystal-input rounded-xl px-3 py-1.5 text-xs w-full"
+                    />
+                  </label>
+                  <label className="block space-y-1 text-[11px] text-slate-500 dark:text-slate-400">
+                    <span>ราคาประเมินรถปัจจุบัน (บาท)</span>
+                    <input
+                      type="number"
+                      value={marketValueInput}
+                      onChange={(e) => setMarketValueInput(Math.max(1, Number(e.target.value)))}
+                      className="crystal-input rounded-xl px-3 py-1.5 text-xs w-full"
+                    />
+                  </label>
+                </div>
+                <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                  ประหยัดพลังงาน + ซ่อม ~{formatThb(evBe.totalAnnualSaving)}/ปี (EV ~{formatNumber(evBe.evBahtPerKm, 2)} บ./กม.) • {tcoSignal.adviceTh}
+                </p>
+              </div>
+            </details>
           </div>
         );
       })()}

@@ -89,7 +89,7 @@ export function FuelView({ vehicle, fuelLogs, tripLogs = [], onOpenAddFuel }: Fu
             <CheckCircle2 className="w-4 h-4 text-emerald-400" />
             <span>ODO Sanity Guard: เลขไมล์และอัตราสิ้นเปลืองทุกถังอยู่ในเกณฑ์ปกติ</span>
           </div>
-          <span className="text-[11px] text-slate-300 tabular-nums">
+          <span className="text-[11px] text-slate-600 dark:text-slate-300 tabular-nums">
             Calibration Ratio แนะนำ: <strong className="text-sky-300">{stats.recommendedCalibrationFactor}x</strong>
           </span>
         </div>
@@ -100,7 +100,7 @@ export function FuelView({ vehicle, fuelLogs, tripLogs = [], onOpenAddFuel }: Fu
         <div className="crystal-card rounded-2xl p-5 space-y-4">
           <div className="flex items-center justify-between">
             <div>
-              <h2 className="text-sm font-semibold text-white">เกจวัดระดับถังล่าสุด (0.5 ขีด)</h2>
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-white">เกจวัดระดับถังล่าสุด (0.5 ขีด)</h2>
               <p className="text-xs text-slate-400">
                 ถัง {isEv ? `${vehicle.batteryCapacityKwh || 60} kWh` : `${vehicle.tankCapacityLiters} ลิตร`} •{' '}
                 {vehicle.gaugeTotalTicks} ขีดเต็ม
@@ -153,7 +153,7 @@ export function FuelView({ vehicle, fuelLogs, tripLogs = [], onOpenAddFuel }: Fu
         <div className="crystal-card rounded-2xl p-5 lg:col-span-2 space-y-3">
           <div className="flex items-center justify-between">
             <div>
-              <h2 className="text-sm font-semibold text-white">
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
                 แนวโน้มอัตราสิ้นเปลือง ({isEv ? 'กม./kWh' : 'กม./ลิตร'})
               </h2>
               <p className="text-xs text-slate-400">
@@ -188,11 +188,11 @@ export function FuelView({ vehicle, fuelLogs, tripLogs = [], onOpenAddFuel }: Fu
 
       {/* Fuel Logs Table */}
       <div className="crystal-card rounded-2xl p-5 space-y-3">
-        <h2 className="text-sm font-semibold text-white">ประวัติเติมน้ำมัน / ชาร์จไฟ ({sorted.length} รายการ)</h2>
+        <h2 className="text-sm font-semibold text-slate-900 dark:text-white">ประวัติเติมน้ำมัน / ชาร์จไฟ ({sorted.length} รายการ)</h2>
         <div className="overflow-x-auto">
           <table className="w-full text-xs crystal-table">
             <thead>
-              <tr className="text-left text-slate-400 border-b border-white/10">
+              <tr className="text-left text-slate-400 border-b border-slate-200 dark:border-white/10">
                 <th className="py-2 pr-3">วันที่</th>
                 <th className="py-2 pr-3">ODO</th>
                 <th className="py-2 pr-3">สถานี / เชื้อเพลิง</th>
@@ -209,13 +209,13 @@ export function FuelView({ vehicle, fuelLogs, tripLogs = [], onOpenAddFuel }: Fu
                 const qty = isEv ? row.energyKwh ?? row.liters : row.liters;
                 return (
                   <tr key={row.fuelLogId} className="hover:bg-white/[0.02]">
-                    <td className="py-2.5 pr-3 tabular-nums text-slate-300">{row.date}</td>
-                    <td className="py-2.5 pr-3 tabular-nums text-white font-medium">{formatKm(row.odoKm)}</td>
+                    <td className="py-2.5 pr-3 tabular-nums text-slate-600 dark:text-slate-300">{row.date}</td>
+                    <td className="py-2.5 pr-3 tabular-nums text-slate-900 dark:text-white font-medium">{formatKm(row.odoKm)}</td>
                     <td className="py-2.5 pr-3">
                       <div className="text-slate-100 font-medium">{row.station}</div>
                       <div className="text-[11px] text-slate-400">{row.fuelGrade}</div>
                     </td>
-                    <td className="py-2.5 pr-3 tabular-nums text-slate-200">
+                    <td className="py-2.5 pr-3 tabular-nums text-slate-700 dark:text-slate-200">
                       {formatNumber(qty, 2)} {isEv ? 'kWh' : 'L'}
                     </td>
                     <td className="py-2.5 pr-3 tabular-nums text-sky-300">
@@ -224,13 +224,13 @@ export function FuelView({ vehicle, fuelLogs, tripLogs = [], onOpenAddFuel }: Fu
                     <td className="py-2.5 pr-3 tabular-nums text-emerald-300 font-semibold">
                       {formatThb(row.totalCost)}
                     </td>
-                    <td className="py-2.5 pr-3 tabular-nums text-slate-200">
+                    <td className="py-2.5 pr-3 tabular-nums text-slate-700 dark:text-slate-200">
                       {seg && seg.kmPerUnit > 0
                         ? `${formatNumber(seg.kmPerUnit, 2)} ${isEv ? 'กม./kWh' : 'กม./L'} (${formatNumber(seg.bahtPerKm, 2)} ฿/km)`
                         : 'Baseline'}
                     </td>
                     <td className="py-2.5">
-                      <span className="px-2 py-0.5 rounded-full text-[10px] bg-white/10 text-slate-300">
+                      <span className="px-2 py-0.5 rounded-full text-[10px] bg-slate-200/70 dark:bg-white/10 text-slate-600 dark:text-slate-300">
                         {seg?.method || 'initial'}
                       </span>
                     </td>
@@ -240,7 +240,7 @@ export function FuelView({ vehicle, fuelLogs, tripLogs = [], onOpenAddFuel }: Fu
               <tr className="bg-emerald-500/10">
                 <td className="py-2.5 pr-3 tabular-nums text-emerald-300 font-semibold">เริ่มต้น</td>
                 <td className="py-2.5 pr-3 tabular-nums text-emerald-300 font-bold">{formatKm(startingOdoKm)}</td>
-                <td className="py-2.5 pr-3 text-slate-200" colSpan={4}>
+                <td className="py-2.5 pr-3 text-slate-700 dark:text-slate-200" colSpan={4}>
                   🏁 เลขไมล์เริ่มต้นรถ ({vehicle.name}) — จุดตั้งต้นไม่นับรวมในระยะทางวิ่ง
                 </td>
                 <td className="py-2.5 pr-3 text-slate-400">Baseline</td>

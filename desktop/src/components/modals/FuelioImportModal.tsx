@@ -132,7 +132,7 @@ export function FuelioImportModal({
               <FileSpreadsheet className="w-5 h-5" />
             </span>
             <div>
-              <h2 className="text-base font-bold text-white">One-Click Fuelio CSV Importer</h2>
+              <h2 className="text-base font-bold text-slate-900 dark:text-white">One-Click Fuelio CSV Importer</h2>
               <p className="text-xs text-slate-400">
                 รองรับทั้ง 7 Sections ของ vehicle-1-sync.csv • ล้าง 2011-01-01 • รวม Reminder • แยกปี Archive
               </p>
@@ -141,7 +141,7 @@ export function FuelioImportModal({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-white/10 cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -167,7 +167,7 @@ export function FuelioImportModal({
           }`}
         >
           <Upload className="w-7 h-7 text-sky-300 mx-auto" />
-          <div className="text-xs text-slate-200">
+          <div className="text-xs text-slate-700 dark:text-slate-200">
             ลากไฟล์ <span className="font-mono text-sky-300">vehicle-1-sync.csv</span> มาวางที่นี่ หรือเลือกไฟล์จากเครื่อง
           </div>
           <div className="flex items-center justify-center gap-2 flex-wrap">
@@ -204,7 +204,7 @@ export function FuelioImportModal({
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
               <div className="crystal-well rounded-xl p-3">
                 <div className="text-[11px] text-slate-400">ไฟล์ / Sections</div>
-                <div className="font-semibold text-white mt-0.5 truncate">{fileName}</div>
+                <div className="font-semibold text-slate-900 dark:text-white mt-0.5 truncate">{fileName}</div>
                 <div className="text-[11px] text-sky-300">{preview.sectionsParsed.length} / 7 Sections</div>
               </div>
               <div className="crystal-well rounded-xl p-3">
@@ -221,7 +221,7 @@ export function FuelioImportModal({
               </div>
               <div className="crystal-well rounded-xl p-3">
                 <div className="text-[11px] text-slate-400">ทำความสะอาดข้อมูล</div>
-                <div className="text-[11px] text-slate-200 mt-0.5">
+                <div className="text-[11px] text-slate-700 dark:text-slate-200 mt-0.5">
                   ลบซ้ำ {preview.stats.deduplicatedCosts} • รวม Reminder {preview.stats.mergedZeroCostReminders} • ล้าง 2011 {preview.stats.strippedPlaceholderDates}
                 </div>
               </div>
@@ -238,7 +238,7 @@ export function FuelioImportModal({
                 <div className="overflow-x-auto">
                   <table className="w-full text-xs">
                     <thead>
-                      <tr className="text-left text-slate-400 border-b border-white/10">
+                      <tr className="text-left text-slate-400 border-b border-slate-200 dark:border-white/10">
                         <th className="py-1.5 pr-2">วันที่ / Section</th>
                         <th className="py-1.5 pr-2">ODO (เดิม → ใหม่)</th>
                         <th className="py-1.5 pr-2">คำเตือน</th>

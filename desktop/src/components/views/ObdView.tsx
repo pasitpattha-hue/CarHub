@@ -113,7 +113,7 @@ export function ObdView({
             {alerts.map((a) => (
               <div key={a.id} className="crystal-well rounded-xl px-3 py-2 text-xs">
                 <div className="font-semibold text-rose-200">{a.titleTh}</div>
-                <div className="text-slate-300">{a.detail}</div>
+                <div className="text-slate-600 dark:text-slate-300">{a.detail}</div>
               </div>
             ))}
           </div>
@@ -127,7 +127,7 @@ export function ObdView({
             <span>แบตเตอรี่ / ชาร์จไฟ</span>
             <BatteryCharging className="w-4 h-4 text-emerald-300" />
           </div>
-          <div className="text-xl font-bold text-white tabular-nums mt-1">
+          <div className="text-xl font-bold text-slate-900 dark:text-white tabular-nums mt-1">
             {latest.batteryVoltageV.toFixed(2)} V
           </div>
           <div className="text-[11px] text-slate-400 mt-0.5">
@@ -140,7 +140,7 @@ export function ObdView({
             <span>น้ำหล่อเย็น (PID 0105)</span>
             <Thermometer className="w-4 h-4 text-amber-300" />
           </div>
-          <div className="text-xl font-bold text-white tabular-nums mt-1">{latest.coolantTempC} °C</div>
+          <div className="text-xl font-bold text-slate-900 dark:text-white tabular-nums mt-1">{latest.coolantTempC} °C</div>
           <div className="text-[11px] text-slate-400 mt-0.5">เตือน ≥105°C / วิกฤต ≥112°C</div>
         </div>
 
@@ -149,7 +149,7 @@ export function ObdView({
             <span>รอบเครื่อง / ความเร็ว</span>
             <Activity className="w-4 h-4 text-sky-300" />
           </div>
-          <div className="text-xl font-bold text-white tabular-nums mt-1">
+          <div className="text-xl font-bold text-slate-900 dark:text-white tabular-nums mt-1">
             {latest.rpm} RPM
           </div>
           <div className="text-[11px] text-slate-400 mt-0.5">
@@ -162,7 +162,7 @@ export function ObdView({
             <span>Fuel Level / Trim</span>
             <Cpu className="w-4 h-4 text-violet-300" />
           </div>
-          <div className="text-xl font-bold text-white tabular-nums mt-1">
+          <div className="text-xl font-bold text-slate-900 dark:text-white tabular-nums mt-1">
             {formatNumber(latest.fuelLevelPct, 1)}%
           </div>
           <div className="text-[11px] text-slate-400 mt-0.5 tabular-nums">
@@ -175,7 +175,7 @@ export function ObdView({
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <div className="crystal-card rounded-2xl p-5 space-y-4">
           <div>
-            <h2 className="text-sm font-semibold text-white">Mock OBD-II Telemetry Simulator &amp; PID Bitmask</h2>
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-white">Mock OBD-II Telemetry Simulator &amp; PID Bitmask</h2>
             <p className="text-xs text-slate-400">
               ทดสอบแจ้งเตือน Battery &lt;12.1V, Alternator, Coolant Overheat และสแกน PID 0100–01A0
             </p>
@@ -211,7 +211,7 @@ export function ObdView({
             </button>
           </div>
 
-          <div className="space-y-2 pt-2 border-t border-white/10">
+          <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-white/10">
             <label className="block text-[11px] text-slate-400">
               ถอดรหัส PID Bitmask (Mode 0100 Hex Frame)
             </label>
@@ -237,7 +237,7 @@ export function ObdView({
         <div className="crystal-card rounded-2xl p-5 space-y-4">
           <div className="flex items-center gap-2">
             <Search className="w-4 h-4 text-sky-300" />
-            <h2 className="text-sm font-semibold text-white">พจนานุกรมรหัสไฟเครื่องยนต์ DTC (TH / EN)</h2>
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-white">พจนานุกรมรหัสไฟเครื่องยนต์ DTC (TH / EN)</h2>
           </div>
 
           <div className="flex items-center gap-2">
@@ -260,11 +260,11 @@ export function ObdView({
           <div className="crystal-well rounded-xl p-3 space-y-2 text-xs">
             <div className="flex items-center justify-between">
               <span className="font-mono font-bold text-sky-300">{dtcLookupResult.code}</span>
-              <span className="px-2 py-0.5 rounded-full text-[10px] bg-white/10 text-slate-200">
+              <span className="px-2 py-0.5 rounded-full text-[10px] bg-slate-200/70 dark:bg-white/10 text-slate-700 dark:text-slate-200">
                 {dtcLookupResult.severity}
               </span>
             </div>
-            <div className="text-white font-medium">{dtcLookupResult.descriptionTh}</div>
+            <div className="text-slate-900 dark:text-white font-medium">{dtcLookupResult.descriptionTh}</div>
             <div className="text-slate-400">{dtcLookupResult.descriptionEn}</div>
             <div className="pt-1">
               <button
@@ -288,11 +288,11 @@ export function ObdView({
 
       {/* DTC Logs */}
       <div className="crystal-card rounded-2xl p-5 space-y-3">
-        <h2 className="text-sm font-semibold text-white">บันทึก DTC Logs ({vDtcs.length} รายการ)</h2>
+        <h2 className="text-sm font-semibold text-slate-900 dark:text-white">บันทึก DTC Logs ({vDtcs.length} รายการ)</h2>
         <div className="overflow-x-auto">
           <table className="w-full text-xs crystal-table">
             <thead>
-              <tr className="text-left text-slate-400 border-b border-white/10">
+              <tr className="text-left text-slate-400 border-b border-slate-200 dark:border-white/10">
                 <th className="py-2 pr-3">Code</th>
                 <th className="py-2 pr-3">คำอธิบาย (TH / EN)</th>
                 <th className="py-2 pr-3">ระดับ</th>
