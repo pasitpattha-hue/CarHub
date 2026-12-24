@@ -85,6 +85,113 @@ internal val SPOTIFY_PACKAGES = listOf(
     "com.spotify.music",
 )
 
+internal val BRAVE_BROWSER_PACKAGES = listOf(
+    "com.brave.browser",
+    "com.brave.browser_beta",
+    "com.brave.browser_nightly",
+)
+
+internal val FALLBACK_BROWSER_PACKAGES = listOf(
+    "com.android.chrome",
+    "org.mozilla.firefox",
+    "com.microsoft.emmx",
+    "com.sec.android.app.sbrowser",
+    "com.opera.browser",
+)
+
+internal fun resolvePreferredBrowserPackage(pm: PackageManager): String? {
+    for (pkg in BRAVE_BROWSER_PACKAGES + FALLBACK_BROWSER_PACKAGES) {
+        val intent = runCatching {
+            pm.getLaunchIntentForPackage(pkg) ?: pm.getLeanbackLaunchIntentForPackage(pkg)
+        }.getOrNull()
+        if (intent != null) return pkg
+    }
+    return null
+}
+
+internal fun buildPreferredBrowserUrlIntent(pm: PackageManager, url: String): Intent {
+    val pkg = resolvePreferredBrowserPackage(pm)
+    return Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (pkg != null) setPackage(pkg)
+    }
+}
+
+fun launchPreferredBrowser(
+    context: Context,
+    url: String? = null,
+    preferAdjacent: Boolean = true,
+) {
+    val pm = context.packageManager
+    if (!url.isNullOrBlank()) {
+        val targeted = buildPreferredBrowserUrlIntent(pm, url)
+        if (preferAdjacent) {
+            val adjOk = runCatching {
+                context.startActivity(
+                    Intent(targeted).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT or Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                )
+            }.isSuccess
+            if (adjOk) return
+        }
+        val normalOk = runCatching { context.startActivity(targeted) }.isSuccess
+        if (normalOk) return
+
+        val fallbackOk = runCatching {
+            context.startActivity(
+                Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            )
+        }.isSuccess
+        if (!fallbackOk) {
+            Toast.makeText(context, "ไม่พบแอปเบราว์เซอร์ (แนะนำติดตั้ง Brave)", Toast.LENGTH_SHORT).show()
+        }
+        return
+    }
+
+    val resolvedLaunch = resolveFirstLaunchIntentForPackages(pm, BRAVE_BROWSER_PACKAGES + FALLBACK_BROWSER_PACKAGES)
+    if (resolvedLaunch != null) {
+        if (preferAdjacent) {
+            val adjOk = runCatching {
+                context.startActivity(
+                    Intent(resolvedLaunch).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT or Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                )
+            }.isSuccess
+            if (adjOk) return
+        }
+        val normalOk = runCatching {
+            context.startActivity(
+                Intent(resolvedLaunch).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+            )
+        }.isSuccess
+        if (normalOk) return
+    }
+
+    val selectorOk = runCatching {
+        context.startActivity(
+            Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_BROWSER).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        )
+    }.isSuccess
+    if (selectorOk) return
+
+    val webOk = runCatching {
+        context.startActivity(
+            Intent(Intent.ACTION_VIEW, Uri.parse("https://search.brave.com")).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        )
+    }.isSuccess
+    if (!webOk) {
+        Toast.makeText(context, "ไม่พบแอปเบราว์เซอร์ (แนะนำติดตั้ง Brave)", Toast.LENGTH_SHORT).show()
+    }
+}
+
 internal fun resolveFirstLaunchIntentForPackages(
     pm: PackageManager,
     packages: List<String>,
@@ -172,16 +279,7 @@ fun CarHubNowPlayingCard(
             if (normalOk) return
         }
 
-        val webOk = runCatching {
-            context.startActivity(
-                Intent(Intent.ACTION_VIEW, Uri.parse(fallbackWebUrl)).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-            )
-        }.isSuccess
-        if (!webOk) {
-            Toast.makeText(context, "ไม่พบแอป $appLabel ในเครื่อง", Toast.LENGTH_SHORT).show()
-        }
+        launchPreferredBrowser(context, url = fallbackWebUrl)
     }
 
     fun launchDefaultMusicSelector() {
@@ -249,6 +347,19 @@ fun CarHubNowPlayingCard(
                             )
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.tertiaryContainer,
+                                shape = RoundedCornerShape(999.dp),
+                                onClick = { launchPreferredBrowser(context) },
+                            ) {
+                                Text(
+                                    text = "🌐 Brave",
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                )
+                            }
                             Surface(
                                 color = MaterialTheme.colorScheme.secondaryContainer,
                                 shape = RoundedCornerShape(999.dp),
@@ -363,6 +474,12 @@ fun CarHubNowPlayingCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        FilterChip(
+                            selected = false,
+                            onClick = { launchPreferredBrowser(context) },
+                            label = { Text("🌐 Brave", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                            modifier = Modifier.heightIn(min = 32.dp),
+                        )
                         FilterChip(
                             selected = false,
                             onClick = {
@@ -556,6 +673,12 @@ fun CarHubNowPlayingCard(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        FilterChip(
+                            selected = false,
+                            onClick = { launchPreferredBrowser(context) },
+                            label = { Text("🌐 Brave", fontSize = 12.sp, fontWeight = FontWeight.Bold) },
+                            modifier = Modifier.heightIn(min = 38.dp),
+                        )
                         FilterChip(
                             selected = false,
                             onClick = {

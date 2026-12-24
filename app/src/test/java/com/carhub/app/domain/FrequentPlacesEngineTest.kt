@@ -86,4 +86,48 @@ class FrequentPlacesEngineTest {
         assertEquals(1, clipped.size)
         assertEquals(13.7500, clipped[0].lat, 0.0001)
     }
+
+    @Test
+    fun `searchVisitedPlaces prioritizes Home, Work, Frequent, and deduplicated parking history`() {
+        val home = GeofenceEntity("h1", "บ้านสุขุมวิท", GeofenceLabelType.HOME, 13.7000, 100.5000, 150.0, true, true, "2026-12-01T00:00:00Z")
+        val work = GeofenceEntity("w1", "ออฟฟิศอโศก", GeofenceLabelType.WORK, 13.7380, 100.5600, 150.0, true, true, "2026-12-01T00:00:00Z")
+        val custom = GeofenceEntity("c1", "บ้านคุณแม่", GeofenceLabelType.CUSTOM, 13.8000, 100.6000, 150.0, false, true, "2026-12-01T00:00:00Z")
+        val freq = GeofenceEntity("f1", "ร้านกาแฟประจำ", GeofenceLabelType.FREQUENT, 13.7500, 100.5500, 150.0, false, true, "2026-12-01T00:00:00Z", placeCategory = "cafe")
+
+        val logs = listOf(
+            park("hp1", 13.7001, 100.5001, "2026-12-10T20:00:00Z", suppressed = true).copy(floorZonePillar = "บ้านสุขุมวิท"),
+            park("hp2", 13.7002, 100.5000, "2026-12-11T20:00:00Z", suppressed = true),
+            park("pk1", 13.7650, 100.5380, "2026-12-08T12:00:00Z").copy(floorZonePillar = "เซ็นทรัลพระราม 9 ชั้น B2"),
+            park("pk2", 13.7651, 100.5381, "2026-12-12T12:30:00Z").copy(floorZonePillar = "เซ็นทรัลพระราม 9 ชั้น B2"),
+        )
+        val allPlaces = listOf(freq, custom, work, home)
+
+        // Thai & English synonym matching puts HOME first
+        val homeThai = FrequentPlacesEngine.searchVisitedPlaces("บ้าน", allPlaces, logs)
+        assertEquals("h1", homeThai.first().sourceGeofence?.id)
+        assertEquals(VisitedPlaceKind.HOME, homeThai.first().kind)
+        // Parking log hp1 inside home geofence must be deduplicated out of PARKING_HISTORY
+        assertTrue(homeThai.none { it.kind == VisitedPlaceKind.PARKING_HISTORY })
+
+        val homeEn = FrequentPlacesEngine.searchVisitedPlaces("home", allPlaces, logs)
+        assertEquals("h1", homeEn.first().sourceGeofence?.id)
+        assertEquals(2, homeEn.first().visitCount)
+
+        // Work synonyms
+        val workRes = FrequentPlacesEngine.searchVisitedPlaces("work", allPlaces, logs)
+        assertEquals("w1", workRes.first().sourceGeofence?.id)
+        val officeRes = FrequentPlacesEngine.searchVisitedPlaces("ออฟฟิศ", allPlaces, logs)
+        assertEquals("w1", officeRes.first().sourceGeofence?.id)
+
+        // Named parking history grouped with visit count
+        val mallRes = FrequentPlacesEngine.searchVisitedPlaces("เซ็นทรัล", allPlaces, logs)
+        assertEquals(1, mallRes.size)
+        assertEquals(VisitedPlaceKind.PARKING_HISTORY, mallRes.first().kind)
+        assertEquals(2, mallRes.first().visitCount)
+        assertTrue(FrequentPlacesEngine.isNearAnyVisitedMatch(13.7652, 100.5382, mallRes))
+
+        // rankAllSavedPlaces orders HOME -> WORK -> CUSTOM -> FREQUENT
+        val ordered = FrequentPlacesEngine.rankAllSavedPlaces(allPlaces, logs).map { it.first.id }
+        assertEquals(listOf("h1", "w1", "c1", "f1"), ordered)
+    }
 }

@@ -10,6 +10,7 @@ import androidx.core.content.FileProvider
 import com.carhub.app.data.local.GeofenceEntity
 import com.carhub.app.data.local.ParkingLogEntity
 import com.carhub.app.data.model.GeofenceLabelType
+import com.carhub.app.ui.components.buildPreferredBrowserUrlIntent
 import java.io.File
 
 data class GpxTrackPoint(
@@ -156,7 +157,11 @@ object OsmRoadContributorEngine {
         val lngStr = "%.6f".format(java.util.Locale.US, spot.lng)
         val url = "https://www.openstreetmap.org/?mlat=$latStr&mlon=$lngStr#map=19/$latStr/$lngStr"
         runCatching {
-            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            context.startActivity(buildPreferredBrowserUrlIntent(context.packageManager, url))
+        }.onFailure {
+            runCatching {
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
         }
     }
 
@@ -194,10 +199,13 @@ object OsmRoadContributorEngine {
             "คัดลอกแท็กแล้ว — ใน OSM กด จุด (Point) ที่ตำแหน่งนี้ → Text view → วางแท็ก → บันทึก",
             Toast.LENGTH_LONG,
         ).show()
+        val url = buildOsmEditorUrl(lat, lng)
         runCatching {
-            context.startActivity(
-                Intent(Intent.ACTION_VIEW, Uri.parse(buildOsmEditorUrl(lat, lng))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
+            context.startActivity(buildPreferredBrowserUrlIntent(context.packageManager, url))
+        }.onFailure {
+            runCatching {
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
         }
     }
 }

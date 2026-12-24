@@ -68,6 +68,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.location.LocationListenerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.carhub.app.data.local.GeofenceEntity
+import com.carhub.app.data.local.ParkingLogEntity
 import com.carhub.app.domain.OsmRoadContributorEngine
 import com.carhub.app.domain.OsrmNavigationEngine
 import com.carhub.app.domain.PlaceCandidate
@@ -109,6 +110,8 @@ fun CarHubCockpitMapCard(
     onDeleteFrequentPlace: (String) -> Unit = {},
     onMarkPlaceOsmSubmitted: (String) -> Unit = {},
     onDismissPlaceCandidate: (String) -> Unit = {},
+    savedGeofences: List<GeofenceEntity> = emptyList(),
+    parkingLogs: List<ParkingLogEntity> = emptyList(),
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -546,6 +549,8 @@ fun CarHubCockpitMapCard(
             },
             onDismissCandidate = onDismissPlaceCandidate,
             onDismiss = { showDestinationsSheet = false },
+            savedGeofences = savedGeofences,
+            parkingLogs = parkingLogs,
         )
     }
 

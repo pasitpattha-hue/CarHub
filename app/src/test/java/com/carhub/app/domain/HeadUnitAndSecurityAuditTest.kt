@@ -26,14 +26,18 @@ import com.carhub.app.service.ParkingAutoSaver
 import com.carhub.app.service.TriggerEvent
 import com.carhub.app.ui.adaptive.CarHubLayoutClass
 import com.carhub.app.ui.adaptive.resolveCarHubWindowSpec
+import com.carhub.app.ui.components.BRAVE_BROWSER_PACKAGES
+import com.carhub.app.ui.components.FALLBACK_BROWSER_PACKAGES
 import com.carhub.app.ui.components.SPOTIFY_PACKAGES
 import com.carhub.app.ui.components.YOUTUBE_PACKAGES
 import com.carhub.app.ui.components.YT_MUSIC_PACKAGES
+import com.carhub.app.ui.components.buildPreferredBrowserUrlIntent
 import com.carhub.app.ui.components.computeBearingDegrees
 import com.carhub.app.ui.components.hasLocationPermission
 import com.carhub.app.ui.components.isValidCoordinate
 import com.carhub.app.ui.components.requiredGpsPermissions
 import com.carhub.app.ui.components.resolveFirstLaunchIntentForPackages
+import com.carhub.app.ui.components.resolvePreferredBrowserPackage
 import com.carhub.app.ui.components.smoothHeadingDegrees
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -393,5 +397,44 @@ class HeadUnitAndSecurityAuditTest {
         // When none of the target packages are installed, resolver must return null
         // (so caller opens the target app web URL instead of hijacking to default music player).
         assertNull(resolveFirstLaunchIntentForPackages(context.packageManager, YOUTUBE_PACKAGES))
+    }
+
+    @Test
+    fun `browser resolver prioritizes Brave over fallback browsers and falls back to Chrome`() {
+        assertEquals("com.brave.browser", BRAVE_BROWSER_PACKAGES.first())
+        assertTrue("com.android.chrome" in FALLBACK_BROWSER_PACKAGES)
+
+        val shadowPm = org.robolectric.Shadows.shadowOf(context.packageManager)
+        val chromePkg = "com.android.chrome"
+        val bravePkg = "com.brave.browser"
+
+        val chromeResolve = android.content.pm.ResolveInfo().apply {
+            activityInfo = android.content.pm.ActivityInfo().apply {
+                packageName = chromePkg
+                name = "$chromePkg.Main"
+            }
+        }
+        val braveResolve = android.content.pm.ResolveInfo().apply {
+            activityInfo = android.content.pm.ActivityInfo().apply {
+                packageName = bravePkg
+                name = "$bravePkg.Main"
+            }
+        }
+
+        // Only Chrome installed -> falls back to Chrome
+        shadowPm.addResolveInfoForIntent(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(chromePkg),
+            chromeResolve,
+        )
+        assertEquals(chromePkg, resolvePreferredBrowserPackage(context.packageManager))
+        assertEquals(chromePkg, buildPreferredBrowserUrlIntent(context.packageManager, "https://example.com").`package`)
+
+        // Both Chrome and Brave installed -> prefers Brave
+        shadowPm.addResolveInfoForIntent(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(bravePkg),
+            braveResolve,
+        )
+        assertEquals(bravePkg, resolvePreferredBrowserPackage(context.packageManager))
+        assertEquals(bravePkg, buildPreferredBrowserUrlIntent(context.packageManager, "https://example.com").`package`)
     }
 }

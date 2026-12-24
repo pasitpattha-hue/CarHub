@@ -1435,13 +1435,26 @@ class CarHubFrequentPlacesScreen(
             val year = LocalDate.now().year
             val places = dao.getAllGeofences()
             val parkings = dao.getParkingLogsByYear(year)
-            val ranked = FrequentPlacesEngine.rankPlaces(places, parkings).take(5)
+            val ranked = FrequentPlacesEngine.rankAllSavedPlaces(places, parkings).take(5)
             val built = buildList {
                 ranked.forEach { (place, visits) ->
+                    val prefix = when (place.labelType) {
+                        com.carhub.app.data.model.GeofenceLabelType.HOME -> "🏠 "
+                        com.carhub.app.data.model.GeofenceLabelType.WORK -> "💼 "
+                        com.carhub.app.data.model.GeofenceLabelType.CUSTOM -> "📌 "
+                        com.carhub.app.data.model.GeofenceLabelType.FREQUENT -> "⭐ "
+                    }
+                    val typeLabel = when (place.labelType) {
+                        com.carhub.app.data.model.GeofenceLabelType.HOME -> "บ้าน"
+                        com.carhub.app.data.model.GeofenceLabelType.WORK -> "ที่ทำงาน"
+                        com.carhub.app.data.model.GeofenceLabelType.CUSTOM -> "สถานที่ที่บันทึก"
+                        com.carhub.app.data.model.GeofenceLabelType.FREQUENT -> FrequentPlacesEngine.categoryLabel(place.placeCategory)
+                    }
+                    val visitPart = if (visits > 0) " • เคยไป $visits ครั้ง" else ""
                     add(
                         AutoDestItem(
-                            title = place.name,
-                            subtitle = "${FrequentPlacesEngine.categoryLabel(place.placeCategory)} • ไป $visits ครั้ง",
+                            title = "$prefix${place.name}",
+                            subtitle = "$typeLabel$visitPart",
                             lat = place.lat,
                             lng = place.lng,
                         )

@@ -57,10 +57,13 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.carhub.app.data.local.GeofenceEntity
+import com.carhub.app.data.local.ParkingLogEntity
+import com.carhub.app.data.model.GeofenceLabelType
 import com.carhub.app.domain.FrequentPlacesEngine
 import com.carhub.app.domain.OsrmNavigationEngine
 import com.carhub.app.domain.ParkingAndGeofenceEngine
 import com.carhub.app.domain.PlaceCandidate
+import com.carhub.app.domain.VisitedPlaceKind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -211,6 +214,8 @@ fun DestinationsSheet(
     onEditPlace: (PlaceDraft) -> Unit,
     onDismissCandidate: (String) -> Unit,
     onDismiss: () -> Unit,
+    savedGeofences: List<GeofenceEntity> = emptyList(),
+    parkingLogs: List<ParkingLogEntity> = emptyList(),
 ) {
     val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf("") }
@@ -218,16 +223,53 @@ fun DestinationsSheet(
     var results by remember { mutableStateOf<List<NominatimPlace>>(emptyList()) }
     var searchNote by remember { mutableStateOf<String?>(null) }
 
+    val allGeofences = remember(savedGeofences, frequentPlaces) {
+        (savedGeofences + frequentPlaces.map { it.first }).distinctBy { it.id }
+    }
+    val localMatches = remember(query, allGeofences, parkingLogs, placeCandidates) {
+        FrequentPlacesEngine.searchVisitedPlaces(query, allGeofences, parkingLogs, placeCandidates)
+    }
+    val pinnedPrimaryPlaces = remember(allGeofences, parkingLogs) {
+        FrequentPlacesEngine.rankAllSavedPlaces(allGeofences, parkingLogs)
+            .filter { it.first.labelType != GeofenceLabelType.FREQUENT }
+    }
+    val filteredRemoteResults = remember(results, localMatches) {
+        results.filterNot { FrequentPlacesEngine.isNearAnyVisitedMatch(it.lat, it.lng, localMatches) }
+    }
+
+    fun visitedPrefix(kind: VisitedPlaceKind): String = when (kind) {
+        VisitedPlaceKind.HOME -> "🏠 "
+        VisitedPlaceKind.WORK -> "💼 "
+        VisitedPlaceKind.CUSTOM -> "📌 "
+        VisitedPlaceKind.FREQUENT -> "⭐ "
+        VisitedPlaceKind.PARKING_HISTORY -> "🅿️ "
+        VisitedPlaceKind.AUTO_CANDIDATE -> "📍 "
+    }
+
+    fun geofencePrefix(labelType: GeofenceLabelType): String = when (labelType) {
+        GeofenceLabelType.HOME -> "🏠 "
+        GeofenceLabelType.WORK -> "💼 "
+        GeofenceLabelType.CUSTOM -> "📌 "
+        GeofenceLabelType.FREQUENT -> "⭐ "
+    }
+
     fun runSearch() {
         val q = query.trim()
-        if (q.isBlank()) return
+        if (q.isBlank()) {
+            results = emptyList()
+            searchNote = null
+            return
+        }
         isSearching = true
         searchNote = null
         scope.launch {
             val found = searchNominatimPlaces(q, carLat, carLng)
             isSearching = false
             results = found
-            if (found.isEmpty()) searchNote = "ไม่พบสถานที่ \"$q\" บน OpenStreetMap — แตะค้างบนแผนที่เพื่อปักหมุดเองได้"
+            val hasLocal = FrequentPlacesEngine.searchVisitedPlaces(q, allGeofences, parkingLogs, placeCandidates).isNotEmpty()
+            if (found.isEmpty() && !hasLocal) {
+                searchNote = "ไม่พบสถานที่ \"$q\" บน OpenStreetMap — แตะค้างบนแผนที่เพื่อปักหมุดเองได้"
+            }
         }
     }
 
@@ -245,9 +287,15 @@ fun DestinationsSheet(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 OutlinedTextField(
                     value = query,
-                    onValueChange = { query = it },
+                    onValueChange = {
+                        query = it
+                        if (it.isBlank()) {
+                            results = emptyList()
+                            searchNote = null
+                        }
+                    },
                     singleLine = true,
-                    placeholder = { Text("ค้นหาสถานที่ / ปั๊ม / ร้าน") },
+                    placeholder = { Text("ค้นหาสถานที่ เช่น บ้าน / ออฟฟิศ / ปั๊ม") },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { runSearch() }),
                     modifier = Modifier.weight(1f),
@@ -263,12 +311,30 @@ fun DestinationsSheet(
                 modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
+                if (localMatches.isNotEmpty()) {
+                    item { SectionLabel("สถานที่ที่เคยไป / บันทึกไว้ (${localMatches.size})") }
+                    items(localMatches, key = { "lm_${it.id}" }) { m ->
+                        val dist = distanceLabel(carLat, carLng, m.lat, m.lng)
+                        DestinationRow(
+                            title = "${visitedPrefix(m.kind)}${m.name}",
+                            subtitle = listOf(m.subtitle, dist).filter { it.isNotBlank() }.joinToString(" • "),
+                            onNavigate = { onNavigate(m.lat, m.lng, m.name) },
+                            secondaryLabel = if (m.sourceGeofence != null) "แก้ไข" else "⭐ บันทึก",
+                            onSecondary = {
+                                onEditPlace(
+                                    m.sourceGeofence?.toPlaceDraft()
+                                        ?: PlaceDraft(null, m.name, m.lat, m.lng, candidateKey = m.candidateKey)
+                                )
+                            },
+                        )
+                    }
+                }
                 searchNote?.let { note ->
                     item { Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
-                if (results.isNotEmpty()) {
-                    item { SectionLabel("ผลการค้นหา") }
-                    items(results, key = { "r_${it.lat}_${it.lng}" }) { place ->
+                if (filteredRemoteResults.isNotEmpty()) {
+                    item { SectionLabel("ผลการค้นหาจากแผนที่ (OSM)") }
+                    items(filteredRemoteResults, key = { "r_${it.lat}_${it.lng}" }) { place ->
                         DestinationRow(
                             title = place.name,
                             subtitle = listOf(distanceLabel(carLat, carLng, place.lat, place.lng), place.displayName)
@@ -276,6 +342,29 @@ fun DestinationsSheet(
                             onNavigate = { onNavigate(place.lat, place.lng, place.name) },
                             secondaryLabel = "⭐ บันทึก",
                             onSecondary = { onEditPlace(PlaceDraft(null, place.name, place.lat, place.lng)) },
+                        )
+                    }
+                }
+
+                if (pinnedPrimaryPlaces.isNotEmpty()) {
+                    item { SectionLabel("บ้าน & สถานที่หลักของฉัน (${pinnedPrimaryPlaces.size})") }
+                    items(pinnedPrimaryPlaces, key = { "pp_${it.first.id}" }) { (place, visits) ->
+                        val typeLabel = when (place.labelType) {
+                            GeofenceLabelType.HOME -> "บ้าน"
+                            GeofenceLabelType.WORK -> "ที่ทำงาน"
+                            GeofenceLabelType.CUSTOM -> "สถานที่ที่บันทึก"
+                            GeofenceLabelType.FREQUENT -> FrequentPlacesEngine.categoryLabel(place.placeCategory)
+                        }
+                        DestinationRow(
+                            title = "${geofencePrefix(place.labelType)}${place.name}",
+                            subtitle = listOf(
+                                typeLabel,
+                                if (visits > 0) "เคยไป $visits ครั้ง" else "",
+                                distanceLabel(carLat, carLng, place.lat, place.lng),
+                            ).filter { it.isNotBlank() }.joinToString(" • "),
+                            onNavigate = { onNavigate(place.lat, place.lng, place.name) },
+                            secondaryLabel = "แก้ไข",
+                            onSecondary = { onEditPlace(place.toPlaceDraft()) },
                         )
                     }
                 }

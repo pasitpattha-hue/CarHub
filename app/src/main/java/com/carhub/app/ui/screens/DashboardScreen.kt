@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.LocalGasStation
 import androidx.compose.material.icons.filled.LocalParking
 import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
@@ -101,6 +102,7 @@ import com.carhub.app.ui.components.FrequentPlaceEditDialog
 import com.carhub.app.ui.components.NumpadPreset
 import com.carhub.app.ui.components.OdoDialogRequest
 import com.carhub.app.ui.components.PlaceDraft
+import com.carhub.app.ui.components.launchPreferredBrowser
 import com.carhub.app.ui.components.buildOdoCalibrationPreview
 import com.carhub.app.ui.components.formatNumpadInitialValue
 import com.carhub.app.ui.viewmodel.CarHubTab
@@ -765,23 +767,39 @@ fun DashboardScreen(
                                 Text("🚨 ล็อก 1584", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
                             }
                         }
-                        FilledTonalButton(
-                            onClick = { showPhoneDestinations = true },
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Icon(Icons.Default.Place, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = if (state.placeCandidates.isNotEmpty()) {
-                                    "นำทาง OSRM / สถานที่ไปบ่อย (แนะนำ ${state.placeCandidates.size})"
-                                } else {
-                                    "นำทาง OSRM / สถานที่ไปบ่อย"
-                                },
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            FilledTonalButton(
+                                onClick = { showPhoneDestinations = true },
+                                shape = RoundedCornerShape(14.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier.weight(1.65f).heightIn(min = 50.dp),
+                            ) {
+                                Icon(Icons.Default.Place, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = if (state.placeCandidates.isNotEmpty()) {
+                                        "นำทาง / ไปบ่อย (แนะนำ ${state.placeCandidates.size})"
+                                    } else {
+                                        "นำทาง OSRM / สถานที่ไปบ่อย"
+                                    },
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = { launchPreferredBrowser(context, preferAdjacent = false) },
+                                shape = RoundedCornerShape(14.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier.weight(0.75f).heightIn(min = 50.dp),
+                            ) {
+                                Icon(Icons.Default.Public, contentDescription = null, modifier = Modifier.size(17.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Brave", fontWeight = FontWeight.Bold, maxLines = 1)
+                            }
                         }
                     }
                 }
@@ -894,6 +912,8 @@ fun DashboardScreen(
             },
             onDismissCandidate = onDismissPlaceCandidate,
             onDismiss = { showPhoneDestinations = false },
+            savedGeofences = state.geofences,
+            parkingLogs = state.parkingLogs,
         )
     }
 
@@ -1807,6 +1827,8 @@ private fun MinimalFourRowCarCockpit(
                 onDeleteFrequentPlace = onDeleteFrequentPlace,
                 onMarkPlaceOsmSubmitted = onMarkPlaceOsmSubmitted,
                 onDismissPlaceCandidate = onDismissPlaceCandidate,
+                savedGeofences = state.geofences,
+                parkingLogs = state.parkingLogs,
                 modifier = Modifier.fillMaxSize(),
             )
 
